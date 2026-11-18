@@ -1,0 +1,16 @@
+# Ambiente Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Banco e dados reais (nunca versionar dados de alunos)
+dados/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Editor / sistema
+.vscode/
+.idea/
+.DS_Store

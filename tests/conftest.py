@@ -1,0 +1,117 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from servidor import regras, seguranca
+from servidor.api import criar_app
+from servidor.banco import conectar
+
+SENHA_ADM = "senha-do-adm-123"
+SENHA_PROF = "senha-prof-1"
+INICIO = datetime(2026, 11, 18, 11, 0, 0, tzinfo=timezone.utc)  # 08:00 em Brasília
+CSV_EXEMPLO = Path(__file__).resolve().parent.parent / "dados_exemplo" / "alunos_exemplo.csv"
+
+
+@pytest.fixture(autouse=True)
+def hash_rapido(monkeypatch):
+    # Nos testes, poucas iterações de PBKDF2 para rodar rápido.
+    monkeypatch.setattr(seguranca, "ITERACOES", 1_000)
+    monkeypatch.setattr(seguranca, "_hash_ficticio", None)
+
+
+class Relogio:
+    """Relógio falso: os testes avançam o tempo à mão."""
+
+    def __init__(self, inicio=INICIO):
+        self.atual = inicio
+
+    def __call__(self):
+        return self.atual
+
+    def avancar(self, **kwargs):
+        self.atual += timedelta(**kwargs)
+
+
+@pytest.fixture
+def relogio():
+    return Relogio()
+
+
+@pytest.fixture
+def caminho_banco(tmp_path):
+    return tmp_path / "teste.sqlite3"
+
+
+@pytest.fixture
+def con(caminho_banco, relogio):
+    """Banco com adm, um professor, duas máquinas e os alunos do CSV de exemplo."""
+    con = conectar(caminho_banco)
+    regras.criar_adm(con, relogio(), SENHA_ADM)
+    regras.criar_professor(con, relogio(), SENHA_ADM, "prof.maria", "Maria Professora", SENHA_PROF)
+    regras.importar_alunos(con, relogio(), SENHA_ADM, CSV_EXEMPLO)
+    yield con
+    con.close()
+
+
+class Cenario:
+    def __init__(self, con, app, relogio):
+        self.con = con
+        self.cliente = app.test_client()
+        self.relogio = relogio
+        self.token_nb1 = regras.registrar_maquina(con, relogio(), SENHA_ADM, "NB-ESC-01")
+        self.token_nb2 = regras.registrar_maquina(con, relogio(), SENHA_ADM, "NB-ESC-02", "02")
+
+    # --- ajudantes HTTP
+    def nb(self, metodo, url, json=None, token=None):
+        token = self.token_nb1 if token is None else token
+        return self.cliente.open(url, method=metodo, json=json, headers={"Authorization": f"Bearer {token}"})
+
+    def token_professor(self, usuario="prof.maria", senha=SENHA_PROF):
+        r = self.cliente.post("/api/professor/login", json={"usuario": usuario, "senha": senha})
+        assert r.status_code == 200, r.json
+        return r.json["token"]
+
+    def prof(self, metodo, url, json=None, token=None):
+        token = token or self.token_professor()
+        return self.cliente.open(url, method=metodo, json=json, headers={"Authorization": f"Bearer {token}"})
+
+    def aluno_id(self, nome, sala):
+        return self.con.execute("SELECT id FROM alunos WHERE nome = ? AND sala = ?", (nome, sala)).fetchone()["id"]
+
+    def aluno(self, nome, sala):
+        return self.con.execute("SELECT * FROM alunos WHERE nome = ? AND sala = ?", (nome, sala)).fetchone()
+
+    def liberar(self, sala="2º B"):
+        r = self.prof("POST", "/api/professor/liberacoes", {"sala": sala})
+        assert r.status_code == 201, r.json
+        return r
+
+    def cadastrar(self, nome="Bruno Exemplo Lima", sala="2º B", pin="1234", confirmacao=None, token=None):
+        return self.nb("POST", "/api/notebook/cadastro-pin",
+                       {"nome": nome, "sala": sala, "pin": pin, "confirmacao": confirmacao or pin}, token)
+
+    def login(self, nome="Bruno Exemplo Lima", sala="2º B", pin="1234", token=None):
+        return self.nb("POST", "/api/notebook/login", {"nome": nome, "sala": sala, "pin": pin}, token)
+
+    def sessao(self, sessao_id):
+        return self.con.execute("SELECT * FROM sessoes WHERE id = ?", (sessao_id,)).fetchone()
+
+    def auditoria(self, acao=None):
+        if acao:
+            return self.con.execute("SELECT * FROM auditoria WHERE acao = ? ORDER BY id", (acao,)).fetchall()
+        return self.con.execute("SELECT * FROM auditoria ORDER BY id").fetchall()
+
+
+@pytest.fixture
+def cenario(con, caminho_banco, relogio):
+    app = criar_app(caminho_banco, relogio=relogio)
+    return Cenario(con, app, relogio)
+
+
+@pytest.fixture
+def com_pin(cenario):
+    """Bruno (2º B) já com PIN 1234."""
+    cenario.liberar()
+    assert cenario.cadastrar().status_code == 201
+    return cenario
