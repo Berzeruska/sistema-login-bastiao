@@ -1,0 +1,11 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Importar alunos{% endblock %}
+{% block conteudo %}
+<h1>Importar lista de alunos</h1>
+<p class="sub">CSV com as colunas <strong>nome</strong> e <strong>sala</strong> (vírgula ou ponto e vírgula). Quem já existe fica como está. Antes de gravar, você vê o que vai entrar e os possíveis duplicados.</p>
+<form class="linha cartao" method="post" action="{{ url_for('painel.importar') }}" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label>Arquivo CSV <input type="file" name="arquivo" accept=".csv,text/csv" required></label>
+  <button type="submit">Ver prévia</button>
+</form>
+{% endblock %}

@@ -1,0 +1,576 @@
+"""Painel web (módulo 3): Flask + Jinja, sem framework de front-end.
+
+- Login de professor e adm (usuário fixo "adm") por cookie de sessão assinado.
+- Proteção CSRF em todo formulário: cada sessão tem um token, que vai num
+  campo oculto e é conferido em todo POST.
+- Professor com senha inicial troca a senha antes de usar qualquer outra tela.
+- Tudo o que muda dados passa pelas mesmas funções de `regras`, que gravam
+  na auditoria. O painel só lê o banco e chama essas funções.
+"""
+
+import hashlib
+import hmac
+import json
+import secrets
+import uuid
+from datetime import datetime, time, timedelta, timezone
+from functools import wraps
+from pathlib import Path
+
+from flask import (Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request,
+                   session, url_for)
+
+from . import regras
+from .banco import FUSO_TELA, de_texto, obter_valor, para_tela, para_texto
+from .regras import ADM_AUTENTICADO, ErroRegra, chave_nome, chave_sala
+
+painel = Blueprint("painel", __name__, url_prefix="/painel")
+
+LIMITE_LINHAS = 500
+
+ROTULOS_OCORRENCIA = {
+    "fila_adulterada": "Fila do notebook alterada",
+    "fila_apagada": "Fila do notebook apagada",
+    "fila_reiniciada": "Fila do notebook trocada por outra",
+    "fila_com_lacuna": "Itens da fila faltando",
+    "cliente_encerrado_a_forca": "Cliente encerrado à força",
+    "uso_sem_sessao": "Notebook em uso sem sessão aberta",
+    "versao_desconhecida": "Cliente com versão não reconhecida",
+    "versao_ausente": "Máquina ativa sem versão do cliente",
+}
+
+ROTULOS_SUSPEITA = {
+    "pin_errado": "PIN provisório não conferiu",
+    "nome_ou_sala_inexistente": "Login provisório com nome/sala que não existem",
+    "aluno_sem_pin": "Login provisório de aluno sem PIN",
+    "pin_errado_no_retorno": "PIN errado ao voltar da tela apagada",
+    "retomada_de_sessao_suspeita": "Retomada de uma sessão suspeita",
+}
+
+NOMES_TURNO = {"manha": "Manhã", "tarde": "Tarde", "noite": "Noite"}
+
+
+# ================================================================ apoio
+
+def banco():
+    from .api import banco as banco_da_api
+    return banco_da_api()
+
+
+def agora():
+    return current_app.config["RELOGIO"]()
+
+
+def _versao(senha_hash: str) -> str:
+    return hashlib.sha256(senha_hash.encode()).hexdigest()[:16]
+
+
+def csrf_token() -> str:
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(32)
+    return session["csrf"]
+
+
+def usuario_atual() -> dict | None:
+    """Quem está logado, conferido no banco a cada pedido: professor
+    desativado ou senha trocada em outro lugar derrubam a sessão."""
+    tipo = session.get("tipo")
+    if tipo == "adm":
+        linha = banco().execute("SELECT senha_hash FROM adm WHERE id = 1").fetchone()
+        if linha and hmac.compare_digest(session.get("v", ""), _versao(linha["senha_hash"])):
+            return {"tipo": "adm", "id": None, "nome": "Adm", "trocar_senha": False}
+    elif tipo == "professor":
+        prof = banco().execute("SELECT * FROM professores WHERE id = ?", (session.get("id"),)).fetchone()
+        if prof and prof["ativo"] and hmac.compare_digest(session.get("v", ""), _versao(prof["senha_hash"])):
+            return {"tipo": "professor", "id": prof["id"], "nome": prof["nome"],
+                    "trocar_senha": bool(prof["trocar_senha"])}
+    return None
+
+
+def exigir_login(papel: str | None = None):
+    def decorador(visao):
+        @wraps(visao)
+        def envolvida(*args, **kwargs):
+            usuario = usuario_atual()
+            if usuario is None:
+                session.clear()
+                return redirect(url_for("painel.login"))
+            if usuario["trocar_senha"] and request.endpoint != "painel.trocar_senha":
+                flash("Primeiro acesso: troque a senha inicial antes de continuar.", "aviso")
+                return redirect(url_for("painel.trocar_senha"))
+            if papel == "adm" and usuario["tipo"] != "adm":
+                abort(403)
+            g.usuario = usuario
+            return visao(*args, **kwargs)
+        return envolvida
+    return decorador
+
+
+def ator_id() -> int | None:
+    """Para as ações de turma: id do professor, ou None quando é o adm."""
+    return g.usuario["id"] if g.usuario["tipo"] == "professor" else None
+
+
+def executar(funcao, *args, sucesso: str | None = None, **kwargs):
+    """Chama uma regra; recusa vira mensagem na tela, não erro 500."""
+    try:
+        resultado = funcao(*args, **kwargs)
+    except ErroRegra as erro:
+        flash(erro.mensagem, "erro")
+        return None, False
+    if sucesso:
+        flash(sucesso, "ok")
+    return resultado, True
+
+
+def sem_cache(resposta):
+    resposta = make_response(resposta)
+    resposta.headers["Cache-Control"] = "no-store"
+    return resposta
+
+
+@painel.before_request
+def conferir_csrf():
+    if request.method == "POST":
+        enviado = request.form.get("csrf", "")
+        esperado = session.get("csrf", "")
+        if not enviado or not esperado or not hmac.compare_digest(enviado, esperado):
+            abort(400, "Formulário expirado ou inválido. Volte e tente de novo.")
+
+
+@painel.after_request
+def cabecalhos_de_seguranca(resposta):
+    resposta.headers.setdefault("X-Frame-Options", "DENY")
+    resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resposta.headers.setdefault("Referrer-Policy", "same-origin")
+    resposta.headers.setdefault("Content-Security-Policy",
+                                "default-src 'self'; style-src 'self'; script-src 'none'; form-action 'self'")
+    return resposta
+
+
+@painel.app_context_processor
+def contexto():
+    return {"csrf_token": csrf_token, "usuario": getattr(g, "usuario", None),
+            "banco_demo": obter_valor(banco(), "banco_demo") == "1"}
+
+
+@painel.app_template_filter("hora")
+def filtro_hora(texto):
+    return para_tela(texto)
+
+
+# ================================================================ login
+
+@painel.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "GET":
+        if usuario_atual():
+            return redirect(url_for("painel.sessoes"))
+        csrf_token()
+        return render_template("painel/login.html")
+
+    usuario = request.form.get("usuario", "").strip()
+    senha = request.form.get("senha", "")
+    try:
+        if usuario.casefold() == regras.USUARIO_ADM:
+            regras.autenticar_adm(banco(), agora(), senha)
+            dados = {"tipo": "adm", "v": _versao(regras.hash_senha_adm(banco()))}
+        else:
+            prof = regras.autenticar_professor(banco(), agora(), usuario, senha)
+            dados = {"tipo": "professor", "id": prof["id"], "v": _versao(prof["senha_hash"])}
+    except ErroRegra as erro:
+        mensagem = erro.mensagem if erro.codigo in ("acesso_bloqueado_temporariamente", "professor_inativo") \
+            else "Usuário ou senha incorretos."
+        flash(mensagem, "erro")
+        return render_template("painel/login.html", usuario_digitado=usuario), 401
+    session.clear()  # nova sessão a cada login (evita fixação de sessão)
+    session.permanent = True
+    session.update(dados)
+    csrf_token()
+    return redirect(url_for("painel.sessoes"))
+
+
+@painel.post("/sair")
+def sair():
+    session.clear()
+    flash("Você saiu do painel.", "ok")
+    return redirect(url_for("painel.login"))
+
+
+@painel.route("/trocar-senha", methods=["GET", "POST"])
+@exigir_login()
+def trocar_senha():
+    if request.method == "POST":
+        atual, nova = request.form.get("atual", ""), request.form.get("nova", "")
+        if nova != request.form.get("confirmacao", ""):
+            flash("A confirmação não bate com a senha nova.", "erro")
+        elif g.usuario["tipo"] == "adm":
+            _, ok = executar(regras.trocar_senha_adm, banco(), agora(), atual, nova, sucesso="Senha do adm trocada.")
+            if ok:
+                session["v"] = _versao(regras.hash_senha_adm(banco()))
+                return redirect(url_for("painel.sessoes"))
+        else:
+            _, ok = executar(regras.trocar_senha_professor, banco(), agora(), g.usuario["id"], atual, nova,
+                             sucesso="Senha trocada.")
+            if ok:
+                prof = banco().execute("SELECT senha_hash FROM professores WHERE id = ?", (g.usuario["id"],)).fetchone()
+                session["v"] = _versao(prof["senha_hash"])
+                return redirect(url_for("painel.sessoes"))
+    minimo = regras.TAMANHO_MINIMO_SENHA_ADM if g.usuario["tipo"] == "adm" else regras.TAMANHO_MINIMO_SENHA_PROFESSOR
+    return render_template("painel/trocar_senha.html", minimo=minimo)
+
+
+@painel.get("/")
+def inicio():
+    return redirect(url_for("painel.sessoes"))
+
+
+# ============================================================== sessões
+
+def _faixa_do_dia(dia):
+    inicio = datetime.combine(dia, time(0, 0), FUSO_TELA)
+    return para_texto(inicio), para_texto(inicio + timedelta(days=1))
+
+
+def _no_turno(entrada_utc: str, faixa: list[str]) -> bool:
+    local = de_texto(entrada_utc).astimezone(FUSO_TELA).strftime("%H:%M")
+    return faixa[0] <= local < faixa[1]
+
+
+def marcas_da_sessao(s, motivos_extras: list[str]) -> list[dict]:
+    """Por que esta sessão chama atenção. `alerta` = linha destacada."""
+    marcas = []
+    if s["motivo_encerramento"] == regras.MOTIVO_NOVO_LOGIN_ALUNO:
+        marcas.append({"texto": "Mesmo aluno entrou em outra máquina (indício de PIN compartilhado)", "alerta": True})
+    motivos = []
+    for motivo in ([s["motivo_suspeita"]] if s["motivo_suspeita"] else []) + motivos_extras:
+        if motivo not in motivos:
+            motivos.append(motivo)
+    for motivo in motivos:
+        marcas.append({"texto": ROTULOS_SUSPEITA.get(motivo, f"Suspeita: {motivo}"), "alerta": True})
+    if s["revisar_relogio"]:
+        marcas.append({"texto": "Relógio do notebook fora por mais de 5 min", "alerta": True})
+    if s["origem"] == "retomada":
+        marcas.append({"texto": "Sessão retomada (o servidor tinha encerrado por falta de sinal)", "alerta": True})
+    elif s["origem"] == "provisoria" and not s["suspeita"]:
+        marcas.append({"texto": "Login provisório (sem rede), conferido depois", "alerta": False})
+    return marcas
+
+
+def descrever_encerramento(s) -> str:
+    if s["saida"] is None:
+        return "em uso"
+    if s["tipo_encerramento"] == "normal":
+        return "normal"
+    return "sem aviso — " + regras.DESCRICAO_MOTIVO.get(s["motivo_encerramento"], s["motivo_encerramento"] or "")
+
+
+@painel.get("/sessoes")
+@exigir_login()
+def sessoes():
+    filtros = {k: request.args.get(k, "").strip() for k in ("data", "turno", "sala", "maquina", "aluno", "suspeitas")}
+    turnos = current_app.config["BASTIAO"].turnos_validos()
+    con = banco()
+    hoje = agora().astimezone(FUSO_TELA).date()
+    try:
+        dia = datetime.strptime(filtros["data"], "%Y-%m-%d").date() if filtros["data"] else None
+    except ValueError:
+        flash("Data inválida.", "erro")
+        dia = None
+    if dia:
+        de, ate = _faixa_do_dia(dia)
+        periodo = f"dia {dia.strftime('%d/%m/%Y')}"
+    else:
+        de, _ = _faixa_do_dia(hoje - timedelta(days=6))
+        ate = para_texto(agora() + timedelta(days=1))
+        periodo = "últimos 7 dias"
+
+    sql = """SELECT s.*, a.nome AS aluno_nome, a.sala AS aluno_sala, m.nome AS maquina_nome, m.numero_fisico
+               FROM sessoes s
+               LEFT JOIN alunos a ON a.id = s.aluno_id
+               JOIN maquinas m ON m.id = s.maquina_id
+              WHERE s.entrada >= ? AND s.entrada < ?"""
+    parametros = [de, ate]
+    if filtros["maquina"].isdigit():
+        sql += " AND s.maquina_id = ?"
+        parametros.append(int(filtros["maquina"]))
+    linhas = con.execute(sql + " ORDER BY s.entrada DESC", parametros).fetchall()
+
+    faixa = turnos.get(filtros["turno"])
+    sala_chave, aluno_chave = chave_sala(filtros["sala"]), chave_nome(filtros["aluno"])
+    escolhidas = []
+    for s in linhas:
+        nome = s["aluno_nome"] or s["nome_digitado"] or ""
+        sala = s["aluno_sala"] or s["sala_digitada"] or ""
+        if faixa and not _no_turno(s["entrada"], faixa):
+            continue
+        if sala_chave and chave_sala(sala) != sala_chave:
+            continue
+        if aluno_chave and aluno_chave not in chave_nome(nome):
+            continue
+        escolhidas.append(s)
+
+    # Todos os motivos de suspeita gravados na cadeia (uma sessão pode ter mais de um).
+    extras: dict[int, list[str]] = {}
+    if escolhidas:
+        marcadores = ",".join("?" * len(escolhidas))
+        for r in con.execute(f"SELECT sessao_id, detalhe FROM registros_sessao WHERE tipo = 'suspeita' "
+                             f"AND sessao_id IN ({marcadores}) ORDER BY id", [s["id"] for s in escolhidas]):
+            extras.setdefault(r["sessao_id"], []).append(json.loads(r["detalhe"] or "{}").get("motivo"))
+
+    resultado = []
+    for s in escolhidas:
+        marcas = marcas_da_sessao(s, [m for m in extras.get(s["id"], []) if m])
+        if filtros["suspeitas"] and not any(m["alerta"] for m in marcas):
+            continue
+        resultado.append({
+            "s": s, "marcas": marcas, "alerta": any(m["alerta"] for m in marcas),
+            "aluno": s["aluno_nome"] or (f"“{s['nome_digitado']}” (não está na lista)" if s["nome_digitado"] else "—"),
+            "sala": s["aluno_sala"] or s["sala_digitada"] or "—",
+            "encerramento": descrever_encerramento(s),
+        })
+    maquinas = con.execute("SELECT id, nome, numero_fisico FROM maquinas ORDER BY nome").fetchall()
+    return render_template("painel/sessoes.html", linhas=resultado[:LIMITE_LINHAS], total=len(resultado),
+                           limite=LIMITE_LINHAS, filtros=filtros, turnos=turnos, nomes_turno=NOMES_TURNO,
+                           maquinas=maquinas, periodo=periodo)
+
+
+# ========================================================== ocorrências
+
+@painel.get("/ocorrencias")
+@exigir_login()
+def ocorrencias():
+    tipo = request.args.get("tipo", "")
+    sql = """SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
+               FROM ocorrencias o
+               JOIN maquinas m ON m.id = o.maquina_id
+               LEFT JOIN alunos a ON a.id = o.aluno_id"""
+    parametros = []
+    if tipo in ROTULOS_OCORRENCIA:
+        sql += " WHERE o.tipo = ?"
+        parametros.append(tipo)
+    linhas = []
+    for o in banco().execute(sql + f" ORDER BY o.horario DESC, o.id DESC LIMIT {LIMITE_LINHAS}", parametros):
+        detalhes = json.loads(o["detalhes"] or "{}")
+        detalhes.pop("hora_bruta", None)
+        linhas.append({"o": o, "rotulo": ROTULOS_OCORRENCIA.get(o["tipo"], o["tipo"]),
+                       "detalhes": ", ".join(f"{k}: {v}" for k, v in detalhes.items() if v not in (None, ""))})
+    return render_template("painel/ocorrencias.html", linhas=linhas, tipos=ROTULOS_OCORRENCIA, tipo=tipo,
+                           maquinas_suspeitas=regras.maquinas_suspeitas(banco()))
+
+
+@painel.get("/uso-sem-registro")
+@exigir_login()
+def uso_sem_registro():
+    eventos = banco().execute("""SELECT e.*, m.nome AS maquina_nome FROM eventos e
+                                 JOIN maquinas m ON m.id = e.maquina_id
+                                 ORDER BY e.recebido_em DESC LIMIT 200""").fetchall()
+    return render_template("painel/uso_sem_registro.html", eventos=eventos)
+
+
+# ============================================================== turmas
+
+@painel.get("/turmas")
+@exigir_login()
+def turmas():
+    con = banco()
+    salas = con.execute("SELECT sala_chave, MIN(sala) AS sala, COUNT(*) AS alunos, "
+                        "SUM(pin_hash IS NOT NULL) AS com_pin FROM alunos GROUP BY sala_chave ORDER BY sala").fetchall()
+    escolhida = chave_sala(request.args.get("sala", ""))
+    alunos, liberada_ate, nome_sala = [], None, None
+    if escolhida:
+        for a in con.execute("SELECT * FROM alunos WHERE sala_chave = ? ORDER BY nome", (escolhida,)):
+            alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
+        liberada_ate = regras.liberacao_ativa(con, agora(), escolhida)
+        nome_sala = next((s["sala"] for s in salas if s["sala_chave"] == escolhida), None)
+    return render_template("painel/turmas.html", salas=salas, alunos=alunos, escolhida=escolhida,
+                           nome_sala=nome_sala, liberada_ate=liberada_ate)
+
+
+@painel.post("/turmas/liberar")
+@exigir_login()
+def liberar_sala():
+    sala = request.form.get("sala", "")
+    fim, ok = executar(regras.liberar_cadastro, banco(), agora(), ator_id(), sala)
+    if ok:
+        flash(f"Cadastro de PIN da sala {sala} liberado até {para_tela(para_texto(fim))[-8:-3]}.", "ok")
+    return redirect(url_for("painel.turmas", sala=sala))
+
+
+@painel.post("/alunos/<int:aluno_id>/apagar-pin")
+@exigir_login()
+def apagar_pin(aluno_id):
+    executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
+             sucesso="PIN apagado. O aluno refaz o cadastro com a sala liberada.")
+    return redirect(url_for("painel.turmas", sala=request.form.get("sala", "")))
+
+
+@painel.post("/alunos/<int:aluno_id>/zerar-tentativas")
+@exigir_login()
+def zerar_tentativas(aluno_id):
+    executar(regras.zerar_tentativas_aluno, banco(), agora(), ator_id(), aluno_id,
+             sucesso="Contagem de erros zerada: o aluno pode tentar de novo.")
+    return redirect(url_for("painel.turmas", sala=request.form.get("sala", "")))
+
+
+# ======================================================== professores (adm)
+
+@painel.route("/professores", methods=["GET", "POST"])
+@exigir_login("adm")
+def professores():
+    if request.method == "POST":
+        nome, usuario = request.form.get("nome", ""), request.form.get("usuario", "")
+        _, ok = executar(regras.criar_professor, banco(), agora(), ADM_AUTENTICADO, usuario, nome,
+                         request.form.get("senha", ""),
+                         sucesso=f"Professor {nome.strip()} criado. Ele troca a senha no primeiro acesso.")
+        if ok:
+            return redirect(url_for("painel.professores"))
+    busca = request.args.get("q", "")
+    return render_template("painel/professores.html", professores=regras.listar_professores(banco(), busca),
+                           busca=busca, minimo=regras.TAMANHO_MINIMO_SENHA_PROFESSOR,
+                           form=request.form if request.method == "POST" else {})
+
+
+@painel.post("/professores/<int:professor_id>/ativo")
+@exigir_login("adm")
+def professor_ativo(professor_id):
+    ativo = request.form.get("ativo") == "1"
+    executar(regras.definir_professor_ativo, banco(), agora(), ADM_AUTENTICADO, professor_id, ativo,
+             sucesso="Professor ativado." if ativo else "Professor desativado: o login dele deixa de valer na hora.")
+    return redirect(url_for("painel.professores", q=request.form.get("q", "")))
+
+
+@painel.post("/professores/<int:professor_id>/senha")
+@exigir_login("adm")
+def professor_senha(professor_id):
+    executar(regras.redefinir_senha_professor, banco(), agora(), ADM_AUTENTICADO, professor_id,
+             request.form.get("senha", ""), sucesso="Senha inicial redefinida. Ele troca no próximo acesso.")
+    return redirect(url_for("painel.professores", q=request.form.get("q", "")))
+
+
+# =========================================================== máquinas (adm)
+
+@painel.get("/maquinas")
+@exigir_login("adm")
+def maquinas():
+    con = banco()
+    lista = con.execute("""SELECT m.*, (SELECT MAX(ultimo_contato) FROM sessoes WHERE maquina_id = m.id) AS ultimo_uso
+                             FROM maquinas m ORDER BY m.nome""").fetchall()
+    versoes = con.execute("SELECT * FROM versoes_cliente ORDER BY registrada_em DESC").fetchall()
+    try:
+        from cliente.integridade import hash_da_versao
+        hash_local = hash_da_versao()
+    except Exception:  # noqa: BLE001 — o servidor pode estar instalado sem a pasta do cliente
+        hash_local = None
+    return render_template("painel/maquinas.html", maquinas=lista, versoes=versoes, hash_local=hash_local)
+
+
+def _mostrar_token(nome, token, titulo):
+    return sem_cache(render_template("painel/token.html", nome=nome, token=token, titulo=titulo))
+
+
+@painel.post("/maquinas")
+@exigir_login("adm")
+def registrar_maquina():
+    nome = request.form.get("nome", "").strip()
+    token, ok = executar(regras.registrar_maquina, banco(), agora(), ADM_AUTENTICADO, nome,
+                         request.form.get("numero_fisico"))
+    if not ok:
+        return redirect(url_for("painel.maquinas"))
+    return _mostrar_token(nome, token, "Máquina registrada")
+
+
+@painel.post("/maquinas/<nome>/revogar")
+@exigir_login("adm")
+def revogar_maquina(nome):
+    executar(regras.revogar_maquina, banco(), agora(), ADM_AUTENTICADO, nome,
+             sucesso=f"{nome} revogada: o token dela não é mais aceito.")
+    return redirect(url_for("painel.maquinas"))
+
+
+@painel.post("/maquinas/<nome>/reemitir")
+@exigir_login("adm")
+def reemitir_token(nome):
+    token, ok = executar(regras.reemitir_token, banco(), agora(), ADM_AUTENTICADO, nome)
+    if not ok:
+        return redirect(url_for("painel.maquinas"))
+    return _mostrar_token(nome, token, "Token novo")
+
+
+@painel.post("/maquinas/<nome>/numero")
+@exigir_login("adm")
+def numero_fisico(nome):
+    executar(regras.alterar_numero_fisico, banco(), agora(), ADM_AUTENTICADO, nome,
+             request.form.get("numero_fisico"), sucesso=f"Número físico de {nome} atualizado.")
+    return redirect(url_for("painel.maquinas"))
+
+
+@painel.post("/versoes")
+@exigir_login("adm")
+def registrar_versao():
+    executar(regras.registrar_versao_cliente, banco(), agora(), ADM_AUTENTICADO, request.form.get("hash", ""),
+             request.form.get("descricao") or None, sucesso="Versão oficial do cliente registrada.")
+    return redirect(url_for("painel.maquinas"))
+
+
+# =========================================================== importar (adm)
+
+def _pasta_importacoes() -> Path:
+    pasta = Path(current_app.config["BANCO"]).resolve().parent / "importacoes"
+    pasta.mkdir(parents=True, exist_ok=True)
+    return pasta
+
+
+def _ler_upload(arquivo) -> str:
+    bruto = arquivo.read()
+    try:
+        return bruto.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return bruto.decode("cp1252")  # Excel no Windows em português
+
+
+@painel.route("/importar", methods=["GET", "POST"])
+@exigir_login("adm")
+def importar():
+    if request.method == "GET":
+        return render_template("painel/importar.html")
+    arquivo = request.files.get("arquivo")
+    if arquivo is None or not arquivo.filename:
+        flash("Escolha o arquivo CSV.", "erro")
+        return redirect(url_for("painel.importar"))
+    texto = _ler_upload(arquivo)
+    previa, ok = executar(regras.previa_importacao, banco(), texto)
+    if not ok:
+        return redirect(url_for("painel.importar"))
+    identificador = uuid.uuid4().hex
+    (_pasta_importacoes() / f"{identificador}.csv").write_text(texto, encoding="utf-8")
+    session["importacao"] = {"id": identificador, "nome": Path(arquivo.filename).name[:100]}
+    return render_template("painel/importar_previa.html", previa=previa, nome_arquivo=arquivo.filename)
+
+
+@painel.post("/importar/confirmar")
+@exigir_login("adm")
+def importar_confirmar():
+    pendente = session.pop("importacao", None)
+    caminho = _pasta_importacoes() / f"{pendente['id']}.csv" if pendente else None
+    if caminho is None or not caminho.exists():
+        flash("Nenhuma importação aguardando confirmação. Envie o arquivo de novo.", "erro")
+        return redirect(url_for("painel.importar"))
+    texto = caminho.read_text(encoding="utf-8")
+    caminho.unlink()
+    resultado, ok = executar(regras.importar_alunos, banco(), agora(), ADM_AUTENTICADO, texto=texto,
+                             nome_arquivo=pendente["nome"])
+    if ok:
+        flash(f"Importação concluída: {resultado['adicionados']} aluno(s) novo(s); "
+              f"{resultado['ja_existiam']} já existiam e ficaram como estavam.", "ok")
+    return redirect(url_for("painel.turmas"))
+
+
+@painel.post("/importar/cancelar")
+@exigir_login("adm")
+def importar_cancelar():
+    pendente = session.pop("importacao", None)
+    if pendente:
+        (_pasta_importacoes() / f"{pendente['id']}.csv").unlink(missing_ok=True)
+    flash("Importação cancelada; nada foi gravado.", "ok")
+    return redirect(url_for("painel.importar"))

@@ -10,7 +10,9 @@ Autenticação:
 import hashlib
 from pathlib import Path
 
-from flask import Flask, current_app, g, jsonify, request
+from datetime import timedelta
+
+from flask import Flask, current_app, g, jsonify, redirect, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from . import regras
@@ -27,6 +29,11 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
     app.config["RELOGIO"] = relogio
     app.config["BASTIAO"] = cfg
     app.config["SECRET_KEY"] = cfg.chave_secreta
+    # Cookie do painel: inacessível ao JavaScript e nunca enviado por outros sites.
+    # (Sem "Secure": o painel roda por HTTP na rede interna; com HTTPS, ligar.)
+    app.config.update(SESSION_COOKIE_NAME="bastiao_painel", SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+                      MAX_CONTENT_LENGTH=2 * 1024 * 1024)
     app.json.ensure_ascii = False
 
     con = conectar(caminho_banco)  # cria as tabelas, se faltarem
@@ -51,6 +58,9 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
         regras.encerrar_sessoes_sem_sinal(banco(), agora())
 
     registrar_rotas(app)
+    from .painel import painel
+    app.register_blueprint(painel)
+    app.add_url_rule("/", "raiz", lambda: redirect("/painel/"))
     return app
 
 
@@ -111,6 +121,9 @@ def professor_autenticado():
         raise ErroRegra("token_invalido", "Token de professor inválido.", 401)
     if not prof["ativo"]:
         raise ErroRegra("professor_inativo", "Este login foi desativado pelo adm.", 403)
+    if prof["trocar_senha"]:
+        # Senha inicial (definida pelo adm): só serve para trocar a senha no painel.
+        raise ErroRegra("trocar_senha_obrigatoria", "Troque a senha inicial no painel antes de continuar.", 403)
     return prof
 
 

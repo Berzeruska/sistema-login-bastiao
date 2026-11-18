@@ -20,6 +20,11 @@ from pathlib import Path
 CAMINHO_PADRAO = os.environ.get("BASTIAO_CONFIG", "config/servidor.json")
 
 ALVO_CONFERENCIA_PIN = 0.100  # segundos (~100 ms por conferência)
+
+# Turnos para o filtro do painel (hora de Brasília). A manhã vem do horário
+# da escola (docs/referencias); tarde e noite são padrões a confirmar pelo TI,
+# que pode corrigi-los no servidor.json sem mexer no código.
+TURNOS_PADRAO = {"manha": ["07:00", "12:10"], "tarde": ["12:10", "18:00"], "noite": ["18:00", "23:00"]}
 MINIMO_ITERACOES_PIN = 20_000
 
 
@@ -33,6 +38,10 @@ class Configuracao:
     iteracoes_pin: int
     chave_secreta: str
     arquivo_ancora: str
+    turnos: dict = None  # {"manha": ["07:00", "12:10"], ...}; None = TURNOS_PADRAO
+
+    def turnos_validos(self) -> dict:
+        return self.turnos or TURNOS_PADRAO
 
 
 def calibrar_iteracoes_pin(alvo_segundos: float = ALVO_CONFERENCIA_PIN) -> int:
@@ -72,6 +81,7 @@ def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int 
         "iteracoes_pin": iteracoes_pin or calibrar_iteracoes_pin(),
         "chave_secreta": secrets.token_hex(32),
         "arquivo_ancora": str(arquivo_ancora),
+        "turnos": TURNOS_PADRAO,
     }
     caminho.parent.mkdir(parents=True, exist_ok=True)
     # Cria já com permissão só para o dono (no Windows, o chmod é ignorado
@@ -80,6 +90,18 @@ def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int 
     with os.fdopen(descritor, "w", encoding="utf-8") as arquivo:
         json.dump(dados, arquivo, indent=2)
     return carregar_configuracao(caminho)
+
+
+def _validar_turnos(turnos) -> dict:
+    import re
+    if not isinstance(turnos, dict) or not turnos:
+        raise ValueError("turnos precisa ser um objeto, ex.: {\"manha\": [\"07:00\", \"12:10\"]}")
+    for nome, faixa in turnos.items():
+        if (not isinstance(faixa, list) or len(faixa) != 2
+                or not all(isinstance(h, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", h) for h in faixa)
+                or faixa[0] >= faixa[1]):
+            raise ValueError(f"turno {nome!r} inválido: use [\"HH:MM\", \"HH:MM\"], com início antes do fim")
+    return turnos
 
 
 def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
@@ -98,6 +120,7 @@ def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
             iteracoes_pin=int(dados["iteracoes_pin"]),
             chave_secreta=str(dados["chave_secreta"]),
             arquivo_ancora=str(dados["arquivo_ancora"]),
+            turnos=_validar_turnos(dados.get("turnos", TURNOS_PADRAO)),
         )
     except (ValueError, KeyError, TypeError) as erro:
         raise ErroConfiguracao(f"Arquivo de configuração {caminho} inválido: {erro}") from erro

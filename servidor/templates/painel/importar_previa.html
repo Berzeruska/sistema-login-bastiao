@@ -1,0 +1,35 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Prévia da importação{% endblock %}
+{% block conteudo %}
+<h1>Prévia: {{ nome_arquivo }}</h1>
+<p class="sub">Nada foi gravado ainda.</p>
+<div class="cartao">
+  <p><strong>{{ previa.novos|length }}</strong> aluno(s) novo(s) serão adicionados. <strong>{{ previa.ja_existiam }}</strong> já existem e ficam como estão.</p>
+  {% if previa.possiveis_duplicados %}
+  <div class="msg aviso">
+    <strong>Possíveis duplicados</strong> (mesmo nome em salas diferentes). A importação não altera nada neles; confira se é a mesma pessoa:
+    <ul>
+    {% for grupo in previa.possiveis_duplicados %}
+      <li>{{ grupo.nome }}: {% for a in grupo.alunos %}{{ a.sala }}{% if a.novo %} (novo){% endif %}{{ ', ' if not loop.last }}{% endfor %}</li>
+    {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <form class="junto" method="post" action="{{ url_for('painel.importar_confirmar') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button type="submit">Confirmar importação</button>
+  </form>
+  <form class="junto" method="post" action="{{ url_for('painel.importar_cancelar') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="secundario" type="submit">Cancelar</button>
+  </form>
+</div>
+{% if previa.novos %}
+<h2>Novos</h2>
+<div class="rolagem cartao tabela">
+<table><thead><tr><th>Nome</th><th>Sala</th></tr></thead><tbody>
+{% for a in previa.novos %}<tr><td>{{ a.nome }}</td><td>{{ a.sala }}</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{% endif %}
+{% endblock %}

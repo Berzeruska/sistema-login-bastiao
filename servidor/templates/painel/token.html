@@ -1,0 +1,11 @@
+{% extends "painel/base.html" %}
+{% block titulo %}{{ titulo }}{% endblock %}
+{% block conteudo %}
+<div class="cartao estreito">
+  <h1>{{ titulo }}: {{ nome }}</h1>
+  <p class="sub"><strong>Este token aparece só agora.</strong> Copie e use para configurar o notebook; o servidor guarda apenas o hash.</p>
+  <code class="token">{{ token }}</code>
+  <p>No notebook: <span class="mono">python -m cliente configurar --servidor http://IP-DO-SERVIDOR:8080 --maquina {{ nome }} --token &lt;token acima&gt;</span></p>
+  <a class="botao" href="{{ url_for('painel.maquinas') }}">Voltar às máquinas</a>
+</div>
+{% endblock %}

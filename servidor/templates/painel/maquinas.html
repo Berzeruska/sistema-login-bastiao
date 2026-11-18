@@ -1,0 +1,71 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Máquinas{% endblock %}
+{% block conteudo %}
+<h1>Máquinas</h1>
+<p class="sub">Cada notebook tem um token próprio, mostrado uma única vez ao registrar ou reemitir.</p>
+
+<form class="linha cartao" method="post" action="{{ url_for('painel.registrar_maquina') }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label>Nome <input name="nome" placeholder="NB-ESC-07" required size="14"></label>
+  <label>Número físico (opcional) <input name="numero_fisico" placeholder="07" size="6"></label>
+  <button type="submit">Registrar máquina</button>
+</form>
+
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Máquina</th><th>Número físico</th><th>Versão do cliente</th><th>Último uso</th><th>Token</th></tr></thead>
+  <tbody>
+  {% for m in maquinas %}
+    <tr class="{{ 'inativo' if m.revogada_em }}">
+      <td>{{ m.nome }}</td>
+      <td class="nowrap">
+        <form class="junto" method="post" action="{{ url_for('painel.numero_fisico', nome=m.nome) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input name="numero_fisico" value="{{ m.numero_fisico or '' }}" size="4">
+          <button class="pequeno secundario" type="submit">Salvar</button>
+        </form>
+      </td>
+      <td>{% if m.versao_status == 'ok' %}<span class="selo bom">oficial</span>{% elif m.versao_status == 'desconhecida' %}<span class="selo ruim">desconhecida</span>{% elif m.versao_status == 'ausente' %}<span class="selo ruim">sem versão</span>{% else %}<span class="selo">ainda não conectou</span>{% endif %}</td>
+      <td class="nowrap">{{ m.ultimo_uso|hora if m.ultimo_uso else '—' }}</td>
+      <td class="nowrap">
+        {% if m.revogada_em %}
+          <span class="selo ruim">revogada {{ (m.revogada_em|hora)[:10] }}</span>
+          <form class="junto" method="post" action="{{ url_for('painel.reemitir_token', nome=m.nome) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="pequeno" type="submit">Reemitir token</button>
+          </form>
+        {% else %}
+          <form class="junto" method="post" action="{{ url_for('painel.revogar_maquina', nome=m.nome) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="pequeno perigo" type="submit">Revogar</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="vazio">Nenhuma máquina registrada.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Versão oficial do cliente</h2>
+<p class="sub">Notebook que se apresentar com outro hash, ou sem hash, fica marcado como suspeito.</p>
+<form class="linha cartao" method="post" action="{{ url_for('painel.registrar_versao') }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label class="esticar">Hash (SHA-256, 64 caracteres) <input name="hash" value="{{ hash_local or '' }}" class="mono" required pattern="[0-9a-fA-F]{64}"></label>
+  <label>Descrição <input name="descricao" placeholder="ex.: v1.0 piloto" size="16"></label>
+  <button type="submit">Registrar versão</button>
+</form>
+{% if hash_local %}<p class="sub">O campo já vem com o hash da pasta <code>cliente/</code> deste servidor.</p>{% endif %}
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Hash</th><th>Descrição</th><th>Registrada em</th></tr></thead>
+  <tbody>
+  {% for v in versoes %}
+    <tr><td class="mono">{{ v.hash }}</td><td>{{ v.descricao or '—' }}</td><td class="nowrap">{{ v.registrada_em|hora }}</td></tr>
+  {% else %}
+    <tr><td colspan="3" class="vazio">Nenhuma versão registrada: todas as máquinas aparecem como suspeitas.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -124,9 +124,27 @@ sudo systemctl enable --now bastiao
 systemctl status bastiao
 ```
 
-O painel (módulo 3) será servido por este mesmo programa, na mesma porta; não haverá nada a instalar à parte.
+O painel é servido por este mesmo programa, na mesma porta: veja a seção 2.7.
 
 Nos primeiros 3 minutos depois de ligar, o servidor não encerra sessões por falta de sinal. Isso dá tempo aos notebooks de se reconectarem e esvaziarem a fila.
+
+### 2.7 Painel
+
+No navegador de qualquer computador da rede da escola: **`http://IP-DO-PC-CENTRAL:8080/painel/`** (no próprio PC central, `http://127.0.0.1:8080/painel/`).
+
+- **Adm:** usuário `adm` e a senha do adm.
+- **Professores:** o usuário criado pelo adm e a senha inicial. No primeiro acesso, o painel exige trocar a senha antes de qualquer outra coisa; assim o adm não conhece a senha definitiva.
+- O login dura 8 horas. Desativar um professor, ou trocar a senha, derruba as sessões abertas dele na hora.
+- **Turnos do filtro de sessões:** ficam no `config/servidor.json`, campo `turnos`. O padrão é manhã 07:00–12:10, tarde 12:10–18:00, noite 18:00–23:00 (hora de Brasília). Para mudar, edite o arquivo e reinicie o serviço (`sudo systemctl restart bastiao`).
+
+Para conhecer o painel antes de ter dados reais, use um banco de **demonstração**, com dados fictícios e separado do real:
+
+```
+python -m servidor --banco demo/demo.sqlite3 --config demo/servidor.json semear-demo
+python -m servidor --banco demo/demo.sqlite3 --config demo/servidor.json rodar
+```
+
+O comando mostra as senhas de demonstração. Ele se recusa a rodar no banco real e em qualquer banco que já tenha dados, e o painel mostra a faixa "BANCO DE DEMONSTRAÇÃO". Para refazer, apague a pasta `demo/`.
 
 ## 3. Backup do `config/servidor.json` — SEPARADO do banco
 

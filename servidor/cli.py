@@ -193,6 +193,21 @@ def cmd_registrar_versao_cliente(con, args):
     print(f"Versão do cliente registrada: {hash_versao}")
 
 
+def cmd_semear_demo(con, args):
+    from .demo import semear_demo
+    con.close()
+    resultado = semear_demo(args.banco, args.config, banco_real=BANCO_PADRAO)
+    print(f"Banco de DEMONSTRAÇÃO criado em {args.banco}: {resultado['sessoes']} sessões, "
+          f"{resultado['ocorrencias']} ocorrências (dados fictícios).")
+    print(f"\nPara abrir o painel:\n  python -m servidor --banco {args.banco} --config {args.config} rodar")
+    print("  e no navegador: http://127.0.0.1:8080/painel/")
+    usuario, senha = resultado["adm"]
+    print(f"\nAdm: usuário {usuario}, senha {senha}")
+    for usuario, senha, trocou in resultado["professores"]:
+        extra = "" if trocou else "  (primeiro acesso: vai pedir para trocar a senha)"
+        print(f"Professor: usuário {usuario}, senha {senha}{extra}")
+
+
 def cmd_encerrar_sem_sinal(con, args):
     total = regras.encerrar_sessoes_sem_sinal(con, agora_utc())
     print(f"{total} sessão(ões) encerrada(s) como sem aviso.")
@@ -220,6 +235,11 @@ def cmd_rodar(con, args):
     import waitress
     print(f"Servidor no ar em http://{args.host}:{args.porta} (waitress, {args.threads} threads).")
     waitress.serve(app, host=args.host, port=args.porta, threads=args.threads)
+
+
+class _ConexaoNula:
+    def close(self):
+        pass
 
 
 def montar_parser() -> argparse.ArgumentParser:
@@ -284,6 +304,9 @@ def montar_parser() -> argparse.ArgumentParser:
     p.add_argument("--descricao", help="ex.: v1.0 piloto")
     p.set_defaults(func=cmd_registrar_versao_cliente)
 
+    sub.add_parser("semear-demo", help="cria um banco de DEMONSTRAÇÃO com dados fictícios (nunca no real)"
+                   ).set_defaults(func=cmd_semear_demo)
+
     sub.add_parser("encerrar-sem-sinal", help="fecha sessões sem sinal há mais de 3 min").set_defaults(
         func=cmd_encerrar_sem_sinal)
     sub.add_parser("listar-pin-compartilhado", help="sessões fechadas por login do aluno em outra máquina"
@@ -300,6 +323,12 @@ def montar_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = montar_parser().parse_args(argv)
+    if args.comando == "semear-demo":
+        try:
+            return cmd_semear_demo(_ConexaoNula(), args) or 0
+        except (ErroRegra, ErroConfiguracao) as erro:
+            print(f"Erro: {getattr(erro, 'mensagem', erro)}", file=sys.stderr)
+            return 1
     try:
         con = conectar(args.banco)
     except ErroBanco as erro:

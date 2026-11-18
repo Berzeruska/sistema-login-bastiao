@@ -1,0 +1,19 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Trocar senha{% endblock %}
+{% block conteudo %}
+<div class="caixa-login cartao">
+  <h1>Trocar senha</h1>
+  {% if usuario.trocar_senha %}
+  <p class="sub">Primeiro acesso: a senha atual foi definida pelo adm. Escolha uma só sua — o adm não vai conhecê-la.</p>
+  {% else %}
+  <p class="sub">Mínimo de {{ minimo }} caracteres.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('painel.trocar_senha') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Senha atual <input name="atual" type="password" autocomplete="current-password" required></label>
+    <label>Senha nova (mín. {{ minimo }}) <input name="nova" type="password" minlength="{{ minimo }}" autocomplete="new-password" required></label>
+    <label>Repita a senha nova <input name="confirmacao" type="password" minlength="{{ minimo }}" autocomplete="new-password" required></label>
+    <button type="submit">Trocar senha</button>
+  </form>
+</div>
+{% endblock %}

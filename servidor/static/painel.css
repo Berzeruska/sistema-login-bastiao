@@ -1,0 +1,110 @@
+/* Painel do Sistema Login Bastião — simples, legível, sem framework. */
+:root {
+  --fundo: #f4f6f9;
+  --cartao: #ffffff;
+  --texto: #1d2733;
+  --suave: #5c6b7a;
+  --linha: #dde3ea;
+  --primaria: #14365c;
+  --primaria-clara: #e6edf5;
+  --alerta: #b3261e;
+  --alerta-fundo: #fdecea;
+  --aviso-fundo: #fff4d6;
+  --ok-fundo: #e6f4ea;
+  --ok: #1e6b34;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", "Ubuntu", "Noto Sans", Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--texto);
+  background: var(--fundo);
+}
+a { color: var(--primaria); }
+
+/* topo */
+.topo { background: var(--primaria); color: #fff; }
+.topo .dentro { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; padding: 10px 24px; }
+.marca { font-weight: 700; font-size: 17px; white-space: nowrap; }
+.menu { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+.menu a { color: #dfe8f2; text-decoration: none; padding: 6px 10px; border-radius: 6px; }
+.menu a:hover, .menu a.ativo { background: rgba(255,255,255,.14); color: #fff; }
+.quem { display: flex; align-items: center; gap: 10px; color: #dfe8f2; white-space: nowrap; }
+.quem a { color: #fff; }
+.quem form { display: inline; }
+.quem button { background: transparent; border: 1px solid rgba(255,255,255,.5); color: #fff; padding: 4px 10px; }
+
+.demo { background: #6b3fa0; color: #fff; text-align: center; padding: 6px; font-weight: 600; }
+
+main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 28px 0 10px; }
+.sub { color: var(--suave); margin: 0 0 18px; }
+
+.cartao { background: var(--cartao); border: 1px solid var(--linha); border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+
+/* mensagens */
+.msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; }
+.msg.ok { background: var(--ok-fundo); color: var(--ok); }
+.msg.erro { background: var(--alerta-fundo); color: var(--alerta); }
+.msg.aviso { background: var(--aviso-fundo); }
+
+/* formulários */
+form.linha { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--suave); }
+input, select {
+  font: inherit; color: var(--texto); padding: 7px 9px;
+  border: 1px solid #c4cdd6; border-radius: 6px; background: #fff; min-width: 0;
+}
+input:focus, select:focus { outline: 2px solid var(--primaria-clara); border-color: var(--primaria); }
+label.marcar { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 8px; color: var(--texto); }
+button, .botao {
+  font: inherit; cursor: pointer; border: 0; border-radius: 6px; padding: 8px 14px;
+  background: var(--primaria); color: #fff; text-decoration: none; display: inline-block;
+}
+button.secundario, .botao.secundario { background: var(--primaria-clara); color: var(--primaria); }
+button.perigo { background: var(--alerta-fundo); color: var(--alerta); }
+button.pequeno { padding: 4px 10px; font-size: 13px; }
+form.junto { display: inline; }
+
+/* tabelas */
+.rolagem { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; background: var(--cartao); }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--linha); vertical-align: top; }
+th { font-size: 13px; color: var(--suave); font-weight: 600; background: #fafbfc; white-space: nowrap; }
+tr.alerta td { background: var(--alerta-fundo); }
+tr.inativo td { color: var(--suave); }
+td.numero { text-align: right; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.vazio { color: var(--suave); padding: 18px; text-align: center; }
+
+.marca-sessao { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; margin: 2px 4px 2px 0; }
+.marca-sessao.alerta { background: var(--alerta); color: #fff; }
+.marca-sessao.info { background: var(--primaria-clara); color: var(--primaria); }
+.selo { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--primaria-clara); color: var(--primaria); }
+.selo.ruim { background: var(--alerta-fundo); color: var(--alerta); }
+.selo.bom { background: var(--ok-fundo); color: var(--ok); }
+
+code.token { display: block; font-size: 17px; padding: 14px; background: #111a24; color: #e8f0f8; border-radius: 8px; word-break: break-all; }
+.mono { font-family: "Ubuntu Mono", Consolas, monospace; font-size: 13px; word-break: break-all; }
+
+/* login */
+.caixa-login { max-width: 380px; margin: 8vh auto; }
+.caixa-login form { display: flex; flex-direction: column; gap: 12px; }
+.caixa-login button { margin-top: 6px; }
+
+.lista-salas { display: flex; gap: 8px; flex-wrap: wrap; }
+.lista-salas a { text-decoration: none; border: 1px solid var(--linha); background: #fff; border-radius: 8px; padding: 8px 12px; }
+.lista-salas a.ativo { border-color: var(--primaria); background: var(--primaria-clara); }
+.lista-salas small { color: var(--suave); }
+
+/* utilitários (o CSP proíbe estilos embutidos no HTML) */
+.cartao.tabela { padding: 0; }
+.sem-topo { margin-top: 0; }
+.sem-margem { margin: 0; }
+.esticar { flex: 1; }
+.estreito { max-width: 720px; }
+.espaco-baixo { margin-bottom: 12px; }

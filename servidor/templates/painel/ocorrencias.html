@@ -1,0 +1,51 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Ocorrências{% endblock %}
+{% block conteudo %}
+<h1>Ocorrências de adulteração</h1>
+<p class="sub">Sinais de que algo foi mexido no notebook ou no cliente. Cada linha tem máquina, horário e, se havia sessão, o aluno.</p>
+
+{% if maquinas_suspeitas %}
+<div class="cartao">
+  <h2 class="sem-topo">Máquinas sem versão de cliente reconhecida (agora)</h2>
+  <table>
+    <thead><tr><th>Máquina</th><th>Situação</th><th>Hash apresentado</th><th>Desde</th></tr></thead>
+    <tbody>
+    {% for m in maquinas_suspeitas %}
+      <tr class="alerta"><td>{{ m.nome }}</td>
+        <td>{{ 'sem versão (não apresentou hash)' if m.versao_status == 'ausente' else 'versão desconhecida' }}</td>
+        <td class="mono">{{ m.versao_hash or '—' }}</td><td class="nowrap">{{ m.versao_conferida_em|hora }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<form class="linha cartao" method="get" action="{{ url_for('painel.ocorrencias') }}">
+  <label>Tipo
+    <select name="tipo">
+      <option value="">Todos</option>
+      {% for chave, rotulo in tipos.items() %}<option value="{{ chave }}" {{ 'selected' if tipo == chave }}>{{ rotulo }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Filtrar</button>
+</form>
+
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Horário</th><th>Ocorrência</th><th>Máquina</th><th>Aluno da sessão</th><th>Detalhes</th></tr></thead>
+  <tbody>
+  {% for l in linhas %}
+    <tr>
+      <td class="nowrap">{{ l.o.horario|hora }}</td>
+      <td>{{ l.rotulo }}</td>
+      <td class="nowrap">{{ l.o.maquina_nome }}{% if l.o.numero_fisico %} <small>(nº {{ l.o.numero_fisico }})</small>{% endif %}</td>
+      <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_sala }}{% else %}—{% endif %}</td>
+      <td class="mono">{{ l.detalhes }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="vazio">Nenhuma ocorrência.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

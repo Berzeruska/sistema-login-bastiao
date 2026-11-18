@@ -86,6 +86,7 @@ def test_toda_acao_de_professor_vai_para_auditoria(com_pin):
              if a["ator_tipo"] == "professor" and a["acao"] != "senha_errada"]
     # fixture com_pin: login + liberação; aqui: login + apagar + zerar tentativas
     assert acoes == [
+        ("professor", prof_id, "trocar_senha"),  # primeiro acesso, feito no conftest
         ("professor", prof_id, "login"),
         ("professor", prof_id, "liberar_cadastro_pin"),
         ("professor", prof_id, "login"),

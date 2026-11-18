@@ -78,7 +78,8 @@ def con(caminho_banco, relogio):
     """Banco com adm, um professor, duas máquinas e os alunos do CSV de exemplo."""
     con = conectar(caminho_banco)
     regras.criar_adm(con, relogio(), SENHA_ADM)
-    regras.criar_professor(con, relogio(), SENHA_ADM, "prof.maria", "Maria Professora", SENHA_PROF)
+    prof_id = regras.criar_professor(con, relogio(), SENHA_ADM, "prof.maria", "Maria Professora", "senha-inicial-1")
+    regras.trocar_senha_professor(con, relogio(), prof_id, "senha-inicial-1", SENHA_PROF)  # já fez o 1º acesso
     regras.importar_alunos(con, relogio(), SENHA_ADM, CSV_EXEMPLO)
     yield con
     con.close()

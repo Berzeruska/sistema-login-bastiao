@@ -14,7 +14,7 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 4
+VERSAO_ESQUEMA = 5
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS professores (
     nome TEXT NOT NULL,
     senha_hash TEXT NOT NULL,
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+    -- 1 = senha inicial (definida pelo adm): o professor troca antes de usar.
+    trocar_senha INTEGER NOT NULL DEFAULT 1 CHECK (trocar_senha IN (0, 1)),
     erros_seguidos INTEGER NOT NULL DEFAULT 0,
     bloqueado_ate TEXT,
     criado_em TEXT NOT NULL
@@ -96,7 +98,9 @@ CREATE TABLE IF NOT EXISTS fila_processados (
 CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sala_chave TEXT NOT NULL,
-    professor_id INTEGER NOT NULL REFERENCES professores(id),
+    -- Quem liberou: um professor (professor_id) ou o adm (ator_tipo = 'adm').
+    ator_tipo TEXT NOT NULL DEFAULT 'professor' CHECK (ator_tipo IN ('professor', 'adm')),
+    professor_id INTEGER REFERENCES professores(id),
     inicio TEXT NOT NULL,
     fim TEXT NOT NULL
 );

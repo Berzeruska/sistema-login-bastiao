@@ -1,0 +1,22 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Uso sem registro{% endblock %}
+{% block conteudo %}
+<h1>Uso sem registro e logs do Windows</h1>
+<div class="msg aviso">
+  Esta tela é preenchida pelo <strong>módulo 4 (coletor de eventos do Windows)</strong>, que ainda não foi feito.
+  Ele vai trazer os logons, logoffs e desligamentos de cada notebook e marcar como <em>uso sem registro</em>
+  os períodos em que o Windows foi usado sem sessão aberta no Bastião.
+</div>
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Recebido</th><th>Máquina</th><th>Evento</th><th>Hora no notebook</th></tr></thead>
+  <tbody>
+  {% for e in eventos %}
+    <tr><td class="nowrap">{{ e.recebido_em|hora }}</td><td>{{ e.maquina_nome }}</td><td>{{ e.codigo }}</td><td>{{ e.horario_maquina or '—' }}</td></tr>
+  {% else %}
+    <tr><td colspan="4" class="vazio">Nenhum evento do Windows recebido ainda (módulo 4).</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

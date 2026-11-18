@@ -1,0 +1,53 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Sessões{% endblock %}
+{% block conteudo %}
+<h1>Sessões</h1>
+<p class="sub">Quem usou cada notebook, e quando. Horários de Brasília. Período: {{ periodo }}.</p>
+
+<form class="linha cartao" method="get" action="{{ url_for('painel.sessoes') }}">
+  <label>Data <input type="date" name="data" value="{{ filtros.data }}"></label>
+  <label>Turno
+    <select name="turno">
+      <option value="">Todos</option>
+      {% for chave, faixa in turnos.items() %}
+      <option value="{{ chave }}" {{ 'selected' if filtros.turno == chave }}>{{ nomes_turno.get(chave, chave) }} ({{ faixa[0] }}–{{ faixa[1] }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Sala <input name="sala" value="{{ filtros.sala }}" placeholder="ex.: 2º B" size="7"></label>
+  <label>Máquina
+    <select name="maquina">
+      <option value="">Todas</option>
+      {% for m in maquinas %}
+      <option value="{{ m.id }}" {{ 'selected' if filtros.maquina == m.id|string }}>{{ m.nome }}{% if m.numero_fisico %} (nº {{ m.numero_fisico }}){% endif %}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Aluno <input name="aluno" value="{{ filtros.aluno }}" placeholder="parte do nome"></label>
+  <label class="marcar"><input type="checkbox" name="suspeitas" value="1" {{ 'checked' if filtros.suspeitas }}> só as que pedem atenção</label>
+  <button type="submit">Filtrar</button>
+  <a class="botao secundario" href="{{ url_for('painel.sessoes') }}">Limpar</a>
+</form>
+
+<p class="sub">{{ total }} sessão(ões){% if total > limite %}; mostrando as {{ limite }} mais recentes{% endif %}. Linhas em vermelho pedem atenção.</p>
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Aluno</th><th>Sala</th><th>Máquina</th><th>Entrada</th><th>Saída</th><th>Encerramento</th><th>Atenção</th></tr></thead>
+  <tbody>
+  {% for l in linhas %}
+    <tr class="{{ 'alerta' if l.alerta }}">
+      <td>{{ l.aluno }}</td>
+      <td class="nowrap">{{ l.sala }}</td>
+      <td class="nowrap">{{ l.s.maquina_nome }}{% if l.s.numero_fisico %} <small>(nº {{ l.s.numero_fisico }})</small>{% endif %}</td>
+      <td class="nowrap">{{ l.s.entrada|hora }}</td>
+      <td class="nowrap">{{ l.s.saida|hora if l.s.saida else '—' }}</td>
+      <td>{{ l.encerramento }}</td>
+      <td>{% for m in l.marcas %}<span class="marca-sessao {{ 'alerta' if m.alerta else 'info' }}">{{ m.texto }}</span>{% endfor %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="vazio">Nenhuma sessão com esses filtros.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

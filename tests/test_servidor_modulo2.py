@@ -447,3 +447,27 @@ def test_ocorrencia_alterada_e_acusada(cenario):
     cenario.nb("POST", "/api/notebook/ocorrencias", {"tipo": "uso_sem_sessao"})
     cenario.con.execute("UPDATE ocorrencias SET tipo = 'nada' WHERE id = 1")
     assert cadeia.verificar_tabela(cenario.con, "ocorrencias")[0]["id"] == 1
+
+
+# ============================================================ carência e turnos
+
+def test_carencia_vale_so_nos_3_minutos_depois_de_ligar(con, relogio):
+    regras.marcar_inicio_do_servidor(con, relogio())
+    assert regras.em_carencia(con, relogio())
+    assert regras.em_carencia(con, relogio() + timedelta(minutes=2, seconds=59))
+    assert not regras.em_carencia(con, relogio() + timedelta(minutes=3))
+    assert not regras.em_carencia(con, relogio() - timedelta(minutes=1))  # antes de ligar não é carência
+
+
+def test_turnos_padrao_e_validacao(tmp_path):
+    from servidor import configuracao
+    cfg = configuracao.gerar_configuracao(tmp_path / "s.json", iteracoes_pin=20_000)
+    assert cfg.turnos_validos()["manha"] == ["07:00", "12:10"]
+    dados = json.loads((tmp_path / "s.json").read_text())
+    dados["turnos"]["tarde"] = ["13:00", "12:00"]  # fim antes do início
+    (tmp_path / "s.json").write_text(json.dumps(dados))
+    with pytest.raises(configuracao.ErroConfiguracao, match="tarde"):
+        configuracao.carregar_configuracao(tmp_path / "s.json")
+    dados["turnos"] = {"integral": ["07:00", "17:00"]}  # o TI pode trocar os turnos
+    (tmp_path / "s.json").write_text(json.dumps(dados))
+    assert configuracao.carregar_configuracao(tmp_path / "s.json").turnos_validos() == {"integral": ["07:00", "17:00"]}
