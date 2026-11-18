@@ -12,10 +12,12 @@ esperando cada um terminar o seu PBKDF2 com o banco travado.
 import csv
 import io
 import json
+import math
 import re
 import sqlite3
 import unicodedata
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import cadeia, seguranca
@@ -25,7 +27,8 @@ from .configuracao import Configuracao
 TAMANHO_MINIMO_SENHA_PROFESSOR = 8
 TAMANHO_MINIMO_SENHA_ADM = 12
 MAXIMO_PINS_ERRADOS = 5
-DURACAO_BLOQUEIO_ALUNO = timedelta(minutes=15)
+ESPERA_DEPOIS_DE_ERROS = timedelta(seconds=30)
+LIMITE_DIFERENCA_RELOGIO = timedelta(minutes=5)
 MAXIMO_SENHAS_ERRADAS = 5
 DURACAO_BLOQUEIO_SENHA = timedelta(minutes=15)
 DURACAO_LIBERACAO = timedelta(minutes=30)
@@ -292,12 +295,13 @@ def apagar_pin(con, agora, professor_id, aluno_id) -> None:
                             {"tinha_pin": aluno["pin_hash"] is not None})
 
 
-def desbloquear_aluno(con, agora, professor_id, aluno_id) -> None:
+def zerar_tentativas_aluno(con, agora, professor_id, aluno_id) -> None:
+    """O professor zera a contagem de PINs errados (acaba com a espera de 30 s)."""
     with transacao(con):
         aluno = _aluno(con, aluno_id)
-        con.execute("UPDATE alunos SET bloqueado_ate = NULL, tentativas_erradas = 0 WHERE id = ?", (aluno_id,))
-        registrar_auditoria(con, agora, "professor", professor_id, "desbloquear_aluno", _alvo_aluno(aluno),
-                            {"estava_bloqueado": _bloqueado(aluno, agora)})
+        con.execute("UPDATE alunos SET tentativas_erradas = 0, ultimo_erro_em = NULL WHERE id = ?", (aluno_id,))
+        registrar_auditoria(con, agora, "professor", professor_id, "zerar_tentativas_pin", _alvo_aluno(aluno),
+                            {"tentativas_antes": aluno["tentativas_erradas"]})
 
 
 # ------------------------------------------------------------------ máquinas
@@ -507,17 +511,237 @@ def cadastrar_pin(con, agora, cfg: Configuracao, nome, sala, pin, confirmacao) -
 
 # ------------------------------------------------------------------- sessões
 
-def _fechar_sessao(con, sessao, saida: str, tipo: str, motivo: str) -> None:
+# ---------------------------------------------------- hora vinda do notebook
+
+@dataclass(frozen=True)
+class Momento:
+    """Horário de um evento vindo do notebook.
+
+    O notebook manda a hora do evento e a hora do envio, as duas pelo relógio
+    dele. A diferença entre o relógio do servidor (agora) e a hora do envio é
+    o quanto o relógio do notebook está adiantado ou atrasado; o evento é
+    deslocado por ela. Assim, um evento que ficou 40 min na fila chega com a
+    hora certa, e um relógio errado (ou mexido antes da sessão) é compensado.
+    A compensação não cobre quem muda o relógio DURANTE a sessão: para isso
+    as horas brutas ficam guardadas.
+    """
+
+    horario: datetime
+    hora_evento: str | None = None
+    hora_envio: str | None = None
+    diferenca_s: float | None = None
+
+    @property
+    def relogio_divergente(self) -> bool:
+        return self.diferenca_s is not None and abs(self.diferenca_s) > LIMITE_DIFERENCA_RELOGIO.total_seconds()
+
+    def bruto(self) -> dict | None:
+        if self.hora_evento is None:
+            return None
+        return {"hora_evento": self.hora_evento, "hora_envio": self.hora_envio,
+                "diferenca_s": round(self.diferenca_s, 1)}
+
+
+def _ler_hora(texto, campo) -> datetime:
+    try:
+        momento = datetime.fromisoformat(texto)
+    except (TypeError, ValueError):
+        raise ErroRegra("hora_invalida", f"{campo} inválida.")
+    if momento.tzinfo is None:
+        raise ErroRegra("hora_invalida", f"{campo} precisa do fuso horário.")
+    return momento
+
+
+def momento_do_evento(agora, hora_evento=None, hora_envio=None) -> Momento:
+    if not hora_evento:
+        return Momento(agora)
+    evento = _ler_hora(hora_evento, "hora_evento")
+    envio = _ler_hora(hora_envio, "hora_envio") if hora_envio else evento
+    diferenca = agora - envio
+    # Nunca no futuro: no máximo, a hora em que chegou.
+    horario = min(evento + diferenca, agora).astimezone(timezone.utc).replace(microsecond=0)
+    return Momento(horario, hora_evento, hora_envio or hora_evento, diferenca.total_seconds())
+
+
+def _json(dados) -> str | None:
+    return json.dumps(dados, ensure_ascii=False, sort_keys=True) if dados else None
+
+
+# --------------------------------------------------------------- ocorrências
+
+TIPOS_OCORRENCIA_DO_CLIENTE = {
+    "fila_adulterada",            # a fila não decifrou (arquivo mexido)
+    "fila_apagada",               # a fila sumiu do disco
+    "cliente_encerrado_a_forca",  # o cliente parou sem encerrar direito
+    "uso_sem_sessao",             # notebook em uso sem sessão aberta
+}
+
+
+def _ocorrencia(con, agora, maquina, tipo, momento: Momento, sessao_id=None, detalhes=None) -> int:
+    """Grava uma ocorrência de adulteração na cadeia. Chamar dentro de `transacao()`."""
+    aluno_id = None
+    if sessao_id is not None:
+        linha = con.execute("SELECT aluno_id FROM sessoes WHERE id = ?", (sessao_id,)).fetchone()
+        aluno_id = linha["aluno_id"] if linha else None
+    detalhes = dict(detalhes or {})
+    if momento.bruto():
+        detalhes["hora_bruta"] = momento.bruto()
+    return cadeia.anexar(
+        con, "ocorrencias",
+        recebido_em=para_texto(agora), maquina_id=maquina["id"], tipo=tipo,
+        horario=para_texto(momento.horario), hora_notebook=momento.hora_evento,
+        sessao_id=sessao_id, aluno_id=aluno_id, detalhes=_json(detalhes),
+    )
+
+
+def registrar_ocorrencia_do_cliente(con, agora, maquina, tipo, momento: Momento, sessao_id=None, detalhes=None) -> int:
+    if tipo not in TIPOS_OCORRENCIA_DO_CLIENTE:
+        raise ErroRegra("ocorrencia_invalida", f"Tipo de ocorrência desconhecido: {tipo}.")
+    if sessao_id is not None and not con.execute(
+        "SELECT 1 FROM sessoes WHERE id = ? AND maquina_id = ?", (sessao_id, maquina["id"])
+    ).fetchone():
+        sessao_id = None  # sessão de outra máquina: não vincula
+    if not isinstance(detalhes, (dict, type(None))):
+        detalhes = {"texto": str(detalhes)[:500]}
+    with transacao(con):
+        return _ocorrencia(con, agora, maquina, tipo, momento, sessao_id, detalhes)
+
+
+# -------------------------------------------------------- versão do cliente
+
+def registrar_versao_cliente(con, agora, senha_adm, hash_versao: str, descricao: str | None = None) -> None:
+    exigir_adm(con, agora, senha_adm, "registrar_versao_cliente")
+    hash_versao = (hash_versao or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", hash_versao):
+        raise ErroRegra("hash_invalido", "O hash da versão precisa ter 64 caracteres hexadecimais (SHA-256).")
+    with transacao(con):
+        con.execute(
+            "INSERT INTO versoes_cliente (hash, descricao, registrada_em) VALUES (?, ?, ?) "
+            "ON CONFLICT (hash) DO UPDATE SET ativa = 1, descricao = COALESCE(excluded.descricao, descricao)",
+            (hash_versao, descricao, para_texto(agora)),
+        )
+        registrar_auditoria(con, agora, "adm", 1, "registrar_versao_cliente", f"versao:{hash_versao[:16]}",
+                            {"hash": hash_versao, "descricao": descricao})
+
+
+def conferir_versao(con, agora, maquina, hash_versao: str | None) -> str:
+    """Confere o hash dos arquivos que o cliente apresenta a cada conexão.
+
+    Máquina ativa com hash desconhecido OU sem hash nenhum fica suspeita: as
+    duas coisas indicam um cliente que não é o oficial. A ocorrência é gravada
+    quando a situação muda (não a cada sinal).
+    """
+    hash_versao = (hash_versao or "").strip().lower() or None
+    if hash_versao is None:
+        status = "ausente"
+    elif con.execute("SELECT 1 FROM versoes_cliente WHERE hash = ? AND ativa = 1", (hash_versao,)).fetchone():
+        status = "ok"
+    else:
+        status = "desconhecida"
+    if (status, hash_versao) == (maquina["versao_status"], maquina["versao_hash"]):
+        return status
+    with transacao(con):
+        con.execute("UPDATE maquinas SET versao_status = ?, versao_hash = ?, versao_conferida_em = ? WHERE id = ?",
+                    (status, hash_versao, para_texto(agora), maquina["id"]))
+        if status != "ok":
+            _ocorrencia(con, agora, maquina, f"versao_{status}", Momento(agora),
+                        detalhes={"hash_apresentado": hash_versao, "hash_anterior": maquina["versao_hash"]})
+    return status
+
+
+def maquinas_suspeitas(con) -> list[sqlite3.Row]:
+    return con.execute(
+        "SELECT * FROM maquinas WHERE versao_status IN ('ausente', 'desconhecida') ORDER BY nome"
+    ).fetchall()
+
+
+# ------------------------------------------------------------------- fila
+
+def conferir_fila(con, agora, maquina, fila) -> dict | None:
+    """Controle dos itens que chegam pela fila do notebook.
+
+    Cada item traz {instancia, seq}. Devolve a resposta guardada se o item já
+    foi processado (reenvio depois de uma resposta perdida); senão, None.
+    Uma fila nova (instância diferente) ou um buraco na numeração viram
+    ocorrência: indicam itens apagados no notebook.
+    """
+    if not fila:
+        return None
+    instancia, seq = str(fila.get("instancia") or ""), fila.get("seq")
+    if not instancia or not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        raise ErroRegra("fila_invalida", "Item de fila sem instância ou sequência válida.")
+    with transacao(con):
+        atual = con.execute("SELECT fila_instancia, fila_ultimo_seq FROM maquinas WHERE id = ?",
+                            (maquina["id"],)).fetchone()
+        ultimo = atual["fila_ultimo_seq"]
+        if atual["fila_instancia"] != instancia:
+            if atual["fila_instancia"] is not None:
+                _ocorrencia(con, agora, maquina, "fila_reiniciada", Momento(agora),
+                            detalhes={"instancia_anterior": atual["fila_instancia"],
+                                      "ultimo_seq_anterior": ultimo, "instancia_nova": instancia})
+            ultimo = 0
+            con.execute("UPDATE maquinas SET fila_instancia = ?, fila_ultimo_seq = 0 WHERE id = ?",
+                        (instancia, maquina["id"]))
+        if seq > ultimo + 1:
+            _ocorrencia(con, agora, maquina, "fila_com_lacuna", Momento(agora),
+                        detalhes={"instancia": instancia, "faltam_de": ultimo + 1, "faltam_ate": seq - 1})
+        if seq > ultimo:
+            con.execute("UPDATE maquinas SET fila_ultimo_seq = ? WHERE id = ?", (seq, maquina["id"]))
+    linha = con.execute(
+        "SELECT resposta FROM fila_processados WHERE maquina_id = ? AND instancia = ? AND seq = ?",
+        (maquina["id"], instancia, seq),
+    ).fetchone()
+    return json.loads(linha["resposta"]) if linha else None
+
+
+def marcar_processado(con, maquina, fila, resposta: dict) -> None:
+    if not fila:
+        return
+    with transacao(con):
+        con.execute(
+            "INSERT OR IGNORE INTO fila_processados (maquina_id, instancia, seq, resposta) VALUES (?, ?, ?, ?)",
+            (maquina["id"], str(fila["instancia"]), fila["seq"], json.dumps(resposta)),
+        )
+
+
+# ------------------------------------------------------------------- sessões
+
+def _registro_sessao(con, sessao, tipo, horario: str, **extras) -> None:
+    cadeia.anexar(con, "registros_sessao", sessao_id=sessao["id"], tipo=tipo, horario=horario,
+                  aluno_id=sessao["aluno_id"], maquina_id=sessao["maquina_id"], **extras)
+
+
+def _sessao(con, sessao_id) -> sqlite3.Row:
+    return con.execute("SELECT * FROM sessoes WHERE id = ?", (sessao_id,)).fetchone()
+
+
+def _fechar_sessao(con, sessao, saida: str, tipo: str, motivo: str, momento: Momento | None = None) -> None:
     con.execute(
         "UPDATE sessoes SET saida = ?, tipo_encerramento = ?, motivo_encerramento = ? WHERE id = ?",
         (saida, tipo, motivo, sessao["id"]),
     )
-    cadeia.anexar(
-        con, "registros_sessao",
-        sessao_id=sessao["id"], tipo="saida", horario=saida,
-        aluno_id=sessao["aluno_id"], maquina_id=sessao["maquina_id"],
-        tipo_encerramento=tipo, motivo_encerramento=motivo,
-    )
+    _registro_sessao(con, sessao, "saida", saida, tipo_encerramento=tipo, motivo_encerramento=motivo,
+                     hora_notebook=momento.hora_evento if momento else None,
+                     detalhe=_json(momento.bruto()) if momento else None)
+
+
+def _marcar_suspeita(con, sessao_id, horario: str, motivo: str, detalhes=None) -> None:
+    sessao = _sessao(con, sessao_id)
+    con.execute("UPDATE sessoes SET suspeita = 1, motivo_suspeita = COALESCE(motivo_suspeita, ?) WHERE id = ?",
+                (motivo, sessao_id))
+    _registro_sessao(con, sessao, "suspeita", horario, detalhe=_json({"motivo": motivo, **(detalhes or {})}))
+
+
+def _conferir_relogio(con, sessao_id, momento: Momento) -> None:
+    """Relógio do notebook a mais de 5 min do servidor: marca a sessão (uma vez)."""
+    if not momento.relogio_divergente:
+        return
+    sessao = _sessao(con, sessao_id)
+    if sessao["revisar_relogio"]:
+        return
+    con.execute("UPDATE sessoes SET revisar_relogio = 1 WHERE id = ?", (sessao_id,))
+    _registro_sessao(con, sessao, "revisar_relogio", para_texto(momento.horario),
+                     hora_notebook=momento.hora_evento, detalhe=_json(momento.bruto()))
 
 
 def marcar_inicio_do_servidor(con, agora) -> None:
@@ -533,14 +757,15 @@ def em_carencia(con, agora) -> bool:
 
 
 def encerrar_sessoes_sem_sinal(con, agora) -> int:
-    """Fecha como 'sem aviso' as sessões sem sinal há mais de 3 minutos.
+    """Fecha como 'sem aviso' as sessões sem contato há mais de 3 minutos.
 
-    A saída gravada é o horário do último sinal, não o de agora.
+    Quem decide é o último CONTATO (hora do servidor). A saída gravada é o
+    último sinal (hora do evento), não o momento da varredura.
     """
     if em_carencia(con, agora):
         return 0
     limite = para_texto(agora - LIMITE_SEM_SINAL)
-    consulta = "SELECT * FROM sessoes WHERE saida IS NULL AND ultimo_sinal < ? ORDER BY id"
+    consulta = "SELECT * FROM sessoes WHERE saida IS NULL AND ultimo_contato < ? ORDER BY id"
     # Primeiro olha sem travar: quase sempre não há nada a fechar.
     if not con.execute(consulta, (limite,)).fetchone():
         return 0
@@ -551,117 +776,321 @@ def encerrar_sessoes_sem_sinal(con, agora) -> int:
     return len(vencidas)
 
 
-def _erro_aluno_bloqueado(agora, bloqueado_ate: str) -> ErroRegra:
-    minutos = _minutos_ate(agora, bloqueado_ate)
-    return ErroRegra("aluno_bloqueado",
-                     f"PIN errado 5 vezes seguidas. Aluno bloqueado por {minutos} min; o professor pode liberar antes.",
-                     403, bloqueado_ate=bloqueado_ate)
+def _hash_token_sessao(token) -> str | None:
+    if token is None:
+        return None
+    if not isinstance(token, str) or len(token) < 20:
+        raise ErroRegra("token_sessao_invalido", "Token de sessão inválido.")
+    return seguranca.hash_token(token)
+
+
+def _abrir_sessao(con, agora, momento: Momento, maquina, aluno, origem, token_sessao,
+                  nome_digitado=None, sala_digitada=None, anterior=None) -> int:
+    """Abre a sessão (dentro de `transacao()`), fechando antes as abertas da
+    mesma máquina e as do mesmo aluno em outras máquinas."""
+    entrada = para_texto(momento.horario)
+    if anterior is not None and anterior["saida"]:
+        entrada = max(entrada, anterior["saida"])
+    aluno_id = aluno["id"] if aluno is not None else None
+    abertas = con.execute(
+        "SELECT * FROM sessoes WHERE saida IS NULL AND (maquina_id = ? OR (aluno_id IS NOT NULL AND aluno_id = ?)) "
+        "ORDER BY id", (maquina["id"], aluno_id),
+    ).fetchall()
+    for sessao in abertas:
+        motivo = MOTIVO_NOVO_LOGIN_MAQUINA if sessao["maquina_id"] == maquina["id"] else MOTIVO_NOVO_LOGIN_ALUNO
+        saida = max(sessao["entrada"], min(sessao["ultimo_sinal"], entrada))
+        _fechar_sessao(con, sessao, saida, "sem_aviso", motivo)
+
+    cursor = con.execute(
+        """INSERT INTO sessoes (aluno_id, maquina_id, origem, sessao_anterior_id, nome_digitado, sala_digitada,
+                                token_hash, entrada, ultimo_sinal, ultimo_contato)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (aluno_id, maquina["id"], origem, anterior["id"] if anterior is not None else None,
+         nome_digitado, sala_digitada, _hash_token_sessao(token_sessao), entrada, entrada, para_texto(agora)),
+    )
+    sessao_id = cursor.lastrowid
+    detalhe = {k: v for k, v in {
+        "nome_digitado": nome_digitado if aluno is None else None,
+        "sala_digitada": sala_digitada if aluno is None else None,
+        "sessao_anterior_id": anterior["id"] if anterior is not None else None,
+        "hora_bruta": momento.bruto(),
+    }.items() if v is not None}
+    _registro_sessao(con, _sessao(con, sessao_id), "entrada", entrada, origem=origem,
+                     hora_notebook=momento.hora_evento, detalhe=_json(detalhe))
+    _conferir_relogio(con, sessao_id, momento)
+    return sessao_id
 
 
 def _alvo_tentativa(aluno, maquina) -> str:
     return f"{_alvo_aluno(aluno)} na maquina:{maquina['nome']}"
 
 
-def login_aluno(con, agora, cfg: Configuracao, maquina, nome, sala, pin) -> int:
-    """Confere o PIN e abre a sessão. Devolve o id da sessão.
+def _segundos_de_espera(aluno, agora) -> int:
+    if aluno["tentativas_erradas"] < MAXIMO_PINS_ERRADOS or not aluno["ultimo_erro_em"]:
+        return 0
+    falta = (de_texto(aluno["ultimo_erro_em"]) + ESPERA_DEPOIS_DE_ERROS - agora).total_seconds()
+    return max(0, math.ceil(falta))
 
-    5 PINs errados seguidos bloqueiam o aluno por 15 minutos (o professor
-    pode liberar antes). Cada tentativa errada vai para a auditoria com a
-    máquina de onde veio: se alguém bloquear um colega de propósito, dá para
-    saber em qual notebook e quando.
+
+def _erro_aguarde(segundos: int) -> ErroRegra:
+    return ErroRegra("aguarde_para_tentar",
+                     f"PIN errado 5 vezes seguidas. Aguarde {segundos} s para tentar de novo.",
+                     429, segundos_restantes=segundos)
+
+
+def _conferir_pin_ao_vivo(con, agora, cfg: Configuracao, maquina, aluno, pin, ao_acertar):
+    """Confere o PIN na hora, com a regra de espera.
+
+    A partir do 5º PIN errado seguido, cada nova tentativa só é aceita 30 s
+    depois do último erro; a resposta diz quantos segundos faltam. O acerto
+    zera a contagem. Cada erro vai para a auditoria com a máquina de origem.
+    `ao_acertar(con)` roda dentro da mesma transação que zera a contagem.
     """
-    _validar_pin(pin)
-    aluno = _buscar_aluno(con, nome, sala)
-    if aluno is None:
-        seguranca.gastar_tempo_como_conferencia_pin(pin, cfg.pepper, cfg.iteracoes_pin)
-        raise dados_nao_conferem()
-    if _bloqueado(aluno, agora):
+    espera = _segundos_de_espera(aluno, agora)
+    if espera:
         with transacao(con):
-            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_durante_bloqueio",
+            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_durante_espera",
                                 _alvo_tentativa(aluno, maquina),
-                                {"maquina": maquina["nome"], "bloqueado_ate": aluno["bloqueado_ate"]})
-        raise _erro_aluno_bloqueado(agora, aluno["bloqueado_ate"])
+                                {"maquina": maquina["nome"], "segundos_restantes": espera})
+        raise _erro_aguarde(espera)
     if aluno["pin_hash"] is None:
         raise ErroRegra("pin_nao_cadastrado", "Este aluno ainda não cadastrou o PIN.", 409)
 
     correto = seguranca.conferir_hash_pin(pin, cfg.pepper, aluno["pin_hash"])  # fora da transação
 
-    erro = None
-    sessao_id = None
+    erro, resultado = None, None
     with transacao(con):
-        # Relê dentro da transação: outro login pode ter mudado o aluno
+        # Relê dentro da transação: outro pedido pode ter mudado o aluno
         # enquanto o PIN era conferido.
         atual = con.execute("SELECT * FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()
         if atual["pin_hash"] != aluno["pin_hash"]:
-            raise dados_nao_conferem()  # o PIN foi apagado/trocado no meio do caminho
-        if _bloqueado(atual, agora):
-            raise _erro_aluno_bloqueado(agora, atual["bloqueado_ate"])
-
+            raise dados_nao_conferem()  # o PIN foi apagado ou trocado no meio do caminho
+        espera = _segundos_de_espera(atual, agora)
+        if espera:
+            raise _erro_aguarde(espera)
         if not correto:
-            # Bloqueio vencido: a contagem recomeça do zero.
-            erros = (0 if atual["bloqueado_ate"] else atual["tentativas_erradas"]) + 1
-            bloqueia = erros >= MAXIMO_PINS_ERRADOS
-            bloqueado_ate = para_texto(agora + DURACAO_BLOQUEIO_ALUNO) if bloqueia else None
-            con.execute("UPDATE alunos SET tentativas_erradas = ?, bloqueado_ate = ? WHERE id = ?",
-                        (0 if bloqueia else erros, bloqueado_ate, aluno["id"]))
-            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado",
-                                _alvo_tentativa(aluno, maquina),
-                                {"maquina": maquina["nome"], "erros_seguidos": erros,
-                                 "bloqueado_ate": bloqueado_ate})
-            # O erro só é lançado depois do COMMIT, fora do bloco, para a
-            # tentativa errada ficar gravada.
-            erro = _erro_aluno_bloqueado(agora, bloqueado_ate) if bloqueia else dados_nao_conferem()
+            erros = atual["tentativas_erradas"] + 1
+            con.execute("UPDATE alunos SET tentativas_erradas = ?, ultimo_erro_em = ? WHERE id = ?",
+                        (erros, para_texto(agora), aluno["id"]))
+            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado", _alvo_tentativa(aluno, maquina),
+                                {"maquina": maquina["nome"], "erros_seguidos": erros})
+            # O erro só é lançado depois do COMMIT, para a tentativa ficar gravada.
+            erro = (_erro_aguarde(math.ceil(ESPERA_DEPOIS_DE_ERROS.total_seconds()))
+                    if erros >= MAXIMO_PINS_ERRADOS else dados_nao_conferem())
         else:
-            con.execute("UPDATE alunos SET tentativas_erradas = 0, bloqueado_ate = NULL WHERE id = ?",
-                        (aluno["id"],))
-            abertas = con.execute(
-                "SELECT * FROM sessoes WHERE saida IS NULL AND (maquina_id = ? OR aluno_id = ?) ORDER BY id",
-                (maquina["id"], aluno["id"]),
-            ).fetchall()
-            for sessao in abertas:
-                motivo = (MOTIVO_NOVO_LOGIN_MAQUINA if sessao["maquina_id"] == maquina["id"]
-                          else MOTIVO_NOVO_LOGIN_ALUNO)
-                _fechar_sessao(con, sessao, sessao["ultimo_sinal"], "sem_aviso", motivo)
-
-            entrada = para_texto(agora)
-            cursor = con.execute(
-                "INSERT INTO sessoes (aluno_id, maquina_id, entrada, ultimo_sinal) VALUES (?, ?, ?, ?)",
-                (aluno["id"], maquina["id"], entrada, entrada),
-            )
-            sessao_id = cursor.lastrowid
-            cadeia.anexar(con, "registros_sessao", sessao_id=sessao_id, tipo="entrada", horario=entrada,
-                          aluno_id=aluno["id"], maquina_id=maquina["id"])
+            con.execute("UPDATE alunos SET tentativas_erradas = 0, ultimo_erro_em = NULL WHERE id = ?", (aluno["id"],))
+            resultado = ao_acertar(con)
     if erro:
         raise erro
+    return resultado
+
+
+def login_aluno(con, agora, cfg: Configuracao, maquina, nome, sala, pin, token_sessao=None,
+                momento: Momento | None = None) -> int:
+    """Login com rede: confere o PIN na hora e abre a sessão. Devolve o id."""
+    _validar_pin(pin)
+    momento = momento or Momento(agora)
+    aluno = _buscar_aluno(con, nome, sala)
+    if aluno is None:
+        seguranca.gastar_tempo_como_conferencia_pin(pin, cfg.pepper, cfg.iteracoes_pin)
+        raise dados_nao_conferem()
+    _hash_token_sessao(token_sessao)  # valida antes de conferir o PIN
+    return _conferir_pin_ao_vivo(
+        con, agora, cfg, maquina, aluno, pin,
+        lambda con: _abrir_sessao(con, agora, momento, maquina, aluno, "online", token_sessao),
+    )
+
+
+def _pin_confere(cfg, aluno, pin) -> bool:
+    if aluno is None or aluno["pin_hash"] is None or not isinstance(pin, str) or not _PIN_VALIDO.fullmatch(pin):
+        return False
+    return seguranca.conferir_hash_pin(pin, cfg.pepper, aluno["pin_hash"])
+
+
+def login_provisorio(con, agora, cfg: Configuracao, maquina, nome, sala, pin, token_sessao,
+                     momento: Momento) -> int:
+    """Login feito sem rede, que chega depois pela fila.
+
+    O notebook já foi liberado; aqui só se registra e confere. Não há espera
+    nem contagem de erros (a tentativa já aconteceu). Se o PIN não conferir,
+    ou se nome/sala não existirem, a sessão fica marcada como suspeita, com
+    máquina e horário, e guarda o que foi digitado.
+    """
+    nome, sala = _limpar(nome)[:120], _limpar(sala)[:40]
+    aluno = _buscar_aluno(con, nome, sala)
+    if aluno is None:
+        seguranca.gastar_tempo_como_conferencia_pin(str(pin), cfg.pepper, cfg.iteracoes_pin)
+        motivo = "nome_ou_sala_inexistente"
+    elif aluno["pin_hash"] is None:
+        motivo = "aluno_sem_pin"
+    else:
+        motivo = None if _pin_confere(cfg, aluno, pin) else "pin_errado"
+    with transacao(con):
+        sessao_id = _abrir_sessao(con, agora, momento, maquina, aluno, "provisoria", token_sessao,
+                                  nome_digitado=nome, sala_digitada=sala)
+        if motivo:
+            _marcar_suspeita(con, sessao_id, para_texto(momento.horario), motivo,
+                             {"maquina": maquina["nome"]})
+        if motivo == "pin_errado":
+            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado_provisorio",
+                                _alvo_tentativa(aluno, maquina),
+                                {"maquina": maquina["nome"], "sessao_id": sessao_id})
     return sessao_id
 
 
-def _sessao_aberta_da_maquina(con, maquina, sessao_id) -> sqlite3.Row:
+def _sessao_da_maquina(con, maquina, sessao_id) -> sqlite3.Row:
     sessao = con.execute(
         "SELECT * FROM sessoes WHERE id = ? AND maquina_id = ?", (sessao_id, maquina["id"])
     ).fetchone()
     if sessao is None:
         raise ErroRegra("sessao_nao_encontrada", "Sessão não encontrada nesta máquina.", 404)
+    return sessao
+
+
+def _exigir_aberta(sessao) -> None:
     if sessao["saida"] is not None:
         raise ErroRegra("sessao_encerrada", "Esta sessão já foi encerrada.", 409,
                         tipo_encerramento=sessao["tipo_encerramento"],
                         motivo_encerramento=sessao["motivo_encerramento"])
-    return sessao
 
 
-def registrar_sinal(con, agora, maquina, sessao_id) -> None:
+def registrar_sinal(con, agora, maquina, sessao_id, momento: Momento | None = None) -> None:
+    momento = momento or Momento(agora)
     with transacao(con):
-        sessao = _sessao_aberta_da_maquina(con, maquina, sessao_id)
-        horario = para_texto(agora)
-        con.execute("UPDATE sessoes SET ultimo_sinal = ? WHERE id = ?", (horario, sessao["id"]))
-        cadeia.anexar(con, "registros_sessao", sessao_id=sessao["id"], tipo="sinal", horario=horario,
-                      aluno_id=sessao["aluno_id"], maquina_id=sessao["maquina_id"])
+        sessao = _sessao_da_maquina(con, maquina, sessao_id)
+        _exigir_aberta(sessao)
+        horario = max(para_texto(momento.horario), sessao["ultimo_sinal"])  # nunca anda para trás
+        con.execute("UPDATE sessoes SET ultimo_sinal = ?, ultimo_contato = ? WHERE id = ?",
+                    (horario, para_texto(agora), sessao["id"]))
+        _registro_sessao(con, sessao, "sinal", horario, hora_notebook=momento.hora_evento)
+        _conferir_relogio(con, sessao["id"], momento)
 
 
-def encerrar_sessao(con, agora, maquina, sessao_id) -> None:
+def encerrar_sessao(con, agora, maquina, sessao_id, momento: Momento | None = None) -> None:
+    momento = momento or Momento(agora)
     with transacao(con):
-        sessao = _sessao_aberta_da_maquina(con, maquina, sessao_id)
-        _fechar_sessao(con, sessao, para_texto(agora), "normal", MOTIVO_NORMAL)
+        sessao = _sessao_da_maquina(con, maquina, sessao_id)
+        _exigir_aberta(sessao)
+        saida = max(para_texto(momento.horario), sessao["ultimo_sinal"])
+        _fechar_sessao(con, sessao, saida, "normal", MOTIVO_NORMAL, momento)
+        _conferir_relogio(con, sessao["id"], momento)
+
+
+def confirmar_pin(con, agora, cfg: Configuracao, maquina, sessao_id, pin, provisorio=False,
+                  momento: Momento | None = None) -> None:
+    """PIN pedido de novo depois que a tela apagou.
+
+    Com rede (provisorio=False): conferido na hora, com a regra de espera;
+    a sessão precisa estar aberta. Sem rede, o notebook já liberou e manda o
+    PIN depois pela fila (provisorio=True): se não conferir, a sessão é
+    marcada como suspeita.
+    """
+    momento = momento or Momento(agora)
+    sessao = _sessao_da_maquina(con, maquina, sessao_id)
+    aluno = con.execute("SELECT * FROM alunos WHERE id = ?", (sessao["aluno_id"],)).fetchone() \
+        if sessao["aluno_id"] is not None else None
+    if provisorio:
+        if not _pin_confere(cfg, aluno, pin):
+            with transacao(con):
+                _marcar_suspeita(con, sessao_id, para_texto(momento.horario), "pin_errado_no_retorno",
+                                 {"maquina": maquina["nome"]})
+                if aluno is not None:
+                    registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado_provisorio",
+                                        _alvo_tentativa(aluno, maquina),
+                                        {"maquina": maquina["nome"], "sessao_id": sessao_id})
+        return
+    _validar_pin(pin)
+    _exigir_aberta(sessao)
+    if aluno is None:
+        raise dados_nao_conferem()
+
+    def ao_acertar(con):
+        con.execute("UPDATE sessoes SET ultimo_contato = ? WHERE id = ?", (para_texto(agora), sessao_id))
+
+    _conferir_pin_ao_vivo(con, agora, cfg, maquina, aluno, pin, ao_acertar)
+
+
+def retomar_sessao(con, agora, cfg: Configuracao, maquina, token_anterior, token_novo, momento: Momento,
+                   pin=None, provisorio=False) -> dict:
+    """Retoma, com o token de sessão, uma sessão que o servidor fechou por
+    falta de sinal enquanto o notebook seguia em uso (servidor ou rede fora).
+
+    Cria uma sessão nova, marcada como 'retomada', ligada à anterior. Só vale
+    para sessões fechadas por falta de sinal: uma sessão encerrada porque o
+    mesmo aluno entrou em outra máquina NÃO pode ser retomada (desfaria o
+    indício de PIN compartilhado).
+    """
+    if not token_anterior:
+        raise ErroRegra("token_sessao_invalido", "Envie o token da sessão.")
+    _hash_token_sessao(token_novo)
+    anterior = con.execute("SELECT * FROM sessoes WHERE token_hash = ? AND maquina_id = ?",
+                           (_hash_token_sessao(token_anterior), maquina["id"])).fetchone()
+    if anterior is None:
+        raise ErroRegra("sessao_nao_encontrada", "Sessão não encontrada nesta máquina.", 404)
+    if anterior["saida"] is None:
+        with transacao(con):
+            con.execute("UPDATE sessoes SET ultimo_contato = ? WHERE id = ?", (para_texto(agora), anterior["id"]))
+        return {"sessao_id": anterior["id"], "ja_aberta": True}
+    if anterior["motivo_encerramento"] != MOTIVO_SEM_SINAL:
+        raise ErroRegra("retomada_recusada",
+                        "Esta sessão foi encerrada e não pode ser retomada. Faça login de novo.", 409,
+                        motivo_encerramento=anterior["motivo_encerramento"])
+
+    ja = con.execute("SELECT * FROM sessoes WHERE sessao_anterior_id = ? AND origem = 'retomada'",
+                     (anterior["id"],)).fetchone()
+    if ja is not None:
+        # Retomada repetida (a resposta anterior se perdeu): devolve a mesma.
+        with transacao(con):
+            con.execute("UPDATE sessoes SET token_hash = ?, ultimo_contato = ? WHERE id = ?",
+                        (_hash_token_sessao(token_novo), para_texto(agora), ja["id"]))
+        return {"sessao_id": ja["id"], "ja_retomada": True}
+
+    aluno = con.execute("SELECT * FROM alunos WHERE id = ?", (anterior["aluno_id"],)).fetchone() \
+        if anterior["aluno_id"] is not None else None
+
+    def criar(con):
+        sessao_id = _abrir_sessao(con, agora, momento, maquina, aluno, "retomada", token_novo,
+                                  anterior["nome_digitado"], anterior["sala_digitada"], anterior=anterior)
+        if anterior["suspeita"]:
+            _marcar_suspeita(con, sessao_id, para_texto(momento.horario), "retomada_de_sessao_suspeita",
+                             {"sessao_anterior_id": anterior["id"]})
+        return sessao_id
+
+    if pin is None:
+        with transacao(con):
+            return {"sessao_id": criar(con)}
+    if provisorio or aluno is None:
+        confere = _pin_confere(cfg, aluno, pin)
+        with transacao(con):
+            sessao_id = criar(con)
+            if not confere:
+                _marcar_suspeita(con, sessao_id, para_texto(momento.horario), "pin_errado_no_retorno",
+                                 {"maquina": maquina["nome"]})
+        return {"sessao_id": sessao_id}
+    _validar_pin(pin)
+    return {"sessao_id": _conferir_pin_ao_vivo(con, agora, cfg, maquina, aluno, pin, criar)}
+
+
+# ---------------------------------------------------------- adm no notebook
+
+def hash_senha_adm(con) -> str:
+    """O hash da senha do adm, para o notebook conferir o desbloqueio sem rede.
+
+    É o mesmo PBKDF2 de 600 mil iterações: quem copiar o hash de um notebook
+    ainda precisa adivinhar uma senha de 12+ caracteres, devagar.
+    """
+    linha = con.execute("SELECT senha_hash FROM adm WHERE id = 1").fetchone()
+    if linha is None:
+        raise ErroRegra("adm_inexistente", "O adm ainda não foi criado.", 404)
+    return linha["senha_hash"]
+
+
+def desbloqueio_offline_pelo_adm(con, agora, maquina, momento: Momento) -> None:
+    """Registra um desbloqueio feito sem rede (senha conferida no notebook)."""
+    with transacao(con):
+        registrar_auditoria(con, agora, "adm", 1, "desbloquear_maquina_offline", f"maquina:{maquina['nome']}",
+                            {"numero_fisico": maquina["numero_fisico"], "horario": para_texto(momento.horario),
+                             "hora_bruta": momento.bruto()})
 
 
 def sessoes_com_pin_compartilhado(con) -> list[sqlite3.Row]:

@@ -1,6 +1,6 @@
 # Especificação — Sistema de Registro de Acesso aos Notebooks
 
-Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; o bloqueio por PIN errado passa a ser temporário)
+Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; PIN errado 5 vezes pede espera de 30 segundos, sem bloqueio; login provisório sem rede; tela apagada pede o PIN de novo)
 
 ## Resumo do acordado
 
@@ -58,19 +58,34 @@ O adm do software não é o administrador do Windows, que continua sendo do Esta
 
 1. Ao ligar ou desbloquear o notebook, a tela de login ocupa a tela inteira.
 2. O aluno digita sala, nome e PIN. Antes de comparar, o servidor ignora acentos, maiúsculas e espaços extras; na sala, ignora também º, ª, hífen e espaço ("2º B", "2b" e "2-B" são a mesma sala).
-3. Nome ou sala fora da lista, ou PIN errado: acesso recusado, sempre com a mesma mensagem ("dados não conferem"), para não revelar quais nomes existem. Depois de 5 erros seguidos no mesmo nome, ele fica bloqueado por 15 minutos; o professor pode liberar antes. Cada tentativa errada fica registrada, com o notebook de onde veio, para que um bloqueio feito de propósito possa ser rastreado.
+3. Nome ou sala fora da lista, ou PIN errado: acesso recusado, sempre com a mesma mensagem ("dados não conferem"), para não revelar quais nomes existem. A partir do 5º erro seguido no mesmo nome, cada nova tentativa só é aceita 30 segundos depois do último erro, e a tela mostra quantos segundos faltam. O acerto zera a contagem, e o professor também pode zerá-la. Cada tentativa errada fica registrada, com o notebook de onde veio.
 4. Tudo certo: a sessão abre e o registro de entrada é gravado.
+5. Sem rede, ou se o servidor não responder em 3 segundos: **login provisório**. O notebook guarda sala, nome, PIN e hora na fila cifrada, libera na hora e envia ao servidor quando a rede voltar. O servidor confere depois: PIN errado, ou nome e sala que não existem, deixam a sessão marcada como **suspeita**, com máquina e horário. Nenhum PIN nem hash de PIN fica guardado no notebook. A espera de 30 segundos informada pelo servidor continua valendo no notebook mesmo sem rede; um login provisório não conta como erro na hora.
+6. O primeiro acesso (cadastro do PIN) só funciona com rede.
 
 **Durante a sessão e na saída**
 
-1. A cada 60 segundos, o notebook envia um sinal de vida ao servidor.
+1. A cada 60 segundos, o notebook envia um sinal de vida ao servidor. O que não sobe fica na fila e é enviado, em ordem, quando a rede volta.
 2. Ao sair ou desligar normalmente, grava a saída como encerramento normal.
 3. Desligado à força ou sem bateria: a saída é o último sinal recebido, marcada como encerramento sem aviso.
+4. **Tela apagada:** depois de 5 minutos sem uso (configurável) ou quando o Windows bloqueia a tela, o notebook pede de novo o PIN do mesmo aluno. Sem rede, aceita e confere depois (PIN errado marca a sessão como suspeita). Nessa tela, o botão "Outro aluno" encerra a sessão atual como normal e abre um login novo: o notebook pode ser revezado entre alunos.
+5. **Retomada:** se o servidor encerrou a sessão por falta de sinal enquanto o notebook seguia em uso (rede ou servidor fora do ar), o notebook a retoma sozinho com o token da sessão, sem pedir PIN, numa sessão nova marcada como "retomada". Se a tela tiver apagado, a retomada espera o PIN. Uma sessão encerrada porque o mesmo aluno entrou em outra máquina não é retomada.
+6. **Horário do que ficou na fila:** o notebook manda a hora do evento e a hora do envio; o servidor desloca o evento pela diferença entre os relógios e guarda também as horas brutas. Diferença acima de 5 minutos marca a sessão para o adm revisar. A compensação não cobre quem mexe no relógio durante a sessão; para isso servem as horas brutas.
+
+**Sinais de adulteração**
+
+Registrados com máquina, horário e aluno da sessão, enviados pela fila, e mostrados ao adm no painel:
+
+- arquivos do cliente alterados: o notebook apresenta a cada conexão o hash dos seus arquivos, e o servidor compara com a versão oficial registrada pelo adm. Máquina ativa com hash diferente, **ou sem hash reconhecido**, fica suspeita;
+- fila do notebook alterada, apagada ou trocada (o servidor também percebe buracos na numeração dos itens);
+- tela de login ou cliente encerrados à força;
+- notebook em uso sem sessão aberta.
 
 **Desbloqueio pelo adm**
 
 1. Na tela de login, um atalho discreto abre o campo do adm.
 2. A senha do adm libera a máquina sem sessão de aluno, para manutenção. Isso também fica registrado.
+3. Com rede, a senha é conferida no servidor. Sem rede, é conferida contra o hash da senha do adm guardado no notebook (atualizado a cada conexão), e o desbloqueio vai para a auditoria pela fila.
 
 **Troca de senha do professor**
 
@@ -126,10 +141,10 @@ A proteção principal é tornar visível qualquer adulteração, mais do que es
 
 - **PIN e senhas:** guardados só como hash com sal (PBKDF2), nunca em texto puro.
 - **Cadeia de registros:** cada registro inclui o hash do anterior. Se alguém alterar ou apagar uma linha, a cadeia quebra e o servidor acusa.
-- **Hora de referência:** vale a do servidor; a hora do notebook, que o aluno pode mudar, fica só como apoio.
+- **Hora de referência:** vale a do servidor; a hora do notebook, que o aluno pode mudar, fica só como apoio (eventos que chegam pela fila são corrigidos pela diferença entre os relógios).
 - **Fila local cifrada:** o que ainda não subiu fica num arquivo cifrado (Fernet). Isso afasta a curiosidade, mas não detém quem tem acesso de administrador; contra esse, a defesa é a cadeia somada ao envio rápido ao servidor.
 - **Identidade das máquinas:** cada notebook tem um token próprio; o servidor recusa envios sem token válido.
-- **Tentativas:** depois de 5 PINs errados no mesmo nome, ele fica bloqueado por 15 minutos (nunca de forma permanente); o professor pode liberar antes. Cada tentativa errada vai para a auditoria com o notebook de onde veio.
+- **Tentativas:** a partir do 5º PIN errado seguido no mesmo nome, cada nova tentativa só é aceita 30 segundos depois do último erro (não há bloqueio). O acerto ou o professor zeram a contagem. Cada tentativa errada vai para a auditoria com o notebook de onde veio.
 
 **Limites conhecidos**
 

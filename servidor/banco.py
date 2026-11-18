@@ -14,7 +14,7 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 3
+VERSAO_ESQUEMA = 4
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -32,8 +32,9 @@ CREATE TABLE IF NOT EXISTS alunos (
     sala_chave TEXT NOT NULL,
     pin_hash TEXT,
     tentativas_erradas INTEGER NOT NULL DEFAULT 0,
-    -- Bloqueio temporário (15 min) após 5 PINs errados; NULL = não bloqueado.
-    bloqueado_ate TEXT,
+    -- Hora do último PIN errado. A partir do 5º erro seguido, a próxima
+    -- tentativa só é aceita 30 s depois dele.
+    ultimo_erro_em TEXT,
     criado_em TEXT NOT NULL,
     UNIQUE (nome_chave, sala_chave)
 );
@@ -64,7 +65,32 @@ CREATE TABLE IF NOT EXISTS maquinas (
     token_hash TEXT NOT NULL UNIQUE,
     numero_fisico TEXT UNIQUE,
     revogada_em TEXT,
+    -- Fila do notebook: cada item enviado tem um número de sequência; um
+    -- buraco na numeração ou uma fila "nova" viram ocorrência.
+    fila_instancia TEXT,
+    fila_ultimo_seq INTEGER NOT NULL DEFAULT 0,
+    -- Versão do cliente apresentada: 'ok', 'desconhecida' ou 'ausente'.
+    versao_hash TEXT,
+    versao_status TEXT,
+    versao_conferida_em TEXT,
     criado_em TEXT NOT NULL
+);
+
+-- Versões oficiais do cliente (hash dos arquivos), registradas pelo adm.
+CREATE TABLE IF NOT EXISTS versoes_cliente (
+    hash TEXT PRIMARY KEY,
+    descricao TEXT,
+    registrada_em TEXT NOT NULL,
+    ativa INTEGER NOT NULL DEFAULT 1 CHECK (ativa IN (0, 1))
+);
+
+-- Itens da fila já processados, para que um reenvio não seja aplicado duas vezes.
+CREATE TABLE IF NOT EXISTS fila_processados (
+    maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
+    instancia TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    resposta TEXT NOT NULL,
+    PRIMARY KEY (maquina_id, instancia, seq)
 );
 
 CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
@@ -80,27 +106,50 @@ CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
 -- a verificação confere se esta tabela bate com a cadeia.
 CREATE TABLE IF NOT EXISTS sessoes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    aluno_id INTEGER NOT NULL REFERENCES alunos(id),
+    -- NULL quando um login provisório chegou com nome/sala que não existem.
+    aluno_id INTEGER REFERENCES alunos(id),
     maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
+    -- 'online' (conferido na hora), 'provisoria' (feito sem rede, conferido
+    -- depois) ou 'retomada' (continuação de uma sessão fechada por falta de sinal).
+    origem TEXT NOT NULL DEFAULT 'online' CHECK (origem IN ('online', 'provisoria', 'retomada')),
+    sessao_anterior_id INTEGER REFERENCES sessoes(id),
+    nome_digitado TEXT,
+    sala_digitada TEXT,
+    -- Hash do token de sessão (gerado pelo notebook), usado para retomar.
+    token_hash TEXT,
     entrada TEXT NOT NULL,
     ultimo_sinal TEXT NOT NULL,
+    -- Hora do SERVIDOR do último contato. É ela que decide os 3 min sem sinal:
+    -- sinais atrasados pela fila trazem a hora do evento, que pode ser antiga.
+    ultimo_contato TEXT NOT NULL,
     saida TEXT,
     tipo_encerramento TEXT CHECK (tipo_encerramento IN ('normal', 'sem_aviso')),
-    motivo_encerramento TEXT
+    motivo_encerramento TEXT,
+    suspeita INTEGER NOT NULL DEFAULT 0 CHECK (suspeita IN (0, 1)),
+    motivo_suspeita TEXT,
+    -- Relógio do notebook diferente do servidor em mais de 5 min: o adm revisa.
+    revisar_relogio INTEGER NOT NULL DEFAULT 0 CHECK (revisar_relogio IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_sessoes_saida ON sessoes(saida);
 CREATE INDEX IF NOT EXISTS idx_sessoes_motivo ON sessoes(motivo_encerramento);
+CREATE INDEX IF NOT EXISTS idx_sessoes_token ON sessoes(token_hash);
+CREATE INDEX IF NOT EXISTS idx_sessoes_suspeita ON sessoes(suspeita);
 
--- Cadeia de hash das sessões: entrada, cada sinal de vida e a saída.
+-- Cadeia de hash das sessões: entrada, sinais, saída e marcações
+-- (suspeita, relógio a revisar). hora_notebook guarda a hora bruta do
+-- notebook; horario é a hora já corrigida pela diferença de relógios.
 CREATE TABLE IF NOT EXISTS registros_sessao (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sessao_id INTEGER NOT NULL REFERENCES sessoes(id),
-    tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'sinal', 'saida')),
+    tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'sinal', 'saida', 'suspeita', 'revisar_relogio')),
     horario TEXT NOT NULL,
-    aluno_id INTEGER NOT NULL,
+    aluno_id INTEGER,
     maquina_id INTEGER NOT NULL,
     tipo_encerramento TEXT,
     motivo_encerramento TEXT,
+    origem TEXT,
+    detalhe TEXT,
+    hora_notebook TEXT,
     hash_anterior TEXT NOT NULL,
     hash TEXT NOT NULL
 );
@@ -112,6 +161,22 @@ CREATE TABLE IF NOT EXISTS eventos (
     maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
     codigo INTEGER NOT NULL,
     horario_maquina TEXT,
+    detalhes TEXT,
+    hash_anterior TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+
+-- Sinais de adulteração: arquivos do cliente, fila, cliente fechado à força,
+-- uso sem sessão. Aparecem no painel do adm (módulo 3).
+CREATE TABLE IF NOT EXISTS ocorrencias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recebido_em TEXT NOT NULL,
+    maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
+    tipo TEXT NOT NULL,
+    horario TEXT NOT NULL,
+    hora_notebook TEXT,
+    sessao_id INTEGER,
+    aluno_id INTEGER,
     detalhes TEXT,
     hash_anterior TEXT NOT NULL,
     hash TEXT NOT NULL
@@ -216,6 +281,30 @@ def para_texto(momento: datetime) -> str:
 
 def de_texto(texto: str) -> datetime:
     return datetime.fromisoformat(texto)
+
+
+def copiar_banco(con: sqlite3.Connection, destino: str | Path, agora: datetime) -> Path:
+    """Cópia segura do banco em uso, pela API de backup do próprio SQLite.
+
+    Copiar o arquivo direto, com o servidor gravando, pode gerar uma cópia
+    corrompida (e o WAL fica de fora). Se `destino` for uma pasta, o nome do
+    arquivo leva data e hora. Nunca sobrescreve: um backup antigo não some.
+    """
+    destino = Path(destino)
+    if destino.is_dir() or str(destino).endswith(("/", "\\")):
+        destino = destino / f"bastiao-{agora.astimezone(FUSO_TELA).strftime('%Y-%m-%d-%H%M%S')}.sqlite3"
+    if destino.exists():
+        raise FileExistsError(destino)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    copia = sqlite3.connect(str(destino))
+    try:
+        con.backup(copia)
+        resultado = copia.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        copia.close()
+    if resultado != "ok":
+        raise ErroBanco(f"A cópia em {destino} não passou na verificação do SQLite: {resultado}")
+    return destino
 
 
 def para_tela(texto: str | None) -> str:

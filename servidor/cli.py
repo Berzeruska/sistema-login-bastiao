@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import cadeia, regras, seguranca
-from .banco import ErroBanco, agora_utc, conectar, para_tela, para_texto
+from .banco import ErroBanco, agora_utc, conectar, copiar_banco, para_tela, para_texto
 from .configuracao import (CAMINHO_PADRAO, ALVO_CONFERENCIA_PIN, ErroConfiguracao,
                            carregar_configuracao, gerar_configuracao)
 from .regras import ErroRegra
@@ -173,6 +173,26 @@ def cmd_gravar_ancora(con, args):
     print("Dica: copie este arquivo para fora do servidor (outro PC, pendrive, e-mail do TI).")
 
 
+def cmd_copiar_banco(con, args):
+    try:
+        destino = copiar_banco(con, args.destino, agora_utc())
+    except FileExistsError as erro:
+        print(f"Erro: {erro} já existe; nada foi sobrescrito.", file=sys.stderr)
+        return 1
+    print(f"Cópia verificada gravada em {destino}.")
+
+
+def cmd_registrar_versao_cliente(con, args):
+    if args.pasta:
+        from cliente.integridade import hash_da_versao
+        hash_versao = hash_da_versao(args.pasta)
+    else:
+        hash_versao = args.hash
+    senha_adm = pedir_senha("Senha do adm: ")
+    regras.registrar_versao_cliente(con, agora_utc(), senha_adm, hash_versao, args.descricao)
+    print(f"Versão do cliente registrada: {hash_versao}")
+
+
 def cmd_encerrar_sem_sinal(con, args):
     total = regras.encerrar_sessoes_sem_sinal(con, agora_utc())
     print(f"{total} sessão(ões) encerrada(s) como sem aviso.")
@@ -252,6 +272,17 @@ def montar_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(nome, help=ajuda)
         p.add_argument("--ancora", help="arquivo de âncoras (padrão: o do arquivo de configuração)")
         p.set_defaults(func=func)
+
+    p = sub.add_parser("copiar-banco", help="backup seguro do banco em uso")
+    p.add_argument("--destino", required=True, help="arquivo ou pasta (na pasta, o nome leva data e hora)")
+    p.set_defaults(func=cmd_copiar_banco)
+
+    p = sub.add_parser("registrar-versao-cliente", help="registra o hash oficial dos arquivos do cliente")
+    grupo = p.add_mutually_exclusive_group(required=True)
+    grupo.add_argument("--pasta", help="pasta do cliente (calcula o hash)")
+    grupo.add_argument("--hash", help="hash já calculado (64 caracteres hexadecimais)")
+    p.add_argument("--descricao", help="ex.: v1.0 piloto")
+    p.set_defaults(func=cmd_registrar_versao_cliente)
 
     sub.add_parser("encerrar-sem-sinal", help="fecha sessões sem sinal há mais de 3 min").set_defaults(
         func=cmd_encerrar_sem_sinal)

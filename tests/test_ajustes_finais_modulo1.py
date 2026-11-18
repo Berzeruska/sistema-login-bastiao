@@ -16,79 +16,21 @@ from tests.conftest import SENHA_ADM, SENHA_PROF
 RAIZ = Path(__file__).resolve().parent.parent
 
 
-# ------------------------------------------- 1. bloqueio temporário do aluno
 
 def _errar(cenario, vezes, token=None):
     return [cenario.login(pin="0000", token=token) for _ in range(vezes)]
 
 
-def test_aluno_fica_bloqueado_por_15_minutos(com_pin):
-    respostas = _errar(com_pin, 5)
-    assert respostas[-1].status_code == 403
-    assert respostas[-1].json["erro"] == "aluno_bloqueado"
-    assert "15 min" in respostas[-1].json["mensagem"]
-
-    com_pin.relogio.avancar(minutes=14, seconds=59)
-    assert com_pin.login().json["erro"] == "aluno_bloqueado"
-    com_pin.relogio.avancar(seconds=1)
-    assert com_pin.login().status_code == 201
 
 
-def test_bloqueio_do_aluno_nunca_e_permanente(com_pin):
-    for _ in range(3):
-        _errar(com_pin, 5)
-        assert com_pin.login().json["erro"] == "aluno_bloqueado"
-        com_pin.relogio.avancar(minutes=15)
-    assert com_pin.login().status_code == 201
 
 
-def test_depois_do_bloqueio_a_contagem_recomeca(com_pin):
-    _errar(com_pin, 5)
-    com_pin.relogio.avancar(minutes=15)
-    respostas = _errar(com_pin, 4)
-    assert {r.json["erro"] for r in respostas} == {"dados_nao_conferem"}  # ainda não bloqueou
-    assert com_pin.login().status_code == 201
 
 
-def test_professor_libera_o_aluno_antes_dos_15_minutos(com_pin):
-    _errar(com_pin, 5)
-    com_pin.relogio.avancar(minutes=2)
-    aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
-    r = com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/desbloqueio")
-    assert r.status_code == 200
-    registro = com_pin.auditoria("desbloquear_aluno")[-1]
-    assert json.loads(registro["detalhes"]) == {"estava_bloqueado": True}
-    assert com_pin.login().status_code == 201
 
 
-def test_professor_ve_quem_esta_bloqueado(com_pin):
-    _errar(com_pin, 5)
-    alunos = com_pin.prof("GET", "/api/professor/alunos?sala=2b").json["alunos"]
-    bruno = next(a for a in alunos if a["nome"] == "Bruno Exemplo Lima")
-    assert bruno["bloqueado"] is True
-    assert bruno["bloqueado_ate"] == "2026-11-18T11:15:00+00:00"
-    com_pin.relogio.avancar(minutes=15)
-    alunos = com_pin.prof("GET", "/api/professor/alunos?sala=2b").json["alunos"]
-    assert next(a for a in alunos if a["nome"] == "Bruno Exemplo Lima")["bloqueado"] is False
 
 
-def test_cada_pin_errado_vai_para_a_auditoria_com_a_maquina(com_pin):
-    _errar(com_pin, 2)
-    _errar(com_pin, 3, token=com_pin.token_nb2)
-    com_pin.login(token=com_pin.token_nb2)  # tentativa durante o bloqueio
-
-    erradas = com_pin.auditoria("pin_errado")
-    assert len(erradas) == 5
-    assert [json.loads(a["detalhes"])["maquina"] for a in erradas] == ["NB-ESC-01"] * 2 + ["NB-ESC-02"] * 3
-    assert [json.loads(a["detalhes"])["erros_seguidos"] for a in erradas] == [1, 2, 3, 4, 5]
-    assert all(a["ator_tipo"] == "maquina" for a in erradas)
-    assert "Bruno Exemplo Lima" in erradas[0]["alvo"] and "NB-ESC-01" in erradas[0]["alvo"]
-    assert json.loads(erradas[-1]["detalhes"])["bloqueado_ate"] == "2026-11-18T11:15:00+00:00"
-
-    durante = com_pin.auditoria("pin_durante_bloqueio")
-    assert len(durante) == 1 and json.loads(durante[0]["detalhes"])["maquina"] == "NB-ESC-02"
-    # o PIN digitado nunca vai para a auditoria
-    assert all("0000" not in (a["detalhes"] or "") for a in com_pin.auditoria())
 
 
 def test_auditoria_das_tentativas_entra_na_cadeia(com_pin):
@@ -100,12 +42,6 @@ def test_auditoria_das_tentativas_entra_na_cadeia(com_pin):
     assert cadeia.verificar_tabela(com_pin.con, "auditoria")[0]["id"] == ultimo
 
 
-def test_documentos_dizem_que_o_bloqueio_do_aluno_e_temporario():
-    for arquivo in ("docs/ESPECIFICACAO.md", "CLAUDE.md"):
-        texto = (RAIZ / arquivo).read_text(encoding="utf-8")
-        assert "bloqueado até o professor liberar" not in texto
-        assert "bloqueado até um professor liberar" not in texto
-        assert "15 minutos" in texto
 
 
 # ------------------------------------------------- 2. âncora em caminho absoluto

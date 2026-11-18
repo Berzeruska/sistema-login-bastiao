@@ -31,45 +31,12 @@ def test_aceite_sessao_fica_no_banco_na_hora(com_pin):
     assert s["saida"] is None
 
 
-def test_cinco_pins_errados_seguidos_bloqueiam(com_pin):
-    for _ in range(4):
-        r = com_pin.login(pin="0000")
-        assert r.status_code == 401
-        assert r.json == {"erro": "dados_nao_conferem", "mensagem": "Dados não conferem."}
-    r = com_pin.login(pin="0000")
-    assert r.status_code == 403
-    assert r.json["erro"] == "aluno_bloqueado"
-    assert com_pin.aluno("Bruno Exemplo Lima", "2º B")["bloqueado_ate"] == "2026-11-18T11:15:00+00:00"
-
-    # bloqueado, nem o PIN certo entra
-    assert com_pin.login(pin="1234").json["erro"] == "aluno_bloqueado"
 
 
-def test_acerto_zera_a_contagem(com_pin):
-    for _ in range(4):
-        com_pin.login(pin="0000")
-    assert com_pin.login(pin="1234").status_code == 201
-    for _ in range(4):
-        com_pin.login(pin="0000")
-    assert com_pin.aluno("Bruno Exemplo Lima", "2º B")["bloqueado_ate"] is None
 
 
-def test_erros_contam_por_aluno_em_qualquer_maquina(com_pin):
-    for _ in range(3):
-        com_pin.login(pin="0000")
-    for _ in range(2):
-        com_pin.login(pin="0000", token=com_pin.token_nb2)
-    assert com_pin.aluno("Bruno Exemplo Lima", "2º B")["bloqueado_ate"] is not None
 
 
-def test_professor_desbloqueia_aluno(com_pin):
-    for _ in range(5):
-        com_pin.login(pin="0000")
-    aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
-    assert com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/desbloqueio").status_code == 200
-    a = com_pin.aluno("Bruno Exemplo Lima", "2º B")
-    assert (a["bloqueado_ate"], a["tentativas_erradas"]) == (None, 0)
-    assert com_pin.login().status_code == 201
 
 
 def test_encerramento_normal(com_pin):

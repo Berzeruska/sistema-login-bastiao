@@ -16,7 +16,8 @@ Projeto aprovado pelo TI do Núcleo Regional de Educação.
 - Sessões, eventos e auditoria em **cadeia de hash**: cada registro guarda o hash do anterior; existe uma função que verifica a cadeia inteira e aponta onde quebrou.
 - Hora de referência: a do servidor. No banco, UTC; na tela, America/Sao_Paulo.
 - Cada notebook tem token próprio; a API recusa envio sem token válido.
-- 5 PINs errados seguidos no mesmo aluno → bloqueado por 15 minutos (o professor pode liberar antes). Cada tentativa errada vai para a auditoria com o nome da máquina de onde veio.
+- A partir do 5º PIN errado seguido no mesmo aluno, cada nova tentativa só é aceita 30 segundos depois do último erro (sem bloqueio). O acerto e o professor zeram a contagem. Cada tentativa errada vai para a auditoria com o nome da máquina de onde veio.
+- Nenhum PIN nem hash de PIN fica guardado no notebook. Sem rede: login provisório, conferido depois pelo servidor (PIN errado ou nome inexistente → sessão suspeita).
 - **Fase atual: sem trava pesada** (sem quiosque nem Shell Launcher). Compensação: o painel marca "uso sem registro" quando o Windows registra logon numa máquina e não há sessão do software no mesmo período.
 - O login roda **só em notebooks Windows**. Chromebooks e tablets entram apenas no controle de empréstimo (módulo 5). Os PCs Linux do laboratório ficam fora.
 - Cada notebook tem um **número físico** (escrito na parte de trás). Ele é um campo da máquina, que só o adm altera, com registro na auditoria. Será preenchido manualmente na implantação; até lá, fica opcional.
@@ -26,11 +27,12 @@ Projeto aprovado pelo TI do Núcleo Regional de Educação.
 ## Módulos, em ordem
 
 1. **Servidor base:** banco, cadeia de hash, importação da lista de alunos (CSV), API de cadastro de PIN, login, sinal e encerramento; autenticação de professor e adm. ✔ concluído
-2. **Cliente Tkinter:** tela de login em tela cheia, fila local cifrada (Fernet), sinal a cada 60 s. ← próximo
+2. **Cliente Tkinter:** tela de login em tela cheia, fila local cifrada (Fernet), sinal a cada 60 s. ✔ concluído (parte só-Windows ainda não testada num Windows)
    - O aluno **digita** sala e nome (campos de texto, sem lista); o servidor normaliza e confere.
-   - Pendência (a), lado do cliente: depois de uma queda do servidor, o que o cliente faz com sinais recusados com 409 (`sessao_encerrada`): refazer o login sozinho ou pedir ao aluno. O servidor já dá 3 min de carência ao ligar.
-   - Pendência (b): desbloqueio pelo adm com o notebook sem rede (hoje a senha do adm só é conferida no servidor).
-3. **Painel web:** sessões com filtros, gestão de professores e PINs, troca de senha.
+   - Pendência (a), resolvida: sessão fechada por falta de sinal é retomada sozinha com o token de sessão (sessão nova "retomada"); com a tela apagada, só depois do PIN.
+   - Pendência (b), resolvida: desbloqueio do adm sem rede contra o hash guardado no notebook, com registro pela fila.
+3. **Painel web:** sessões com filtros, gestão de professores e PINs, troca de senha. ← próximo
+   - Mostrar ao adm: sessões suspeitas, sessões com relógio a revisar, ocorrências de adulteração e máquinas suspeitas (versão do cliente desconhecida ou ausente).
    - Cadastro de professores simples como cadastrar um produto num PDV: formulário curto (nome, usuário, senha inicial), lista com busca e botão de ativar/desativar.
    - Sessões encerradas por "novo login do aluno em outra máquina" (indício de PIN compartilhado) devem ser fáceis de consultar.
 4. **Coletor de eventos do Windows** + detecção de uso sem registro.
@@ -69,3 +71,4 @@ Use exatamente este formato:
 - 2026-11-18: até o painel (módulo 3), professores são criados pelo comando `criar-professor`, que pede a senha do adm e grava na auditoria.
 - 2026-11-18: ajustes do módulo 1. PIN com pepper (HMAC com chave fora do banco, em `config/servidor.json`, gerado por `instalar`) antes do PBKDF2; iterações do PIN calibradas na instalação para ~100 ms; senhas continuam com 600 mil. O aluno digita sala e nome (sem lista); erros de nome, sala e PIN têm a mesma resposta genérica. Bloqueado, sem PIN e já tem PIN mantêm mensagem própria. Senhas de professor e adm: 5 erros seguidos bloqueiam por 15 min, toda tentativa errada vai para a auditoria. Carência de 3 min ao ligar o servidor. Novos comandos: revogar-maquina, trocar-senha-adm, gravar-ancora. Servidor de produção: waitress.
 - 2026-11-18: ajustes finais do módulo 1. Bloqueio do aluno passa a ser temporário (15 min; professor libera antes); cada PIN errado vai para a auditoria com a máquina. Caminho da âncora absoluto, no `config/servidor.json`. Comando `reemitir-token` (só para máquina revogada). Login do professor bloqueado responde igual a usuário inexistente e senha errada. Guia do TI em `docs/INSTALACAO.md`.
+- 2026-11-18: módulo 2. Bloqueio do aluno trocado por espera de 30 s a partir do 5º PIN errado seguido. Cliente: login provisório sem rede (sem PIN nem hash no notebook), espera de 30 s lembrada a partir do que o servidor informou, tela apagada pede o PIN (offline: confere depois), botão "Outro aluno", retomada com token de sessão. Horário offline: hora do notebook corrigida pela diferença de relógios; mais de 5 min marca a sessão para revisão. Integridade: o servidor guarda o hash oficial do cliente (`registrar-versao-cliente`); máquina ativa com hash diferente ou ausente fica suspeita. Comando `copiar-banco`.

@@ -115,7 +115,41 @@ def professor_autenticado():
 
 
 def maquina_autenticada():
-    return regras.maquina_pelo_token(banco(), token_do_cabecalho())
+    """Autentica o notebook pelo token e confere a versão do cliente.
+
+    O cabeçalho X-Versao-Cliente traz o hash dos arquivos do cliente. Hash
+    desconhecido, ou ausente, deixa a máquina marcada como suspeita.
+    """
+    if "maquina" not in g:
+        maquina = regras.maquina_pelo_token(banco(), token_do_cabecalho())
+        regras.conferir_versao(banco(), agora(), maquina, request.headers.get("X-Versao-Cliente"))
+        g.maquina = maquina
+    return g.maquina
+
+
+def corpo_opcional() -> dict:
+    dados = request.get_json(silent=True)
+    return dados if isinstance(dados, dict) else {}
+
+
+def momento(dados: dict) -> regras.Momento:
+    """Hora do evento corrigida pela diferença entre os relógios."""
+    return regras.momento_do_evento(agora(), dados.get("hora_evento"), dados.get("hora_envio"))
+
+
+def pela_fila(maquina, dados: dict, executar, status: int = 200):
+    """Executa um pedido que pode ter vindo da fila do notebook.
+
+    Se o item já foi processado (reenvio), devolve a mesma resposta sem
+    repetir o efeito.
+    """
+    fila = dados.get("fila")
+    salva = regras.conferir_fila(banco(), agora(), maquina, fila)
+    if salva is not None:
+        return jsonify({**salva, "duplicado": True}), status
+    resposta = executar()
+    regras.marcar_processado(banco(), maquina, fila, resposta)
+    return jsonify(resposta), status
 
 
 # --------------------------------------------------------------------- rotas
@@ -139,15 +173,15 @@ def registrar_rotas(app: Flask) -> None:
     def professor_listar_alunos():
         professor_autenticado()
         sala = request.args.get("sala")
-        sql = ("SELECT id, nome, sala, pin_hash IS NOT NULL AS tem_pin, tentativas_erradas, bloqueado_ate, "
-               "COALESCE(bloqueado_ate > ?, 0) AS bloqueado FROM alunos")
-        parametros = (para_texto(agora()),)
+        sql = "SELECT id, nome, sala, pin_hash IS NOT NULL AS tem_pin, tentativas_erradas, ultimo_erro_em FROM alunos"
+        parametros = ()
         if sala:
             sql += " WHERE sala_chave = ?"
-            parametros += (regras.chave_sala(sala),)
+            parametros = (regras.chave_sala(sala),)
         linhas = banco().execute(sql + " ORDER BY sala, nome", parametros).fetchall()
         return jsonify({"alunos": [
-            {**dict(l), "tem_pin": bool(l["tem_pin"]), "bloqueado": bool(l["bloqueado"])} for l in linhas
+            {**dict(l), "tem_pin": bool(l["tem_pin"]),
+             "segundos_de_espera": regras._segundos_de_espera(l, agora())} for l in linhas
         ]})
 
     @app.post("/api/professor/liberacoes")
@@ -163,10 +197,10 @@ def registrar_rotas(app: Flask) -> None:
         regras.apagar_pin(banco(), agora(), prof["id"], aluno_id)
         return jsonify({"ok": True})
 
-    @app.post("/api/professor/alunos/<int:aluno_id>/desbloqueio")
-    def professor_desbloquear_aluno(aluno_id):
+    @app.post("/api/professor/alunos/<int:aluno_id>/zerar-tentativas")
+    def professor_zerar_tentativas(aluno_id):
         prof = professor_autenticado()
-        regras.desbloquear_aluno(banco(), agora(), prof["id"], aluno_id)
+        regras.zerar_tentativas_aluno(banco(), agora(), prof["id"], aluno_id)
         return jsonify({"ok": True})
 
     # ---- notebook
@@ -183,21 +217,78 @@ def registrar_rotas(app: Flask) -> None:
     def notebook_login():
         maquina = maquina_autenticada()
         dados = corpo_json()
-        sessao_id = regras.login_aluno(banco(), agora(), cfg(), maquina, dados.get("nome"),
-                                       dados.get("sala"), dados.get("pin"))
-        return jsonify({"sessao_id": sessao_id, "entrada": para_texto(agora())}), 201
+        sessao_id = regras.login_aluno(banco(), agora(), cfg(), maquina, dados.get("nome"), dados.get("sala"),
+                                       dados.get("pin"), dados.get("token_sessao"), momento(dados))
+        entrada = regras._sessao(banco(), sessao_id)["entrada"]
+        return jsonify({"sessao_id": sessao_id, "entrada": entrada}), 201
+
+    @app.post("/api/notebook/login-provisorio")
+    def notebook_login_provisorio():
+        maquina = maquina_autenticada()
+        dados = corpo_json()
+
+        def executar():
+            sessao_id = regras.login_provisorio(banco(), agora(), cfg(), maquina, dados.get("nome"),
+                                                dados.get("sala"), dados.get("pin"), dados.get("token_sessao"),
+                                                momento(dados))
+            return {"sessao_id": sessao_id}
+        return pela_fila(maquina, dados, executar, 201)
+
+    @app.post("/api/notebook/sessoes/retomar")
+    def notebook_retomar():
+        maquina = maquina_autenticada()
+        dados = corpo_json()
+        resposta = regras.retomar_sessao(banco(), agora(), cfg(), maquina, dados.get("token_sessao"),
+                                         dados.get("token_novo"), momento(dados), dados.get("pin"),
+                                         bool(dados.get("provisorio")))
+        return jsonify(resposta), 201
 
     @app.post("/api/notebook/sessoes/<int:sessao_id>/sinal")
     def notebook_sinal(sessao_id):
         maquina = maquina_autenticada()
-        regras.registrar_sinal(banco(), agora(), maquina, sessao_id)
-        return jsonify({"ok": True})
+        dados = corpo_opcional()
+
+        def executar():
+            regras.registrar_sinal(banco(), agora(), maquina, sessao_id, momento(dados))
+            return {"ok": True}
+        return pela_fila(maquina, dados, executar)
 
     @app.post("/api/notebook/sessoes/<int:sessao_id>/encerramento")
     def notebook_encerrar(sessao_id):
         maquina = maquina_autenticada()
-        regras.encerrar_sessao(banco(), agora(), maquina, sessao_id)
-        return jsonify({"ok": True})
+        dados = corpo_opcional()
+
+        def executar():
+            regras.encerrar_sessao(banco(), agora(), maquina, sessao_id, momento(dados))
+            return {"ok": True}
+        return pela_fila(maquina, dados, executar)
+
+    @app.post("/api/notebook/sessoes/<int:sessao_id>/confirmar-pin")
+    def notebook_confirmar_pin(sessao_id):
+        maquina = maquina_autenticada()
+        dados = corpo_json()
+
+        def executar():
+            regras.confirmar_pin(banco(), agora(), cfg(), maquina, sessao_id, dados.get("pin"),
+                                 bool(dados.get("provisorio")), momento(dados))
+            return {"ok": True}
+        return pela_fila(maquina, dados, executar)
+
+    @app.post("/api/notebook/ocorrencias")
+    def notebook_ocorrencia():
+        maquina = maquina_autenticada()
+        dados = corpo_json()
+
+        def executar():
+            regras.registrar_ocorrencia_do_cliente(banco(), agora(), maquina, dados.get("tipo"), momento(dados),
+                                                   dados.get("sessao_id"), dados.get("detalhes"))
+            return {"ok": True}
+        return pela_fila(maquina, dados, executar, 201)
+
+    @app.get("/api/notebook/adm-hash")
+    def notebook_adm_hash():
+        maquina_autenticada()
+        return jsonify({"senha_hash": regras.hash_senha_adm(banco())})
 
     # ---- adm
 
@@ -208,3 +299,15 @@ def registrar_rotas(app: Flask) -> None:
         maquina = maquina_autenticada()
         regras.desbloqueio_maquina_pelo_adm(banco(), agora(), maquina, str(corpo_json().get("senha", "")))
         return jsonify({"ok": True, "maquina": maquina["nome"]})
+
+    @app.post("/api/adm/desbloqueio-maquina-offline")
+    def adm_desbloqueio_offline():
+        # O notebook conferiu a senha contra o hash local, sem rede; aqui só
+        # se registra na auditoria, com a hora corrigida.
+        maquina = maquina_autenticada()
+        dados = corpo_json()
+
+        def executar():
+            regras.desbloqueio_offline_pelo_adm(banco(), agora(), maquina, momento(dados))
+            return {"ok": True}
+        return pela_fila(maquina, dados, executar, 201)

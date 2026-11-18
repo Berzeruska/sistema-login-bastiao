@@ -26,9 +26,12 @@ HASH_INICIAL = "0" * 64
 CAMPOS = {
     "registros_sessao": (
         "sessao_id", "tipo", "horario", "aluno_id", "maquina_id",
-        "tipo_encerramento", "motivo_encerramento",
+        "tipo_encerramento", "motivo_encerramento", "origem", "detalhe", "hora_notebook",
     ),
     "eventos": ("recebido_em", "maquina_id", "codigo", "horario_maquina", "detalhes"),
+    "ocorrencias": (
+        "recebido_em", "maquina_id", "tipo", "horario", "hora_notebook", "sessao_id", "aluno_id", "detalhes",
+    ),
     "auditoria": ("horario", "ator_tipo", "ator_id", "acao", "alvo", "detalhes"),
 }
 
@@ -111,9 +114,12 @@ def verificar_sessoes_contra_cadeia(con: sqlite3.Connection) -> list[dict]:
         registros = con.execute(
             "SELECT * FROM registros_sessao WHERE sessao_id = ? ORDER BY id", (s["id"],)
         ).fetchall()
-        entrada = [r for r in registros if r["tipo"] == "entrada"]
-        saida = [r for r in registros if r["tipo"] == "saida"]
-        sinais = [r for r in registros if r["tipo"] == "sinal"]
+        por_tipo = {}
+        for r in registros:
+            por_tipo.setdefault(r["tipo"], []).append(r)
+        entrada = por_tipo.get("entrada", [])
+        saida = por_tipo.get("saida", [])
+        sinais = por_tipo.get("sinal", [])
 
         def acusar(texto):
             problemas.append({"tabela": "sessoes", "id": s["id"], "problema": texto})
@@ -122,8 +128,10 @@ def verificar_sessoes_contra_cadeia(con: sqlite3.Connection) -> list[dict]:
             acusar("sessão sem registro de entrada na cadeia")
             continue
         e = entrada[0]
-        if (s["entrada"], s["aluno_id"], s["maquina_id"]) != (e["horario"], e["aluno_id"], e["maquina_id"]):
-            acusar("entrada, aluno ou máquina diferem da cadeia")
+        if (s["entrada"], s["aluno_id"], s["maquina_id"], s["origem"]) != (
+            e["horario"], e["aluno_id"], e["maquina_id"], e["origem"]
+        ):
+            acusar("entrada, aluno, máquina ou origem diferem da cadeia")
         ultimo = sinais[-1]["horario"] if sinais else e["horario"]
         if s["ultimo_sinal"] != ultimo:
             acusar("último sinal difere da cadeia")
@@ -135,6 +143,10 @@ def verificar_sessoes_contra_cadeia(con: sqlite3.Connection) -> list[dict]:
                 acusar("saída, tipo ou motivo do encerramento diferem da cadeia")
         elif s["saida"] is not None:
             acusar("sessão marcada como encerrada, mas a cadeia não tem a saída")
+        if bool(s["suspeita"]) != bool(por_tipo.get("suspeita")):
+            acusar("marca de suspeita difere da cadeia")
+        if bool(s["revisar_relogio"]) != bool(por_tipo.get("revisar_relogio")):
+            acusar("marca de relógio a revisar difere da cadeia")
     return problemas
 
 

@@ -330,7 +330,7 @@ def test_gravar_ancora_acrescenta_linhas(com_sessoes, cfg):
     linhas = open(cfg.arquivo_ancora, encoding="utf-8").read().splitlines()
     assert len(linhas) == 2
     ultima = json.loads(linhas[-1])
-    assert set(ultima["cadeias"]) == {"registros_sessao", "eventos", "auditoria"}
+    assert set(ultima["cadeias"]) == {"registros_sessao", "eventos", "ocorrencias", "auditoria"}
     assert ultima["cadeias"]["registros_sessao"]["ultimo_id"] == 5
     assert ultima["cadeias"]["eventos"] == {"ultimo_id": 0, "hash": cadeia.HASH_INICIAL}
     assert cadeia.verificar_tudo(com_sessoes.con, cfg.arquivo_ancora) == []

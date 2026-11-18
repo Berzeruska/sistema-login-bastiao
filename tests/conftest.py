@@ -1,7 +1,31 @@
+import os
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+
+# ---------------------------------------------------------------------------
+# Os testes NUNCA abrem janelas nem diálogos.
+# 1. Sem display: mesmo que algo tente desenhar, não há tela para usar.
+# 2. tkinter bloqueado: qualquer import dele num teste falha na hora, com uma
+#    mensagem clara, em vez de abrir algo na tela de quem roda a suíte.
+# A tela do cliente é testada por um dublê da Interface (cliente/interface.py).
+# ---------------------------------------------------------------------------
+for _variavel in ("DISPLAY", "WAYLAND_DISPLAY"):
+    os.environ.pop(_variavel, None)
+
+
+class _TkinterProibido:
+    def find_spec(self, nome, caminho=None, alvo=None):
+        if nome in ("tkinter", "_tkinter") or nome.startswith("tkinter."):
+            raise ImportError("tkinter é proibido nos testes: use um dublê de cliente.interface.Interface")
+        return None
+
+
+sys.meta_path.insert(0, _TkinterProibido())
+for _modulo in [m for m in sys.modules if m in ("tkinter", "_tkinter") or m.startswith("tkinter.")]:
+    del sys.modules[_modulo]
 
 from servidor import regras, seguranca
 from servidor.api import criar_app

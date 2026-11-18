@@ -79,18 +79,18 @@ def test_toda_acao_de_professor_vai_para_auditoria(com_pin):
     aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
     token = com_pin.token_professor()
     com_pin.prof("DELETE", f"/api/professor/alunos/{aluno_id}/pin", token=token)
-    com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/desbloqueio", token=token)
+    com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/zerar-tentativas", token=token)
 
     prof_id = com_pin.con.execute("SELECT id FROM professores WHERE usuario='prof.maria'").fetchone()["id"]
     acoes = [(a["ator_tipo"], a["ator_id"], a["acao"]) for a in com_pin.auditoria()
              if a["ator_tipo"] == "professor" and a["acao"] != "senha_errada"]
-    # fixture com_pin: login + liberação; aqui: login + apagar + desbloquear
+    # fixture com_pin: login + liberação; aqui: login + apagar + zerar tentativas
     assert acoes == [
         ("professor", prof_id, "login"),
         ("professor", prof_id, "liberar_cadastro_pin"),
         ("professor", prof_id, "login"),
         ("professor", prof_id, "apagar_pin"),
-        ("professor", prof_id, "desbloquear_aluno"),
+        ("professor", prof_id, "zerar_tentativas_pin"),
     ]
     apagar = com_pin.auditoria("apagar_pin")[0]
     assert "Bruno Exemplo Lima" in apagar["alvo"]
