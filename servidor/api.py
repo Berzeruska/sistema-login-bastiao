@@ -14,20 +14,23 @@ from flask import Flask, current_app, g, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from . import regras
-from .banco import agora_utc, conectar, obter_config, para_texto
+from .banco import abrir, agora_utc, conectar, para_texto
+from .configuracao import Configuracao
 from .regras import ErroRegra
 
 VALIDADE_TOKEN_PROFESSOR = 8 * 60 * 60  # segundos
 
 
-def criar_app(caminho_banco: str | Path, relogio=agora_utc) -> Flask:
+def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -> Flask:
     app = Flask(__name__)
     app.config["BANCO"] = str(caminho_banco)
     app.config["RELOGIO"] = relogio
+    app.config["BASTIAO"] = cfg
+    app.config["SECRET_KEY"] = cfg.chave_secreta
     app.json.ensure_ascii = False
 
-    con = conectar(caminho_banco)  # cria as tabelas e a chave secreta, se faltarem
-    app.config["SECRET_KEY"] = obter_config(con, "chave_secreta")
+    con = conectar(caminho_banco)  # cria as tabelas, se faltarem
+    regras.marcar_inicio_do_servidor(con, relogio())  # começa a carência de 3 min
     con.close()
 
     @app.teardown_appcontext
@@ -53,12 +56,16 @@ def criar_app(caminho_banco: str | Path, relogio=agora_utc) -> Flask:
 
 def banco():
     if "con" not in g:
-        g.con = conectar(current_app.config["BANCO"])
+        g.con = abrir(current_app.config["BANCO"])
     return g.con
 
 
 def agora():
     return current_app.config["RELOGIO"]()
+
+
+def cfg() -> Configuracao:
+    return current_app.config["BASTIAO"]
 
 
 def corpo_json() -> dict:
@@ -135,8 +142,8 @@ def registrar_rotas(app: Flask) -> None:
         sql = "SELECT id, nome, sala, pin_hash IS NOT NULL AS tem_pin, tentativas_erradas, bloqueado FROM alunos"
         parametros = ()
         if sala:
-            sql += " WHERE sala = ?"
-            parametros = (sala,)
+            sql += " WHERE sala_chave = ?"
+            parametros = (regras.chave_sala(sala),)
         linhas = banco().execute(sql + " ORDER BY sala, nome", parametros).fetchall()
         return jsonify({"alunos": [
             {**dict(l), "tem_pin": bool(l["tem_pin"]), "bloqueado": bool(l["bloqueado"])} for l in linhas
@@ -163,18 +170,11 @@ def registrar_rotas(app: Flask) -> None:
 
     # ---- notebook
 
-    @app.get("/api/notebook/alunos")
-    def notebook_listar_alunos():
-        # A tela de login mostra a lista para o aluno escolher nome e sala.
-        maquina_autenticada()
-        linhas = banco().execute("SELECT nome, sala FROM alunos ORDER BY sala, nome").fetchall()
-        return jsonify({"alunos": [dict(l) for l in linhas]})
-
     @app.post("/api/notebook/cadastro-pin")
     def notebook_cadastrar_pin():
         maquina_autenticada()
         dados = corpo_json()
-        regras.cadastrar_pin(banco(), agora(), dados.get("nome"), dados.get("sala"),
+        regras.cadastrar_pin(banco(), agora(), cfg(), dados.get("nome"), dados.get("sala"),
                              dados.get("pin"), dados.get("confirmacao"))
         return jsonify({"ok": True}), 201
 
@@ -182,7 +182,7 @@ def registrar_rotas(app: Flask) -> None:
     def notebook_login():
         maquina = maquina_autenticada()
         dados = corpo_json()
-        sessao_id = regras.login_aluno(banco(), agora(), maquina, dados.get("nome"),
+        sessao_id = regras.login_aluno(banco(), agora(), cfg(), maquina, dados.get("nome"),
                                        dados.get("sala"), dados.get("pin"))
         return jsonify({"sessao_id": sessao_id, "entrada": para_texto(agora())}), 201
 

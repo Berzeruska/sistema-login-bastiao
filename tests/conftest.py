@@ -6,6 +6,7 @@ import pytest
 from servidor import regras, seguranca
 from servidor.api import criar_app
 from servidor.banco import conectar
+from servidor.configuracao import Configuracao
 
 SENHA_ADM = "senha-do-adm-123"
 SENHA_PROF = "senha-prof-1"
@@ -17,7 +18,6 @@ CSV_EXEMPLO = Path(__file__).resolve().parent.parent / "dados_exemplo" / "alunos
 def hash_rapido(monkeypatch):
     # Nos testes, poucas iterações de PBKDF2 para rodar rápido.
     monkeypatch.setattr(seguranca, "ITERACOES", 1_000)
-    monkeypatch.setattr(seguranca, "_hash_ficticio", None)
 
 
 class Relogio:
@@ -36,6 +36,12 @@ class Relogio:
 @pytest.fixture
 def relogio():
     return Relogio()
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return Configuracao(pepper=b"p" * 32, iteracoes_pin=1_000, chave_secreta="chave-de-teste",
+                        arquivo_ancora=str(tmp_path / "ancoras.jsonl"))
 
 
 @pytest.fixture
@@ -104,8 +110,8 @@ class Cenario:
 
 
 @pytest.fixture
-def cenario(con, caminho_banco, relogio):
-    app = criar_app(caminho_banco, relogio=relogio)
+def cenario(con, caminho_banco, relogio, cfg):
+    app = criar_app(caminho_banco, cfg, relogio=relogio)
     return Cenario(con, app, relogio)
 
 

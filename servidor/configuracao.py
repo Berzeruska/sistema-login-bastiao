@@ -1,0 +1,93 @@
+"""Arquivo de configuração do servidor, guardado FORA do banco e fora do git.
+
+Contém segredos que não podem estar no SQLite: se alguém copiar só o banco
+(um backup esquecido num pendrive, por exemplo), não leva junto o pepper dos
+PINs nem a chave que assina os logins de professor.
+
+É gerado uma vez, na instalação, pelo comando `python -m servidor instalar`.
+ATENÇÃO: perder este arquivo invalida todos os PINs (os alunos refazem o
+cadastro). Ele deve entrar na cópia de segurança, mas guardado separado do banco.
+"""
+
+import hashlib
+import json
+import os
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+CAMINHO_PADRAO = os.environ.get("BASTIAO_CONFIG", "config/servidor.json")
+
+ALVO_CONFERENCIA_PIN = 0.100  # segundos (~100 ms por conferência)
+MINIMO_ITERACOES_PIN = 20_000
+
+
+class ErroConfiguracao(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Configuracao:
+    pepper: bytes
+    iteracoes_pin: int
+    chave_secreta: str
+    arquivo_ancora: str
+
+
+def calibrar_iteracoes_pin(alvo_segundos: float = ALVO_CONFERENCIA_PIN) -> int:
+    """Mede esta máquina e devolve quantas iterações cabem em ~alvo_segundos.
+
+    Mede 3 vezes um bloco de 50 mil iterações e usa a mais rápida (a menos
+    afetada por outros programas). Arredonda para baixo, de 10 em 10 mil.
+    """
+    amostra = 50_000
+    tempos = []
+    for _ in range(3):
+        inicio = time.perf_counter()
+        hashlib.pbkdf2_hmac("sha256", b"calibracao" * 3, b"sal-calibracao16", amostra)
+        tempos.append(time.perf_counter() - inicio)
+    por_iteracao = min(tempos) / amostra
+    iteracoes = int(alvo_segundos / por_iteracao) // 10_000 * 10_000
+    return max(iteracoes, MINIMO_ITERACOES_PIN)
+
+
+def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int | None = None,
+                       arquivo_ancora: str = "ancoras/ancoras.jsonl") -> Configuracao:
+    caminho = Path(caminho)
+    if caminho.exists():
+        raise ErroConfiguracao(
+            f"{caminho} já existe. Gerar de novo trocaria o pepper e invalidaria todos os PINs."
+        )
+    dados = {
+        "pepper": secrets.token_hex(32),
+        "iteracoes_pin": iteracoes_pin or calibrar_iteracoes_pin(),
+        "chave_secreta": secrets.token_hex(32),
+        "arquivo_ancora": arquivo_ancora,
+    }
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    # Cria já com permissão só para o dono (no Windows, o chmod é ignorado
+    # e o TI protege a pasta pelas permissões do sistema).
+    descritor = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descritor, "w", encoding="utf-8") as arquivo:
+        json.dump(dados, arquivo, indent=2)
+    return carregar_configuracao(caminho)
+
+
+def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
+    caminho = Path(caminho)
+    if not caminho.exists():
+        raise ErroConfiguracao(
+            f"Arquivo de configuração {caminho} não encontrado. "
+            "Rode 'python -m servidor instalar' uma vez para gerá-lo."
+        )
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        return Configuracao(
+            pepper=bytes.fromhex(dados["pepper"]),
+            iteracoes_pin=int(dados["iteracoes_pin"]),
+            chave_secreta=str(dados["chave_secreta"]),
+            arquivo_ancora=str(dados["arquivo_ancora"]),
+        )
+    except (ValueError, KeyError, TypeError) as erro:
+        raise ErroConfiguracao(f"Arquivo de configuração {caminho} inválido: {erro}") from erro

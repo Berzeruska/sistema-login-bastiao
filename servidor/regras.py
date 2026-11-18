@@ -3,6 +3,10 @@
 Cada função recebe a conexão e o horário atual (`agora`, em UTC). Receber o
 horário de fora, em vez de ler o relógio aqui dentro, deixa os testes
 simularem "3 minutos depois" sem esperar 3 minutos.
+
+Conferências de PIN e senha (lentas de propósito, ~100 ms) são feitas FORA da
+transação de escrita. Assim, 30 logins quase juntos não ficam numa fila
+esperando cada um terminar o seu PBKDF2 com o banco travado.
 """
 
 import csv
@@ -15,13 +19,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import cadeia, seguranca
-from .banco import para_texto, transacao
+from .banco import de_texto, gravar_valor, obter_valor, para_texto, transacao
+from .configuracao import Configuracao
 
 TAMANHO_MINIMO_SENHA_PROFESSOR = 8
 TAMANHO_MINIMO_SENHA_ADM = 12
 MAXIMO_PINS_ERRADOS = 5
+MAXIMO_SENHAS_ERRADAS = 5
+DURACAO_BLOQUEIO_SENHA = timedelta(minutes=15)
 DURACAO_LIBERACAO = timedelta(minutes=30)
 LIMITE_SEM_SINAL = timedelta(minutes=3)
+CARENCIA_AO_LIGAR = timedelta(minutes=3)
 
 # Motivos de encerramento (gravados como código, para consulta fácil).
 MOTIVO_NORMAL = "encerrado_no_notebook"
@@ -50,6 +58,43 @@ class ErroRegra(Exception):
         self.extras = extras
 
 
+def dados_nao_conferem() -> ErroRegra:
+    """Resposta única para nome/sala inexistentes e PIN errado.
+
+    Mesma mensagem, mesmo código e mesmo status: quem tenta não descobre
+    se errou o nome, a sala ou o PIN.
+    """
+    return ErroRegra("dados_nao_conferem", "Dados não conferem.", 401)
+
+
+# ------------------------------------------------------------ normalização
+
+def _sem_acento(texto: str) -> str:
+    decomposto = unicodedata.normalize("NFKD", texto)
+    return "".join(c for c in decomposto if not unicodedata.combining(c))
+
+
+def chave_nome(texto) -> str:
+    """'  JOÃO  da Silva ' -> 'joao da silva'."""
+    return " ".join(_sem_acento(texto or "").casefold().split())
+
+
+# º, ª e ° saem ANTES de tirar acentos: a normalização Unicode transformaria
+# "º" em "o" e "ª" em "a", e "2º B" viraria "2ob".
+_SALA_IGNORAR_ANTES = str.maketrans("", "", "ºª°")
+_SALA_IGNORAR_DEPOIS = re.compile(r"[\s\-‐‑–—]+")
+
+
+def chave_sala(texto) -> str:
+    """'2º B', '2b', '2-B' e '2 º b' -> '2b'."""
+    texto = (texto or "").translate(_SALA_IGNORAR_ANTES)
+    return _SALA_IGNORAR_DEPOIS.sub("", _sem_acento(texto).casefold())
+
+
+def _limpar(texto) -> str:
+    return " ".join((texto or "").split())
+
+
 # ---------------------------------------------------------------- auditoria
 
 def registrar_auditoria(con, agora, ator_tipo, ator_id, acao, alvo=None, detalhes=None):
@@ -65,6 +110,44 @@ def registrar_auditoria(con, agora, ator_tipo, ator_id, acao, alvo=None, detalhe
     )
 
 
+# ---------------------------------------------- senhas com bloqueio temporário
+
+def _conferir_senha_com_limite(con, agora, tabela, linha, senha, ator_tipo, alvo) -> bool:
+    """Confere a senha de um professor ou do adm, contando erros seguidos.
+
+    5 erros seguidos bloqueiam por 15 minutos. Passado o prazo, a contagem
+    recomeça do zero: o bloqueio nunca é permanente. Toda tentativa errada,
+    e toda tentativa durante o bloqueio, vai para a auditoria.
+    """
+    if linha["bloqueado_ate"] and agora < de_texto(linha["bloqueado_ate"]):
+        with transacao(con):
+            registrar_auditoria(con, agora, ator_tipo, linha["id"], "tentativa_durante_bloqueio", alvo,
+                                {"bloqueado_ate": linha["bloqueado_ate"]})
+        minutos = int((de_texto(linha["bloqueado_ate"]) - agora).total_seconds() // 60) + 1
+        raise ErroRegra("acesso_bloqueado_temporariamente",
+                        f"Muitas senhas erradas. Tente de novo em {minutos} min.", 429,
+                        bloqueado_ate=linha["bloqueado_ate"])
+
+    correta = seguranca.conferir_hash(senha, linha["senha_hash"])
+    with transacao(con):
+        if correta:
+            con.execute(f"UPDATE {tabela} SET erros_seguidos = 0, bloqueado_ate = NULL WHERE id = ?",
+                        (linha["id"],))
+            return True
+        # Se havia um bloqueio já vencido, a contagem recomeça.
+        atual = con.execute(f"SELECT erros_seguidos, bloqueado_ate FROM {tabela} WHERE id = ?",
+                            (linha["id"],)).fetchone()
+        erros = 0 if atual["bloqueado_ate"] else atual["erros_seguidos"]
+        erros += 1
+        bloqueia = erros >= MAXIMO_SENHAS_ERRADAS
+        bloqueado_ate = para_texto(agora + DURACAO_BLOQUEIO_SENHA) if bloqueia else None
+        con.execute(f"UPDATE {tabela} SET erros_seguidos = ?, bloqueado_ate = ? WHERE id = ?",
+                    (0 if bloqueia else erros, bloqueado_ate, linha["id"]))
+        registrar_auditoria(con, agora, ator_tipo, linha["id"], "senha_errada", alvo,
+                            {"erros_seguidos": erros, "bloqueado_ate": bloqueado_ate})
+    return False
+
+
 # ---------------------------------------------------------------------- adm
 
 def existe_adm(con) -> bool:
@@ -74,35 +157,44 @@ def existe_adm(con) -> bool:
 def criar_adm(con, agora, senha: str) -> None:
     if len(senha) < TAMANHO_MINIMO_SENHA_ADM:
         raise ErroRegra("senha_curta", f"A senha do adm precisa ter pelo menos {TAMANHO_MINIMO_SENHA_ADM} caracteres.")
+    senha_hash = seguranca.gerar_hash(senha)
     with transacao(con):
         if existe_adm(con):
             raise ErroRegra("adm_ja_existe", "O adm já foi criado.", 409)
-        con.execute(
-            "INSERT INTO adm (id, senha_hash, criado_em) VALUES (1, ?, ?)",
-            (seguranca.gerar_hash(senha), para_texto(agora)),
-        )
+        con.execute("INSERT INTO adm (id, senha_hash, criado_em) VALUES (1, ?, ?)",
+                    (senha_hash, para_texto(agora)))
         registrar_auditoria(con, agora, "adm", 1, "criar_adm")
 
 
-def senha_adm_confere(con, senha: str) -> bool:
-    linha = con.execute("SELECT senha_hash FROM adm WHERE id = 1").fetchone()
-    if not linha:
+def exigir_adm(con, agora, senha: str, contexto: str = "adm") -> None:
+    """Confere a senha do adm (com o limite de erros). `contexto` diz de onde veio."""
+    linha = con.execute("SELECT * FROM adm WHERE id = 1").fetchone()
+    if linha is None:
         seguranca.gastar_tempo_como_conferencia(senha)
-        return False
-    return seguranca.conferir_hash(senha, linha["senha_hash"])
-
-
-def exigir_adm(con, senha: str) -> None:
-    if not senha_adm_confere(con, senha):
+        raise ErroRegra("adm_inexistente", "O adm ainda não foi criado.", 401)
+    if not _conferir_senha_com_limite(con, agora, "adm", linha, senha, "adm", contexto):
         raise ErroRegra("senha_adm_incorreta", "Senha do adm incorreta.", 401)
+
+
+def trocar_senha_adm(con, agora, senha_atual: str, senha_nova: str) -> None:
+    exigir_adm(con, agora, senha_atual, "trocar_senha_adm")
+    if len(senha_nova) < TAMANHO_MINIMO_SENHA_ADM:
+        raise ErroRegra("senha_curta", f"A senha do adm precisa ter pelo menos {TAMANHO_MINIMO_SENHA_ADM} caracteres.")
+    if senha_nova == senha_atual:
+        raise ErroRegra("senha_igual", "A senha nova é igual à atual.")
+    senha_hash = seguranca.gerar_hash(senha_nova)
+    with transacao(con):
+        con.execute("UPDATE adm SET senha_hash = ?, erros_seguidos = 0, bloqueado_ate = NULL WHERE id = 1",
+                    (senha_hash,))
+        registrar_auditoria(con, agora, "adm", 1, "trocar_senha_adm")
 
 
 # --------------------------------------------------------------- professores
 
 def criar_professor(con, agora, senha_adm, usuario, nome, senha) -> int:
-    exigir_adm(con, senha_adm)
+    exigir_adm(con, agora, senha_adm, "criar_professor")
     usuario = usuario.strip()
-    nome = " ".join(nome.split())
+    nome = _limpar(nome)
     if not usuario or not nome:
         raise ErroRegra("dados_incompletos", "Informe usuário e nome.")
     if len(senha) < TAMANHO_MINIMO_SENHA_PROFESSOR:
@@ -110,12 +202,13 @@ def criar_professor(con, agora, senha_adm, usuario, nome, senha) -> int:
             "senha_curta",
             f"A senha do professor precisa ter pelo menos {TAMANHO_MINIMO_SENHA_PROFESSOR} caracteres.",
         )
+    senha_hash = seguranca.gerar_hash(senha)
     with transacao(con):
         if con.execute("SELECT 1 FROM professores WHERE usuario = ?", (usuario,)).fetchone():
             raise ErroRegra("usuario_ja_existe", f"Já existe o usuário {usuario}.", 409)
         cursor = con.execute(
             "INSERT INTO professores (usuario, nome, senha_hash, criado_em) VALUES (?, ?, ?, ?)",
-            (usuario, nome, seguranca.gerar_hash(senha), para_texto(agora)),
+            (usuario, nome, senha_hash, para_texto(agora)),
         )
         registrar_auditoria(con, agora, "adm", 1, "criar_professor", f"professor:{usuario}", {"nome": nome})
     return cursor.lastrowid
@@ -125,8 +218,11 @@ def autenticar_professor(con, agora, usuario, senha) -> sqlite3.Row:
     prof = con.execute("SELECT * FROM professores WHERE usuario = ?", (usuario,)).fetchone()
     if prof is None:
         seguranca.gastar_tempo_como_conferencia(senha)
+        with transacao(con):
+            registrar_auditoria(con, agora, "professor", None, "senha_errada", f"usuario:{usuario[:80]}",
+                                {"usuario_inexistente": True})
         raise ErroRegra("login_invalido", "Usuário ou senha incorretos.", 401)
-    if not seguranca.conferir_hash(senha, prof["senha_hash"]):
+    if not _conferir_senha_com_limite(con, agora, "professores", prof, senha, "professor", "login"):
         raise ErroRegra("login_invalido", "Usuário ou senha incorretos.", 401)
     if not prof["ativo"]:
         raise ErroRegra("professor_inativo", "Este login foi desativado pelo adm.", 403)
@@ -147,17 +243,17 @@ def _alvo_aluno(aluno) -> str:
 
 
 def liberar_cadastro(con, agora, professor_id, sala) -> datetime:
-    sala = " ".join((sala or "").split())
-    if not con.execute("SELECT 1 FROM alunos WHERE sala = ?", (sala,)).fetchone():
-        raise ErroRegra("sala_nao_encontrada", f"Não há alunos na sala {sala!r}.", 404)
+    sala_chave = chave_sala(sala)
+    if not sala_chave or not con.execute("SELECT 1 FROM alunos WHERE sala_chave = ?", (sala_chave,)).fetchone():
+        raise ErroRegra("sala_nao_encontrada", f"Não há alunos na sala {_limpar(sala)!r}.", 404)
     fim = agora + DURACAO_LIBERACAO
     with transacao(con):
         con.execute(
-            "INSERT INTO liberacoes_cadastro (sala, professor_id, inicio, fim) VALUES (?, ?, ?, ?)",
-            (sala, professor_id, para_texto(agora), para_texto(fim)),
+            "INSERT INTO liberacoes_cadastro (sala_chave, professor_id, inicio, fim) VALUES (?, ?, ?, ?)",
+            (sala_chave, professor_id, para_texto(agora), para_texto(fim)),
         )
         registrar_auditoria(con, agora, "professor", professor_id, "liberar_cadastro_pin",
-                            f"sala:{sala}", {"ate": para_texto(fim)})
+                            f"sala:{_limpar(sala)}", {"ate": para_texto(fim)})
     return fim
 
 
@@ -181,7 +277,7 @@ def desbloquear_aluno(con, agora, professor_id, aluno_id) -> None:
 
 def registrar_maquina(con, agora, senha_adm, nome, numero_fisico=None) -> str:
     """Cria a máquina e devolve o token. O token só é mostrado esta vez."""
-    exigir_adm(con, senha_adm)
+    exigir_adm(con, agora, senha_adm, "registrar_maquina")
     nome = nome.strip()
     numero_fisico = (numero_fisico or "").strip() or None
     if not nome:
@@ -200,6 +296,25 @@ def registrar_maquina(con, agora, senha_adm, nome, numero_fisico=None) -> str:
     return token
 
 
+def _maquina_por_nome(con, nome) -> sqlite3.Row:
+    maquina = con.execute("SELECT * FROM maquinas WHERE nome = ?", (nome,)).fetchone()
+    if maquina is None:
+        raise ErroRegra("maquina_nao_encontrada", f"Máquina {nome} não encontrada.", 404)
+    return maquina
+
+
+def revogar_maquina(con, agora, senha_adm, nome) -> None:
+    """Invalida o token da máquina. Daí em diante, ela recebe recusa."""
+    exigir_adm(con, agora, senha_adm, "revogar_maquina")
+    with transacao(con):
+        maquina = _maquina_por_nome(con, nome)
+        if maquina["revogada_em"]:
+            raise ErroRegra("maquina_ja_revogada", f"A máquina {nome} já foi revogada.", 409)
+        con.execute("UPDATE maquinas SET revogada_em = ? WHERE id = ?", (para_texto(agora), maquina["id"]))
+        registrar_auditoria(con, agora, "adm", 1, "revogar_maquina", f"maquina:{nome}",
+                            {"numero_fisico": maquina["numero_fisico"]})
+
+
 def _conferir_numero_livre(con, numero_fisico, exceto_id=None):
     if numero_fisico is None:
         return
@@ -211,12 +326,10 @@ def _conferir_numero_livre(con, numero_fisico, exceto_id=None):
 
 
 def alterar_numero_fisico(con, agora, senha_adm, nome_maquina, numero_fisico) -> None:
-    exigir_adm(con, senha_adm)
+    exigir_adm(con, agora, senha_adm, "alterar_numero_fisico")
     numero_fisico = (numero_fisico or "").strip() or None
     with transacao(con):
-        maquina = con.execute("SELECT * FROM maquinas WHERE nome = ?", (nome_maquina,)).fetchone()
-        if maquina is None:
-            raise ErroRegra("maquina_nao_encontrada", f"Máquina {nome_maquina} não encontrada.", 404)
+        maquina = _maquina_por_nome(con, nome_maquina)
         _conferir_numero_livre(con, numero_fisico, maquina["id"])
         con.execute("UPDATE maquinas SET numero_fisico = ? WHERE id = ?", (numero_fisico, maquina["id"]))
         registrar_auditoria(con, agora, "adm", 1, "alterar_numero_fisico", f"maquina:{nome_maquina}",
@@ -231,11 +344,13 @@ def maquina_pelo_token(con, token: str | None) -> sqlite3.Row:
     ).fetchone()
     if maquina is None:
         raise ErroRegra("token_invalido", "Token de máquina inválido.", 401)
+    if maquina["revogada_em"]:
+        raise ErroRegra("maquina_revogada", "Esta máquina foi revogada pelo adm.", 401)
     return maquina
 
 
 def desbloqueio_maquina_pelo_adm(con, agora, maquina, senha) -> None:
-    exigir_adm(con, senha)
+    exigir_adm(con, agora, senha, f"desbloquear_maquina:{maquina['nome']}")
     with transacao(con):
         registrar_auditoria(con, agora, "adm", 1, "desbloquear_maquina", f"maquina:{maquina['nome']}",
                             {"numero_fisico": maquina["numero_fisico"]})
@@ -243,24 +358,15 @@ def desbloqueio_maquina_pelo_adm(con, agora, maquina, senha) -> None:
 
 # -------------------------------------------------------------------- alunos
 
-def _limpar(texto) -> str:
-    return " ".join((texto or "").split())
-
-
-def _normalizar_nome(nome: str) -> str:
-    """Para comparar nomes: sem acento, sem diferença de maiúsculas e espaços."""
-    sem_acento = unicodedata.normalize("NFKD", nome)
-    sem_acento = "".join(c for c in sem_acento if not unicodedata.combining(c))
-    return " ".join(sem_acento.casefold().split())
-
-
 def importar_alunos(con, agora, senha_adm, arquivo: str | Path) -> dict:
     """Importa nome e sala de um CSV. Só adiciona quem ainda não existe.
 
+    "Já existe" = mesmo nome e mesma sala depois de normalizados (assim,
+    "Ana Souza; 2º B" e "ana souza; 2B" são a mesma pessoa).
     Aceita vírgula ou ponto e vírgula (o Excel em português salva com ";").
     Se qualquer linha estiver incompleta, nada é importado.
     """
-    exigir_adm(con, senha_adm)
+    exigir_adm(con, agora, senha_adm, "importar_alunos")
     texto = Path(arquivo).read_text(encoding="utf-8-sig")
     primeira = texto.splitlines()[0] if texto.strip() else ""
     separador = ";" if primeira.count(";") > primeira.count(",") else ","
@@ -269,21 +375,21 @@ def importar_alunos(con, agora, senha_adm, arquivo: str | Path) -> dict:
     if "nome" not in colunas or "sala" not in colunas:
         raise ErroRegra("csv_sem_colunas", "O CSV precisa das colunas 'nome' e 'sala'.")
 
-    linhas = []
+    linhas = {}
     for numero, linha in enumerate(leitor, start=2):
         nome, sala = _limpar(linha.get(colunas["nome"])), _limpar(linha.get(colunas["sala"]))
         if not nome and not sala:
             continue
-        if not nome or not sala:
+        if not chave_nome(nome) or not chave_sala(sala):
             raise ErroRegra("csv_linha_incompleta", f"Linha {numero}: falta nome ou sala. Nada foi importado.")
-        linhas.append((nome, sala))
+        linhas.setdefault((chave_nome(nome), chave_sala(sala)), (nome, sala))  # repetidas contam uma vez
 
     adicionados, ja_existiam = 0, 0
     with transacao(con):
-        for nome, sala in dict.fromkeys(linhas):  # tira repetições, mantendo a ordem
+        for (n_chave, s_chave), (nome, sala) in linhas.items():
             cursor = con.execute(
-                "INSERT OR IGNORE INTO alunos (nome, sala, criado_em) VALUES (?, ?, ?)",
-                (nome, sala, para_texto(agora)),
+                "INSERT OR IGNORE INTO alunos (nome, sala, nome_chave, sala_chave, criado_em) VALUES (?, ?, ?, ?, ?)",
+                (nome, sala, n_chave, s_chave, para_texto(agora)),
             )
             if cursor.rowcount:
                 adicionados += 1
@@ -300,24 +406,21 @@ def importar_alunos(con, agora, senha_adm, arquivo: str | Path) -> dict:
 
 
 def possiveis_duplicados(con) -> list[dict]:
-    """Mesmo nome (ignorando acento e maiúsculas) em salas diferentes."""
+    """Mesmo nome (normalizado) em salas diferentes."""
     grupos: dict[str, list] = {}
-    for aluno in con.execute("SELECT id, nome, sala FROM alunos ORDER BY nome, sala"):
-        grupos.setdefault(_normalizar_nome(aluno["nome"]), []).append(dict(aluno))
+    for aluno in con.execute("SELECT id, nome, sala, nome_chave FROM alunos ORDER BY nome, sala"):
+        grupos.setdefault(aluno["nome_chave"], []).append({k: aluno[k] for k in ("id", "nome", "sala")})
     return [
         {"nome": membros[0]["nome"], "alunos": membros}
         for membros in grupos.values()
-        if len({m["sala"] for m in membros}) > 1
+        if len(membros) > 1
     ]
 
 
-def _aluno_por_nome_sala(con, nome, sala) -> sqlite3.Row:
-    aluno = con.execute(
-        "SELECT * FROM alunos WHERE nome = ? AND sala = ?", (_limpar(nome), _limpar(sala))
+def _buscar_aluno(con, nome, sala) -> sqlite3.Row | None:
+    return con.execute(
+        "SELECT * FROM alunos WHERE nome_chave = ? AND sala_chave = ?", (chave_nome(nome), chave_sala(sala))
     ).fetchone()
-    if aluno is None:
-        raise ErroRegra("aluno_nao_encontrado", "Nome e sala não estão na lista de alunos.", 401)
-    return aluno
 
 
 def _validar_pin(pin) -> str:
@@ -326,29 +429,33 @@ def _validar_pin(pin) -> str:
     return pin
 
 
-def sala_liberada(con, agora, sala) -> bool:
+def sala_liberada(con, agora, sala_chave) -> bool:
     momento = para_texto(agora)
     return con.execute(
-        "SELECT 1 FROM liberacoes_cadastro WHERE sala = ? AND inicio <= ? AND fim > ?",
-        (sala, momento, momento),
+        "SELECT 1 FROM liberacoes_cadastro WHERE sala_chave = ? AND inicio <= ? AND fim > ?",
+        (sala_chave, momento, momento),
     ).fetchone() is not None
 
 
-def cadastrar_pin(con, agora, nome, sala, pin, confirmacao) -> None:
+def cadastrar_pin(con, agora, cfg: Configuracao, nome, sala, pin, confirmacao) -> None:
     _validar_pin(pin)
     if pin != confirmacao:
         raise ErroRegra("pin_nao_confere", "Os dois PINs digitados são diferentes.")
+    # A liberação é da sala (não revela nomes), por isso vem antes.
+    if not sala_liberada(con, agora, chave_sala(sala)):
+        raise ErroRegra("cadastro_nao_liberado", "O cadastro de PIN desta sala não está liberado.", 403)
+    # O hash é calculado sempre, antes de procurar o aluno: assim a resposta
+    # leva o mesmo tempo exista o nome ou não.
+    pin_hash = seguranca.gerar_hash_pin(pin, cfg.pepper, cfg.iteracoes_pin)
     with transacao(con):
-        aluno = _aluno_por_nome_sala(con, nome, sala)
-        if not sala_liberada(con, agora, aluno["sala"]):
-            raise ErroRegra("cadastro_nao_liberado", "O cadastro de PIN desta sala não está liberado.", 403)
+        aluno = _buscar_aluno(con, nome, sala)
+        if aluno is None:
+            raise dados_nao_conferem()
         if aluno["pin_hash"] is not None:
             raise ErroRegra("pin_ja_cadastrado",
                             "Este aluno já tem PIN. Peça ao professor para apagá-lo.", 409)
-        con.execute(
-            "UPDATE alunos SET pin_hash = ?, tentativas_erradas = 0 WHERE id = ?",
-            (seguranca.gerar_hash(pin), aluno["id"]),
-        )
+        con.execute("UPDATE alunos SET pin_hash = ?, tentativas_erradas = 0 WHERE id = ?",
+                    (pin_hash, aluno["id"]))
 
 
 # ------------------------------------------------------------------- sessões
@@ -366,48 +473,76 @@ def _fechar_sessao(con, sessao, saida: str, tipo: str, motivo: str) -> None:
     )
 
 
+def marcar_inicio_do_servidor(con, agora) -> None:
+    gravar_valor(con, "servidor_iniciado_em", para_texto(agora))
+
+
+def em_carencia(con, agora) -> bool:
+    """Nos 3 primeiros minutos depois que o servidor liga, ninguém é encerrado
+    por falta de sinal: os notebooks precisam de tempo para voltar a falar
+    com ele (e esvaziar a fila) depois de uma queda."""
+    iniciado = obter_valor(con, "servidor_iniciado_em")
+    return bool(iniciado) and agora < de_texto(iniciado) + CARENCIA_AO_LIGAR
+
+
 def encerrar_sessoes_sem_sinal(con, agora) -> int:
     """Fecha como 'sem aviso' as sessões sem sinal há mais de 3 minutos.
 
     A saída gravada é o horário do último sinal, não o de agora.
     """
+    if em_carencia(con, agora):
+        return 0
     limite = para_texto(agora - LIMITE_SEM_SINAL)
+    consulta = "SELECT * FROM sessoes WHERE saida IS NULL AND ultimo_sinal < ? ORDER BY id"
+    # Primeiro olha sem travar: quase sempre não há nada a fechar.
+    if not con.execute(consulta, (limite,)).fetchone():
+        return 0
     with transacao(con):
-        vencidas = con.execute(
-            "SELECT * FROM sessoes WHERE saida IS NULL AND ultimo_sinal < ? ORDER BY id", (limite,)
-        ).fetchall()
+        vencidas = con.execute(consulta, (limite,)).fetchall()
         for sessao in vencidas:
             _fechar_sessao(con, sessao, sessao["ultimo_sinal"], "sem_aviso", MOTIVO_SEM_SINAL)
     return len(vencidas)
 
 
-def login_aluno(con, agora, maquina, nome, sala, pin) -> int:
+def login_aluno(con, agora, cfg: Configuracao, maquina, nome, sala, pin) -> int:
     """Confere o PIN e abre a sessão. Devolve o id da sessão."""
     _validar_pin(pin)
+    aluno = _buscar_aluno(con, nome, sala)
+    if aluno is None:
+        seguranca.gastar_tempo_como_conferencia_pin(pin, cfg.pepper, cfg.iteracoes_pin)
+        raise dados_nao_conferem()
+    if aluno["bloqueado"]:
+        raise ErroRegra("aluno_bloqueado", "Aluno bloqueado por PINs errados. Chame o professor.", 403)
+    if aluno["pin_hash"] is None:
+        raise ErroRegra("pin_nao_cadastrado", "Este aluno ainda não cadastrou o PIN.", 409)
+
+    correto = seguranca.conferir_hash_pin(pin, cfg.pepper, aluno["pin_hash"])  # fora da transação
+
     erro = None
     sessao_id = None
     with transacao(con):
-        aluno = _aluno_por_nome_sala(con, nome, sala)
-        if aluno["bloqueado"]:
+        atual = con.execute("SELECT * FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()
+        if atual["pin_hash"] != aluno["pin_hash"]:
+            raise dados_nao_conferem()  # o PIN foi apagado/trocado no meio do caminho
+        if atual["bloqueado"]:
             raise ErroRegra("aluno_bloqueado", "Aluno bloqueado por PINs errados. Chame o professor.", 403)
-        if aluno["pin_hash"] is None:
-            raise ErroRegra("pin_nao_cadastrado", "Este aluno ainda não cadastrou o PIN.", 409)
 
-        if not seguranca.conferir_hash(pin, aluno["pin_hash"]):
-            # A tentativa errada precisa ser gravada; por isso o erro só é
-            # lançado depois do COMMIT, fora do bloco da transação.
-            tentativas = aluno["tentativas_erradas"] + 1
-            bloqueou = tentativas >= MAXIMO_PINS_ERRADOS
+        if not correto:
+            # Soma no próprio UPDATE: dois erros simultâneos contam como dois.
             con.execute(
-                "UPDATE alunos SET tentativas_erradas = ?, bloqueado = ? WHERE id = ?",
-                (tentativas, int(bloqueou), aluno["id"]),
+                f"""UPDATE alunos SET tentativas_erradas = tentativas_erradas + 1,
+                       bloqueado = (tentativas_erradas + 1 >= {MAXIMO_PINS_ERRADOS})
+                     WHERE id = ?""",
+                (aluno["id"],),
             )
+            bloqueou = con.execute("SELECT bloqueado FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()[0]
+            # O erro só é lançado depois do COMMIT, fora do bloco, para a
+            # tentativa errada ficar gravada.
             if bloqueou:
                 erro = ErroRegra("aluno_bloqueado",
                                  "PIN errado 5 vezes seguidas. Aluno bloqueado; chame o professor.", 403)
             else:
-                erro = ErroRegra("pin_incorreto", "PIN incorreto.", 401,
-                                 tentativas_restantes=MAXIMO_PINS_ERRADOS - tentativas)
+                erro = dados_nao_conferem()
         else:
             con.execute("UPDATE alunos SET tentativas_erradas = 0 WHERE id = ?", (aluno["id"],))
             abertas = con.execute(

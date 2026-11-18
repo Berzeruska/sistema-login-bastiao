@@ -83,7 +83,7 @@ def test_toda_acao_de_professor_vai_para_auditoria(com_pin):
 
     prof_id = com_pin.con.execute("SELECT id FROM professores WHERE usuario='prof.maria'").fetchone()["id"]
     acoes = [(a["ator_tipo"], a["ator_id"], a["acao"]) for a in com_pin.auditoria()
-             if a["ator_tipo"] == "professor"]
+             if a["ator_tipo"] == "professor" and a["acao"] != "senha_errada"]
     # fixture com_pin: login + liberação; aqui: login + apagar + desbloquear
     assert acoes == [
         ("professor", prof_id, "login"),
@@ -101,7 +101,7 @@ def test_toda_acao_de_adm_vai_para_auditoria(cenario):
     regras.alterar_numero_fisico(cenario.con, cenario.relogio(), SENHA_ADM, "NB-ESC-01", "07")
     cenario.cliente.post("/api/adm/desbloqueio-maquina", json={"senha": SENHA_ADM},
                          headers={"Authorization": f"Bearer {cenario.token_nb1}"})
-    acoes = [a["acao"] for a in cenario.auditoria() if a["ator_tipo"] == "adm"]
+    acoes = [a["acao"] for a in cenario.auditoria() if a["ator_tipo"] == "adm" and a["acao"] != "senha_errada"]
     assert acoes == ["criar_adm", "criar_professor", "importar_alunos", "registrar_maquina",
                      "registrar_maquina", "alterar_numero_fisico", "desbloquear_maquina"]
 

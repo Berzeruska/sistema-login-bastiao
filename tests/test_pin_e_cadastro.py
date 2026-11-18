@@ -62,7 +62,7 @@ def test_cadastro_de_aluno_fora_da_lista_e_recusado(cenario):
     cenario.liberar()
     r = cenario.cadastrar(nome="Fulano Inexistente")
     assert r.status_code == 401
-    assert r.json["erro"] == "aluno_nao_encontrado"
+    assert r.json["erro"] == "dados_nao_conferem"
 
 
 def test_aceite_pin_so_recriado_depois_que_professor_apaga(com_pin):
@@ -73,13 +73,13 @@ def test_aceite_pin_so_recriado_depois_que_professor_apaga(com_pin):
     r = com_pin.prof("DELETE", f"/api/professor/alunos/{aluno_id}/pin")
     assert r.status_code == 200
     assert com_pin.cadastrar(pin="5555").status_code == 201
-    assert com_pin.login(pin="1234").json["erro"] == "pin_incorreto"
+    assert com_pin.login(pin="1234").json["erro"] == "dados_nao_conferem"
     assert com_pin.login(pin="5555").status_code == 201
 
 
 def test_pin_nunca_fica_em_texto_puro(com_pin):
     guardado = com_pin.aluno("Bruno Exemplo Lima", "2º B")["pin_hash"]
-    assert guardado.startswith("pbkdf2_sha256$")
+    assert guardado.startswith("hmac_pbkdf2_sha256$")
     assert "1234" not in guardado.split("$", 2)[2]
     # e não aparece em nenhuma tabela
     despejo = "\n".join(com_pin.con.iterdump())

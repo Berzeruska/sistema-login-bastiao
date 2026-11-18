@@ -14,3 +14,7 @@ dados/
 .vscode/
 .idea/
 .DS_Store
+
+# Segredos e âncoras (gerados na instalação; nunca versionar)
+config/
+ancoras/

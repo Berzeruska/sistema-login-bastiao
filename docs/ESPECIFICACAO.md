@@ -1,12 +1,12 @@
 # Especificação — Sistema de Registro de Acesso aos Notebooks
 
-Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026
+Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista)
 
 ## Resumo do acordado
 
 O sistema registra quem usou cada notebook, quando entrou e quando saiu. Não registra sites nem conteúdo acessado.
 
-- **Login:** o aluno digita nome, sala e um PIN de 4 dígitos, conferidos contra a lista da turma.
+- **Login:** o aluno digita sala, nome e um PIN de 4 dígitos, conferidos no servidor contra a lista da turma. Nenhuma lista de nomes aparece na tela.
 - **Primeiro uso:** o PIN é criado na primeira vez, com o professor presente. Se alguém gravar o PIN de outro, o professor apaga e o aluno refaz ao lado dele.
 - **Três papéis:** estudante; professor, com login próprio e senha que ele mesmo troca; adm do software, com senha mais forte, que desbloqueia a máquina e gerencia tudo.
 - **Onde ficam os dados:** cada notebook grava primeiro no próprio disco e envia ao servidor, um PC fixo da escola. Se o servidor cair, nada se perde.
@@ -50,15 +50,15 @@ O adm do software não é o administrador do Windows, que continua sendo do Esta
 **Cadastro do PIN (uma vez por aluno)**
 
 1. O professor entra com o login dele e libera o cadastro da turma.
-2. O aluno escolhe nome e sala na lista e digita um PIN de 4 dígitos duas vezes.
-3. O servidor grava só o hash do PIN. Se o nome já tiver PIN, o cadastro é recusado.
+2. O aluno digita a sala e o nome e um PIN de 4 dígitos duas vezes. O servidor confere sala e nome com o banco e não devolve lista nenhuma.
+3. O servidor grava só o hash do PIN. Se o nome já tiver PIN, o cadastro é recusado. Sala ou nome que não existem recebem a mesma resposta genérica do login ("dados não conferem").
 4. Troca indevida: o professor apaga o PIN daquele aluno, e ele refaz o cadastro ao lado do professor.
 
 **Login do aluno**
 
 1. Ao ligar ou desbloquear o notebook, a tela de login ocupa a tela inteira.
-2. O aluno informa nome, sala e PIN.
-3. Nome fora da lista ou PIN errado: acesso recusado. Depois de 5 erros seguidos no mesmo nome, ele fica bloqueado até o professor liberar.
+2. O aluno digita sala, nome e PIN. Antes de comparar, o servidor ignora acentos, maiúsculas e espaços extras; na sala, ignora também º, ª, hífen e espaço ("2º B", "2b" e "2-B" são a mesma sala).
+3. Nome ou sala fora da lista, ou PIN errado: acesso recusado, sempre com a mesma mensagem ("dados não conferem"), para não revelar quais nomes existem. Depois de 5 erros seguidos no mesmo nome, ele fica bloqueado até o professor liberar.
 4. Tudo certo: a sessão abre e o registro de entrada é gravado.
 
 **Durante a sessão e na saída**

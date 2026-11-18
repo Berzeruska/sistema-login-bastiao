@@ -10,11 +10,11 @@ def test_aceite_aluno_da_lista_entra_e_nome_fora_e_recusado(com_pin):
 
     r = com_pin.login(nome="Fulano Inexistente")
     assert r.status_code == 401
-    assert r.json["erro"] == "aluno_nao_encontrado"
+    assert r.json["erro"] == "dados_nao_conferem"
 
 
 def test_nome_certo_na_sala_errada_e_recusado(com_pin):
-    assert com_pin.login(sala="3º A").json["erro"] == "aluno_nao_encontrado"
+    assert com_pin.login(sala="3º A").json["erro"] == "dados_nao_conferem"
 
 
 def test_aluno_sem_pin_nao_entra(cenario):
@@ -32,10 +32,10 @@ def test_aceite_sessao_fica_no_banco_na_hora(com_pin):
 
 
 def test_cinco_pins_errados_seguidos_bloqueiam(com_pin):
-    for restantes in (4, 3, 2, 1):
+    for _ in range(4):
         r = com_pin.login(pin="0000")
         assert r.status_code == 401
-        assert r.json["tentativas_restantes"] == restantes
+        assert r.json == {"erro": "dados_nao_conferem", "mensagem": "Dados não conferem."}
     r = com_pin.login(pin="0000")
     assert r.status_code == 403
     assert r.json["erro"] == "aluno_bloqueado"
@@ -174,8 +174,5 @@ def test_notebook_sem_token_ou_com_token_falso_e_recusado(com_pin):
     assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] == 0
 
 
-def test_lista_de_alunos_para_a_tela_de_login(cenario):
-    r = cenario.nb("GET", "/api/notebook/alunos")
-    assert r.status_code == 200
-    assert {"nome": "Bruno Exemplo Lima", "sala": "2º B"} in r.json["alunos"]
-    assert all(set(a) == {"nome", "sala"} for a in r.json["alunos"])  # nada de hash ou contagem
+def test_nao_existe_rota_que_lista_alunos_para_o_notebook(cenario):
+    assert cenario.nb("GET", "/api/notebook/alunos").status_code == 404

@@ -4,7 +4,6 @@ Datas são guardadas em UTC, como texto ISO 8601 ("2026-11-18T13:05:00+00:00").
 Como o formato é sempre o mesmo, comparar texto equivale a comparar datas.
 """
 
-import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -12,6 +11,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 FUSO_TELA = ZoneInfo("America/Sao_Paulo")
+
+# Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
+# não rodar o servidor sobre tabelas antigas.
+VERSAO_ESQUEMA = 2
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -23,11 +26,15 @@ CREATE TABLE IF NOT EXISTS alunos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,
     sala TEXT NOT NULL,
+    -- Versões normalizadas (sem acento, maiúsculas, espaços; na sala, sem
+    -- º, ª, hífen e espaço). É por elas que o login confere.
+    nome_chave TEXT NOT NULL,
+    sala_chave TEXT NOT NULL,
     pin_hash TEXT,
     tentativas_erradas INTEGER NOT NULL DEFAULT 0,
     bloqueado INTEGER NOT NULL DEFAULT 0 CHECK (bloqueado IN (0, 1)),
     criado_em TEXT NOT NULL,
-    UNIQUE (nome, sala)
+    UNIQUE (nome_chave, sala_chave)
 );
 
 CREATE TABLE IF NOT EXISTS professores (
@@ -36,6 +43,8 @@ CREATE TABLE IF NOT EXISTS professores (
     nome TEXT NOT NULL,
     senha_hash TEXT NOT NULL,
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+    erros_seguidos INTEGER NOT NULL DEFAULT 0,
+    bloqueado_ate TEXT,
     criado_em TEXT NOT NULL
 );
 
@@ -43,6 +52,8 @@ CREATE TABLE IF NOT EXISTS professores (
 CREATE TABLE IF NOT EXISTS adm (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     senha_hash TEXT NOT NULL,
+    erros_seguidos INTEGER NOT NULL DEFAULT 0,
+    bloqueado_ate TEXT,
     criado_em TEXT NOT NULL
 );
 
@@ -51,12 +62,13 @@ CREATE TABLE IF NOT EXISTS maquinas (
     nome TEXT NOT NULL UNIQUE,
     token_hash TEXT NOT NULL UNIQUE,
     numero_fisico TEXT UNIQUE,
+    revogada_em TEXT,
     criado_em TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sala TEXT NOT NULL,
+    sala_chave TEXT NOT NULL,
     professor_id INTEGER NOT NULL REFERENCES professores(id),
     inicio TEXT NOT NULL,
     fim TEXT NOT NULL
@@ -119,27 +131,44 @@ CREATE TABLE IF NOT EXISTS auditoria (
 """
 
 
-def conectar(caminho: str | Path) -> sqlite3.Connection:
-    """Abre o banco, cria as tabelas que faltarem e devolve a conexão.
+class ErroBanco(Exception):
+    pass
+
+
+def abrir(caminho: str | Path) -> sqlite3.Connection:
+    """Conexão leve, para cada pedido da API (não mexe no esquema).
 
     isolation_level=None desliga as transações automáticas do módulo sqlite3;
     as transações são abertas à mão com `transacao()`.
+    timeout=10: se outra conexão estiver escrevendo, espera até 10 s pela vez
+    em vez de falhar na hora com "database is locked".
     """
+    con = sqlite3.connect(str(caminho), isolation_level=None, timeout=10)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    return con
+
+
+def conectar(caminho: str | Path) -> sqlite3.Connection:
+    """Abre o banco, criando as tabelas na primeira vez."""
     caminho = str(caminho)
     if caminho != ":memory:":
         Path(caminho).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(caminho, isolation_level=None, timeout=10)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
+    con = abrir(caminho)
+    versao = con.execute("PRAGMA user_version").fetchone()[0]
+    tem_tabelas = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'alunos'").fetchone()
+    if tem_tabelas and versao != VERSAO_ESQUEMA:
+        con.close()
+        raise ErroBanco(
+            f"O banco {caminho} tem o esquema versão {versao}, e este servidor usa a "
+            f"versão {VERSAO_ESQUEMA}. Use um banco novo ou migre os dados."
+        )
     if caminho != ":memory:":
+        # WAL: leitores não esperam o escritor, e o escritor não espera leitores.
         con.execute("PRAGMA journal_mode = WAL")
-    con.executescript(ESQUEMA)
-    if not obter_config(con, "chave_secreta"):
-        with transacao(con):
-            con.execute(
-                "INSERT OR IGNORE INTO configuracao (chave, valor) VALUES ('chave_secreta', ?)",
-                (secrets.token_hex(32),),
-            )
+    if not tem_tabelas:
+        con.executescript(ESQUEMA)
+        con.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
     return con
 
 
@@ -161,9 +190,18 @@ def transacao(con: sqlite3.Connection):
         con.execute("COMMIT")
 
 
-def obter_config(con: sqlite3.Connection, chave: str) -> str | None:
+def obter_valor(con: sqlite3.Connection, chave: str) -> str | None:
     linha = con.execute("SELECT valor FROM configuracao WHERE chave = ?", (chave,)).fetchone()
     return linha["valor"] if linha else None
+
+
+def gravar_valor(con: sqlite3.Connection, chave: str, valor: str) -> None:
+    with transacao(con):
+        con.execute(
+            "INSERT INTO configuracao (chave, valor) VALUES (?, ?) "
+            "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            (chave, valor),
+        )
 
 
 def agora_utc() -> datetime:

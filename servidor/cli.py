@@ -1,16 +1,20 @@
 """Comandos de terminal do servidor.
 
 Uso: python -m servidor <comando> [opções]
-O banco padrão é dados/bastiao.sqlite3 (ou a variável BASTIAO_BANCO).
+Banco padrão: dados/bastiao.sqlite3 (ou a variável BASTIAO_BANCO).
+Configuração: config/servidor.json (ou a variável BASTIAO_CONFIG).
 """
 
 import argparse
 import getpass
 import os
 import sys
+import time
 
-from . import cadeia, regras
-from .banco import agora_utc, conectar, para_tela
+from . import cadeia, regras, seguranca
+from .banco import ErroBanco, agora_utc, conectar, para_tela, para_texto
+from .configuracao import (CAMINHO_PADRAO, ALVO_CONFERENCIA_PIN, ErroConfiguracao,
+                           carregar_configuracao, gerar_configuracao)
 from .regras import ErroRegra
 
 BANCO_PADRAO = os.environ.get("BASTIAO_BANCO", "dados/bastiao.sqlite3")
@@ -21,6 +25,51 @@ def pedir_senha(texto: str, confirmar: bool = False) -> str:
     if confirmar and getpass.getpass("Repita a senha: ") != senha:
         raise ErroRegra("senhas_diferentes", "As senhas digitadas são diferentes.")
     return senha
+
+
+def _cfg(args):
+    return carregar_configuracao(args.config)
+
+
+def _arquivo_ancora(args, obrigatorio: bool):
+    if args.ancora:
+        return args.ancora
+    try:
+        return _cfg(args).arquivo_ancora
+    except ErroConfiguracao:
+        if obrigatorio:
+            raise
+        return None
+
+
+def _medir_conferencia_pin(iteracoes: int, vezes: int = 5) -> float:
+    pepper = os.urandom(32)
+    guardado = seguranca.gerar_hash_pin("1234", pepper, iteracoes)
+    tempos = []
+    for _ in range(vezes):
+        inicio = time.perf_counter()
+        seguranca.conferir_hash_pin("1234", pepper, guardado)
+        tempos.append(time.perf_counter() - inicio)
+    return sorted(tempos)[len(tempos) // 2]  # mediana
+
+
+# ------------------------------------------------------------------ comandos
+
+def cmd_instalar(con, args):
+    print("Medindo esta máquina para calibrar o PIN...")
+    cfg = gerar_configuracao(args.config, iteracoes_pin=args.iteracoes_pin)
+    tempo = _medir_conferencia_pin(cfg.iteracoes_pin)
+    print(f"Configuração criada em {args.config}.")
+    print(f"PIN: {cfg.iteracoes_pin} iterações, conferência em {tempo * 1000:.0f} ms nesta máquina.")
+    print("IMPORTANTE: guarde uma cópia deste arquivo SEPARADA do backup do banco.")
+    print("Sem ele, nenhum PIN confere e todos os alunos precisam refazer o cadastro.")
+
+
+def cmd_medir_pin(con, args):
+    cfg = _cfg(args)
+    tempo = _medir_conferencia_pin(cfg.iteracoes_pin)
+    print(f"PIN: {cfg.iteracoes_pin} iterações, conferência em {tempo * 1000:.0f} ms nesta máquina "
+          f"(alvo: até {ALVO_CONFERENCIA_PIN * 1000:.0f} ms).")
 
 
 def cmd_iniciar_banco(con, args):
@@ -35,9 +84,17 @@ def cmd_criar_adm(con, args):
     print("Adm criado.")
 
 
+def cmd_trocar_senha_adm(con, args):
+    atual = pedir_senha("Senha atual do adm: ")
+    regras.exigir_adm(con, agora_utc(), atual, "trocar_senha_adm")
+    nova = pedir_senha(f"Nova senha do adm (mín. {regras.TAMANHO_MINIMO_SENHA_ADM} caracteres): ", True)
+    regras.trocar_senha_adm(con, agora_utc(), atual, nova)
+    print("Senha do adm trocada.")
+
+
 def cmd_criar_professor(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
-    regras.exigir_adm(con, senha_adm)
+    regras.exigir_adm(con, agora_utc(), senha_adm, "criar_professor")
     senha = pedir_senha(f"Senha inicial do professor (mín. {regras.TAMANHO_MINIMO_SENHA_PROFESSOR}): ", True)
     regras.criar_professor(con, agora_utc(), senha_adm, args.usuario, args.nome, senha)
     print(f"Professor {args.usuario} criado.")
@@ -51,11 +108,15 @@ def cmd_registrar_maquina(con, args):
     print(token)
 
 
+def cmd_revogar_maquina(con, args):
+    senha_adm = pedir_senha("Senha do adm: ")
+    regras.revogar_maquina(con, agora_utc(), senha_adm, args.nome)
+    print(f"Máquina {args.nome} revogada: o token dela não é mais aceito.")
+
+
 def cmd_alterar_numero_fisico(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
     numero = None if args.limpar else args.numero
-    if numero is None and not args.limpar:
-        raise ErroRegra("dados_incompletos", "Informe --numero ou --limpar.")
     regras.alterar_numero_fisico(con, agora_utc(), senha_adm, args.maquina, numero)
     print(f"Número físico de {args.maquina}: {numero or '(vazio)'}.")
 
@@ -72,7 +133,16 @@ def cmd_importar_alunos(con, args):
 
 
 def cmd_verificar_cadeia(con, args):
-    problemas = cadeia.verificar_tudo(con)
+    ancora = _arquivo_ancora(args, obrigatorio=False)
+    problemas = cadeia.verificar_tudo(con, ancora)
+    if ancora is None:
+        print("(Sem arquivo de configuração: a comparação com a âncora foi pulada.)")
+    else:
+        ultima = cadeia.ultima_ancora(ancora) if os.path.exists(ancora) else None
+        if ultima:
+            print(f"Comparado com a âncora de {para_tela(ultima['gravada_em'])}.")
+        else:
+            print("(Nenhuma âncora gravada ainda; rode gravar-ancora.)")
     if not problemas:
         print("Cadeia íntegra: nenhum problema encontrado.")
         return 0
@@ -80,6 +150,19 @@ def cmd_verificar_cadeia(con, args):
     for p in problemas:
         print(f"  - {p['tabela']} #{p['id']}: {p['problema']}")
     return 2
+
+
+def cmd_gravar_ancora(con, args):
+    caminho = _arquivo_ancora(args, obrigatorio=True)
+    try:
+        ancora = cadeia.gravar_ancora(con, caminho, para_texto(agora_utc()))
+    except ValueError as erro:
+        print(f"Erro: {erro} Rode verificar-cadeia para ver onde.", file=sys.stderr)
+        return 2
+    print(f"Âncora gravada em {caminho} ({para_tela(ancora['gravada_em'])}):")
+    for tabela, ponta in ancora["cadeias"].items():
+        print(f"  - {tabela}: registro {ponta['ultimo_id']}, hash {ponta['hash'][:16]}…")
+    print("Dica: copie este arquivo para fora do servidor (outro PC, pendrive, e-mail do TI).")
 
 
 def cmd_encerrar_sem_sinal(con, args):
@@ -99,17 +182,32 @@ def cmd_listar_pin_compartilhado(con, args):
 
 def cmd_rodar(con, args):
     from .api import criar_app
+    cfg = _cfg(args)
     con.close()
-    criar_app(args.banco).run(host=args.host, port=args.porta)
+    app = criar_app(args.banco, cfg)
+    if args.dev:
+        print("Servidor de DESENVOLVIMENTO do Flask (não use na escola).")
+        app.run(host=args.host, port=args.porta)
+        return
+    import waitress
+    print(f"Servidor no ar em http://{args.host}:{args.porta} (waitress, {args.threads} threads).")
+    waitress.serve(app, host=args.host, port=args.porta, threads=args.threads)
 
 
 def montar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m servidor", description="Servidor do Sistema Login Bastião")
     parser.add_argument("--banco", default=BANCO_PADRAO, help=f"arquivo do banco (padrão: {BANCO_PADRAO})")
+    parser.add_argument("--config", default=CAMINHO_PADRAO, help=f"arquivo de configuração (padrão: {CAMINHO_PADRAO})")
     sub = parser.add_subparsers(dest="comando", required=True)
+
+    p = sub.add_parser("instalar", help="gera o arquivo de configuração (uma vez, na instalação)")
+    p.add_argument("--iteracoes-pin", type=int, help="pula a calibração e usa este valor")
+    p.set_defaults(func=cmd_instalar)
+    sub.add_parser("medir-pin", help="mede o tempo de uma conferência de PIN").set_defaults(func=cmd_medir_pin)
 
     sub.add_parser("iniciar-banco", help="cria o banco e as tabelas").set_defaults(func=cmd_iniciar_banco)
     sub.add_parser("criar-adm", help="cria o adm do software").set_defaults(func=cmd_criar_adm)
+    sub.add_parser("trocar-senha-adm", help="troca a senha do adm").set_defaults(func=cmd_trocar_senha_adm)
 
     p = sub.add_parser("criar-professor", help="cria um professor (pede a senha do adm)")
     p.add_argument("--usuario", required=True)
@@ -120,6 +218,10 @@ def montar_parser() -> argparse.ArgumentParser:
     p.add_argument("--nome", required=True, help="ex.: NB-ESC-07")
     p.add_argument("--numero-fisico", help="número escrito atrás do notebook (opcional)")
     p.set_defaults(func=cmd_registrar_maquina)
+
+    p = sub.add_parser("revogar-maquina", help="invalida o token de um notebook")
+    p.add_argument("--nome", required=True)
+    p.set_defaults(func=cmd_revogar_maquina)
 
     p = sub.add_parser("alterar-numero-fisico", help="altera o número físico de um notebook")
     p.add_argument("--maquina", required=True)
@@ -132,26 +234,37 @@ def montar_parser() -> argparse.ArgumentParser:
     p.add_argument("arquivo")
     p.set_defaults(func=cmd_importar_alunos)
 
-    sub.add_parser("verificar-cadeia", help="verifica a cadeia de hash").set_defaults(func=cmd_verificar_cadeia)
+    for nome, func, ajuda in (("verificar-cadeia", cmd_verificar_cadeia, "verifica a cadeia de hash e a âncora"),
+                              ("gravar-ancora", cmd_gravar_ancora, "grava o último hash de cada cadeia fora do banco")):
+        p = sub.add_parser(nome, help=ajuda)
+        p.add_argument("--ancora", help="arquivo de âncoras (padrão: o do arquivo de configuração)")
+        p.set_defaults(func=func)
+
     sub.add_parser("encerrar-sem-sinal", help="fecha sessões sem sinal há mais de 3 min").set_defaults(
         func=cmd_encerrar_sem_sinal)
     sub.add_parser("listar-pin-compartilhado", help="sessões fechadas por login do aluno em outra máquina"
                    ).set_defaults(func=cmd_listar_pin_compartilhado)
 
-    p = sub.add_parser("rodar", help="sobe a API (servidor de desenvolvimento do Flask)")
+    p = sub.add_parser("rodar", help="sobe o servidor (waitress)")
     p.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 para aceitar a rede interna")
     p.add_argument("--porta", type=int, default=8080)
+    p.add_argument("--threads", type=int, default=16)
+    p.add_argument("--dev", action="store_true", help="usa o servidor de desenvolvimento do Flask")
     p.set_defaults(func=cmd_rodar)
     return parser
 
 
 def main(argv=None) -> int:
     args = montar_parser().parse_args(argv)
-    con = conectar(args.banco)
+    try:
+        con = conectar(args.banco)
+    except ErroBanco as erro:
+        print(f"Erro: {erro}", file=sys.stderr)
+        return 1
     try:
         return args.func(con, args) or 0
-    except ErroRegra as erro:
-        print(f"Erro: {erro.mensagem}", file=sys.stderr)
+    except (ErroRegra, ErroConfiguracao) as erro:
+        print(f"Erro: {getattr(erro, 'mensagem', erro)}", file=sys.stderr)
         return 1
     except FileNotFoundError as erro:
         print(f"Erro: arquivo não encontrado: {erro.filename}", file=sys.stderr)

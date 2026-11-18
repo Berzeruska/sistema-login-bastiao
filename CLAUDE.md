@@ -2,7 +2,7 @@
 
 ## O que é
 
-Registro de quem usa cada notebook compartilhado da escola (Windows). O aluno entra com nome + sala + PIN de 4 dígitos, validados contra a lista da turma. O sistema grava entrada, saída e um sinal a cada 60 s; os notebooks guardam tudo numa fila local e enviam a um servidor central; professor e adm consultam um painel.
+Registro de quem usa cada notebook compartilhado da escola (Windows). O aluno digita sala + nome + PIN de 4 dígitos, conferidos no servidor contra a lista da turma (nenhuma lista de nomes é mostrada). O sistema grava entrada, saída e um sinal a cada 60 s; os notebooks guardam tudo numa fila local e enviam a um servidor central; professor e adm consultam um painel.
 
 Projeto aprovado pelo TI do Núcleo Regional de Educação.
 
@@ -27,10 +27,14 @@ Projeto aprovado pelo TI do Núcleo Regional de Educação.
 
 1. **Servidor base:** banco, cadeia de hash, importação da lista de alunos (CSV), API de cadastro de PIN, login, sinal e encerramento; autenticação de professor e adm. ✔ concluído
 2. **Cliente Tkinter:** tela de login em tela cheia, fila local cifrada (Fernet), sinal a cada 60 s. ← próximo
+   - O aluno **digita** sala e nome (campos de texto, sem lista); o servidor normaliza e confere.
+   - Pendência (a), lado do cliente: depois de uma queda do servidor, o que o cliente faz com sinais recusados com 409 (`sessao_encerrada`): refazer o login sozinho ou pedir ao aluno. O servidor já dá 3 min de carência ao ligar.
+   - Pendência (b): desbloqueio pelo adm com o notebook sem rede (hoje a senha do adm só é conferida no servidor).
 3. **Painel web:** sessões com filtros, gestão de professores e PINs, troca de senha.
    - Cadastro de professores simples como cadastrar um produto num PDV: formulário curto (nome, usuário, senha inicial), lista com busca e botão de ativar/desativar.
    - Sessões encerradas por "novo login do aluno em outra máquina" (indício de PIN compartilhado) devem ser fáceis de consultar.
 4. **Coletor de eventos do Windows** + detecção de uso sem registro.
+   - Pendência (g): a tabela `eventos` e `regras.registrar_evento` já existem (com cadeia de hash); falta a rota da API que os notebooks usarão para enviar os eventos.
 5. **Tela de distribuição:** ver `docs/MODULO_DISTRIBUICAO.md` (aguarda definição; não implementar antes).
 6. **Build:** .exe com PyInstaller via GitHub Actions (`windows-latest`).
 
@@ -63,3 +67,4 @@ Use exatamente este formato:
 - 2026-11-18: módulo 1. Login com sessão já aberta (mesma máquina, ou mesmo aluno em outra) encerra a anterior como "sem aviso", com saída no último sinal, gravando o motivo ("novo login na mesma máquina" ou "novo login do aluno em outra máquina"). O segundo indica PIN compartilhado e tem consulta própria.
 - 2026-11-18: reimportação do CSV só adiciona alunos novos; quem já existe (nome + sala) fica como está. Ao final, avisa possíveis duplicados (mesmo nome em sala diferente), sem alterar nada.
 - 2026-11-18: até o painel (módulo 3), professores são criados pelo comando `criar-professor`, que pede a senha do adm e grava na auditoria.
+- 2026-11-18: ajustes do módulo 1. PIN com pepper (HMAC com chave fora do banco, em `config/servidor.json`, gerado por `instalar`) antes do PBKDF2; iterações do PIN calibradas na instalação para ~100 ms; senhas continuam com 600 mil. O aluno digita sala e nome (sem lista); erros de nome, sala e PIN têm a mesma resposta genérica. Bloqueado, sem PIN e já tem PIN mantêm mensagem própria. Senhas de professor e adm: 5 erros seguidos bloqueiam por 15 min, toda tentativa errada vai para a auditoria. Carência de 3 min ao ligar o servidor. Novos comandos: revogar-maquina, trocar-senha-adm, gravar-ancora. Servidor de produção: waitress.

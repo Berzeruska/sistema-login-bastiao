@@ -8,11 +8,17 @@ Se recalcular o hash da linha alterada, a linha seguinte deixa de bater
 Se apagar uma linha do meio, sobra um buraco na numeração e a ligação quebra.
 Se apagar a última, o contador do SQLite (sqlite_sequence) fica maior que o
 último id existente.
+
+Âncora: quem tem acesso total ao banco pode reescrever a cadeia inteira (e o
+contador). Para pegar isso, `gravar_ancora` copia o último hash de cada cadeia
+para um arquivo FORA do banco. Se depois o registro ancorado sumir ou mudar de
+hash, a verificação acusa.
 """
 
 import hashlib
 import json
 import sqlite3
+from pathlib import Path
 
 HASH_INICIAL = "0" * 64
 
@@ -132,9 +138,67 @@ def verificar_sessoes_contra_cadeia(con: sqlite3.Connection) -> list[dict]:
     return problemas
 
 
-def verificar_tudo(con: sqlite3.Connection) -> list[dict]:
+# ------------------------------------------------------------------- âncora
+
+def ponta_da_cadeia(con: sqlite3.Connection, tabela: str) -> dict:
+    linha = con.execute(f"SELECT id, hash FROM {tabela} ORDER BY id DESC LIMIT 1").fetchone()
+    return {"ultimo_id": linha["id"], "hash": linha["hash"]} if linha else {"ultimo_id": 0, "hash": HASH_INICIAL}
+
+
+def gravar_ancora(con: sqlite3.Connection, caminho: str | Path, gravada_em: str) -> dict:
+    """Acrescenta ao arquivo uma linha JSON com a ponta de cada cadeia.
+
+    Recusa se a cadeia já estiver quebrada: ancorar uma cadeia adulterada
+    "lavaria" a adulteração.
+    """
+    problemas = verificar_tudo(con, caminho)
+    if problemas:
+        raise ValueError(f"A cadeia tem {len(problemas)} problema(s); a âncora não foi gravada.")
+    ancora = {"gravada_em": gravada_em, "cadeias": {t: ponta_da_cadeia(con, t) for t in CAMPOS}}
+    caminho = Path(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with caminho.open("a", encoding="utf-8") as arquivo:
+        arquivo.write(json.dumps(ancora, ensure_ascii=False) + "\n")
+    return ancora
+
+
+def ultima_ancora(caminho: str | Path) -> dict | None:
+    caminho = Path(caminho)
+    if not caminho.exists():
+        return None
+    linhas = [l for l in caminho.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if not linhas:
+        return None
+    return json.loads(linhas[-1])
+
+
+def verificar_contra_ancora(con: sqlite3.Connection, caminho: str | Path) -> list[dict]:
+    try:
+        ancora = ultima_ancora(caminho)
+    except json.JSONDecodeError:
+        return [{"tabela": "ancora", "id": 0, "problema": f"arquivo de âncora {caminho} ilegível"}]
+    if ancora is None:
+        return []
+    problemas = []
+    for tabela, ponta in ancora.get("cadeias", {}).items():
+        if tabela not in CAMPOS or not ponta.get("ultimo_id"):
+            continue
+        linha = con.execute(f"SELECT hash FROM {tabela} WHERE id = ?", (ponta["ultimo_id"],)).fetchone()
+        quando = ancora.get("gravada_em", "?")
+        if linha is None:
+            problemas.append({"tabela": tabela, "id": ponta["ultimo_id"],
+                              "problema": f"registro ancorado em {quando} não existe mais (apagado)"})
+        elif linha["hash"] != ponta["hash"]:
+            problemas.append({"tabela": tabela, "id": ponta["ultimo_id"],
+                              "problema": f"hash difere da âncora de {quando} (cadeia reescrita)"})
+    return problemas
+
+
+def verificar_tudo(con: sqlite3.Connection, caminho_ancora: str | Path | None = None) -> list[dict]:
     problemas = []
     for tabela in CAMPOS:
         problemas.extend(verificar_tabela(con, tabela))
     problemas.extend(verificar_sessoes_contra_cadeia(con))
+    if caminho_ancora:
+        problemas.extend(verificar_contra_ancora(con, caminho_ancora))
     return problemas
