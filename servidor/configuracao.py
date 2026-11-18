@@ -52,9 +52,17 @@ def calibrar_iteracoes_pin(alvo_segundos: float = ALVO_CONFERENCIA_PIN) -> int:
     return max(iteracoes, MINIMO_ITERACOES_PIN)
 
 
+def ancora_padrao() -> Path:
+    """Padrão do instalar: <pasta onde o instalar rodou>/ancoras/ancoras.jsonl, absoluto."""
+    return (Path.cwd() / "ancoras" / "ancoras.jsonl").resolve()
+
+
 def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int | None = None,
-                       arquivo_ancora: str = "ancoras/ancoras.jsonl") -> Configuracao:
+                       arquivo_ancora: str | Path | None = None) -> Configuracao:
     caminho = Path(caminho)
+    # Caminho absoluto: o arquivo de âncoras fica no mesmo lugar não importa
+    # de que pasta o comando seja rodado (ex.: pelo agendador de tarefas).
+    arquivo_ancora = Path(arquivo_ancora).resolve() if arquivo_ancora else ancora_padrao()
     if caminho.exists():
         raise ErroConfiguracao(
             f"{caminho} já existe. Gerar de novo trocaria o pepper e invalidaria todos os PINs."
@@ -63,7 +71,7 @@ def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int 
         "pepper": secrets.token_hex(32),
         "iteracoes_pin": iteracoes_pin or calibrar_iteracoes_pin(),
         "chave_secreta": secrets.token_hex(32),
-        "arquivo_ancora": arquivo_ancora,
+        "arquivo_ancora": str(arquivo_ancora),
     }
     caminho.parent.mkdir(parents=True, exist_ok=True)
     # Cria já com permissão só para o dono (no Windows, o chmod é ignorado
@@ -83,6 +91,8 @@ def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
         )
     try:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
+        if not Path(dados["arquivo_ancora"]).is_absolute():
+            raise ValueError(f"arquivo_ancora precisa ser um caminho absoluto (está {dados['arquivo_ancora']!r})")
         return Configuracao(
             pepper=bytes.fromhex(dados["pepper"]),
             iteracoes_pin=int(dados["iteracoes_pin"]),

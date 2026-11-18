@@ -25,6 +25,7 @@ from .configuracao import Configuracao
 TAMANHO_MINIMO_SENHA_PROFESSOR = 8
 TAMANHO_MINIMO_SENHA_ADM = 12
 MAXIMO_PINS_ERRADOS = 5
+DURACAO_BLOQUEIO_ALUNO = timedelta(minutes=15)
 MAXIMO_SENHAS_ERRADAS = 5
 DURACAO_BLOQUEIO_SENHA = timedelta(minutes=15)
 DURACAO_LIBERACAO = timedelta(minutes=30)
@@ -56,6 +57,19 @@ class ErroRegra(Exception):
         self.mensagem = mensagem
         self.status = status
         self.extras = extras
+
+
+class ErroBloqueioTemporario(ErroRegra):
+    pass
+
+
+def _minutos_ate(agora, bloqueado_ate: str) -> int:
+    segundos = (de_texto(bloqueado_ate) - agora).total_seconds()
+    return max(1, -(-int(segundos) // 60))  # arredonda para cima: 14min01s -> 15 min
+
+
+def _bloqueado(linha, agora) -> bool:
+    return bool(linha["bloqueado_ate"]) and agora < de_texto(linha["bloqueado_ate"])
 
 
 def dados_nao_conferem() -> ErroRegra:
@@ -119,14 +133,17 @@ def _conferir_senha_com_limite(con, agora, tabela, linha, senha, ator_tipo, alvo
     recomeça do zero: o bloqueio nunca é permanente. Toda tentativa errada,
     e toda tentativa durante o bloqueio, vai para a auditoria.
     """
-    if linha["bloqueado_ate"] and agora < de_texto(linha["bloqueado_ate"]):
+    if _bloqueado(linha, agora):
+        # Gasta o mesmo tempo de uma conferência: pelo tempo de resposta, não
+        # dá para saber se o usuário está bloqueado.
+        seguranca.gastar_tempo_como_conferencia(senha)
         with transacao(con):
             registrar_auditoria(con, agora, ator_tipo, linha["id"], "tentativa_durante_bloqueio", alvo,
                                 {"bloqueado_ate": linha["bloqueado_ate"]})
-        minutos = int((de_texto(linha["bloqueado_ate"]) - agora).total_seconds() // 60) + 1
-        raise ErroRegra("acesso_bloqueado_temporariamente",
-                        f"Muitas senhas erradas. Tente de novo em {minutos} min.", 429,
-                        bloqueado_ate=linha["bloqueado_ate"])
+        raise ErroBloqueioTemporario(
+            "acesso_bloqueado_temporariamente",
+            f"Muitas senhas erradas. Tente de novo em {_minutos_ate(agora, linha['bloqueado_ate'])} min.", 429,
+            bloqueado_ate=linha["bloqueado_ate"])
 
     correta = seguranca.conferir_hash(senha, linha["senha_hash"])
     with transacao(con):
@@ -214,6 +231,10 @@ def criar_professor(con, agora, senha_adm, usuario, nome, senha) -> int:
     return cursor.lastrowid
 
 
+def login_invalido() -> ErroRegra:
+    return ErroRegra("login_invalido", "Usuário ou senha incorretos.", 401)
+
+
 def autenticar_professor(con, agora, usuario, senha) -> sqlite3.Row:
     prof = con.execute("SELECT * FROM professores WHERE usuario = ?", (usuario,)).fetchone()
     if prof is None:
@@ -221,9 +242,15 @@ def autenticar_professor(con, agora, usuario, senha) -> sqlite3.Row:
         with transacao(con):
             registrar_auditoria(con, agora, "professor", None, "senha_errada", f"usuario:{usuario[:80]}",
                                 {"usuario_inexistente": True})
-        raise ErroRegra("login_invalido", "Usuário ou senha incorretos.", 401)
-    if not _conferir_senha_com_limite(con, agora, "professores", prof, senha, "professor", "login"):
-        raise ErroRegra("login_invalido", "Usuário ou senha incorretos.", 401)
+        raise login_invalido()
+    try:
+        correta = _conferir_senha_com_limite(con, agora, "professores", prof, senha, "professor", "login")
+    except ErroBloqueioTemporario:
+        # Mesma resposta de usuário inexistente e senha errada: quem tenta não
+        # descobre que o usuário existe. A auditoria registra o bloqueio.
+        raise login_invalido()
+    if not correta:
+        raise login_invalido()
     if not prof["ativo"]:
         raise ErroRegra("professor_inativo", "Este login foi desativado pelo adm.", 403)
     with transacao(con):
@@ -268,9 +295,9 @@ def apagar_pin(con, agora, professor_id, aluno_id) -> None:
 def desbloquear_aluno(con, agora, professor_id, aluno_id) -> None:
     with transacao(con):
         aluno = _aluno(con, aluno_id)
-        con.execute("UPDATE alunos SET bloqueado = 0, tentativas_erradas = 0 WHERE id = ?", (aluno_id,))
+        con.execute("UPDATE alunos SET bloqueado_ate = NULL, tentativas_erradas = 0 WHERE id = ?", (aluno_id,))
         registrar_auditoria(con, agora, "professor", professor_id, "desbloquear_aluno", _alvo_aluno(aluno),
-                            {"estava_bloqueado": bool(aluno["bloqueado"])})
+                            {"estava_bloqueado": _bloqueado(aluno, agora)})
 
 
 # ------------------------------------------------------------------ máquinas
@@ -313,6 +340,26 @@ def revogar_maquina(con, agora, senha_adm, nome) -> None:
         con.execute("UPDATE maquinas SET revogada_em = ? WHERE id = ?", (para_texto(agora), maquina["id"]))
         registrar_auditoria(con, agora, "adm", 1, "revogar_maquina", f"maquina:{nome}",
                             {"numero_fisico": maquina["numero_fisico"]})
+
+
+def reemitir_token(con, agora, senha_adm, nome) -> str:
+    """Gera um token novo para uma máquina revogada e a reativa.
+
+    Só vale para máquina revogada: assim, trocar o token é sempre um
+    "revogar + reemitir", e o token antigo para de valer antes.
+    """
+    exigir_adm(con, agora, senha_adm, "reemitir_token")
+    token = seguranca.gerar_token()
+    with transacao(con):
+        maquina = _maquina_por_nome(con, nome)
+        if not maquina["revogada_em"]:
+            raise ErroRegra("maquina_nao_revogada",
+                            f"A máquina {nome} está ativa. Revogue-a antes de reemitir o token.", 409)
+        con.execute("UPDATE maquinas SET token_hash = ?, revogada_em = NULL WHERE id = ?",
+                    (seguranca.hash_token(token), maquina["id"]))
+        registrar_auditoria(con, agora, "adm", 1, "reemitir_token", f"maquina:{nome}",
+                            {"revogada_em": maquina["revogada_em"], "numero_fisico": maquina["numero_fisico"]})
+    return token
 
 
 def _conferir_numero_livre(con, numero_fisico, exceto_id=None):
@@ -504,15 +551,36 @@ def encerrar_sessoes_sem_sinal(con, agora) -> int:
     return len(vencidas)
 
 
+def _erro_aluno_bloqueado(agora, bloqueado_ate: str) -> ErroRegra:
+    minutos = _minutos_ate(agora, bloqueado_ate)
+    return ErroRegra("aluno_bloqueado",
+                     f"PIN errado 5 vezes seguidas. Aluno bloqueado por {minutos} min; o professor pode liberar antes.",
+                     403, bloqueado_ate=bloqueado_ate)
+
+
+def _alvo_tentativa(aluno, maquina) -> str:
+    return f"{_alvo_aluno(aluno)} na maquina:{maquina['nome']}"
+
+
 def login_aluno(con, agora, cfg: Configuracao, maquina, nome, sala, pin) -> int:
-    """Confere o PIN e abre a sessão. Devolve o id da sessão."""
+    """Confere o PIN e abre a sessão. Devolve o id da sessão.
+
+    5 PINs errados seguidos bloqueiam o aluno por 15 minutos (o professor
+    pode liberar antes). Cada tentativa errada vai para a auditoria com a
+    máquina de onde veio: se alguém bloquear um colega de propósito, dá para
+    saber em qual notebook e quando.
+    """
     _validar_pin(pin)
     aluno = _buscar_aluno(con, nome, sala)
     if aluno is None:
         seguranca.gastar_tempo_como_conferencia_pin(pin, cfg.pepper, cfg.iteracoes_pin)
         raise dados_nao_conferem()
-    if aluno["bloqueado"]:
-        raise ErroRegra("aluno_bloqueado", "Aluno bloqueado por PINs errados. Chame o professor.", 403)
+    if _bloqueado(aluno, agora):
+        with transacao(con):
+            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_durante_bloqueio",
+                                _alvo_tentativa(aluno, maquina),
+                                {"maquina": maquina["nome"], "bloqueado_ate": aluno["bloqueado_ate"]})
+        raise _erro_aluno_bloqueado(agora, aluno["bloqueado_ate"])
     if aluno["pin_hash"] is None:
         raise ErroRegra("pin_nao_cadastrado", "Este aluno ainda não cadastrou o PIN.", 409)
 
@@ -521,30 +589,31 @@ def login_aluno(con, agora, cfg: Configuracao, maquina, nome, sala, pin) -> int:
     erro = None
     sessao_id = None
     with transacao(con):
+        # Relê dentro da transação: outro login pode ter mudado o aluno
+        # enquanto o PIN era conferido.
         atual = con.execute("SELECT * FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()
         if atual["pin_hash"] != aluno["pin_hash"]:
             raise dados_nao_conferem()  # o PIN foi apagado/trocado no meio do caminho
-        if atual["bloqueado"]:
-            raise ErroRegra("aluno_bloqueado", "Aluno bloqueado por PINs errados. Chame o professor.", 403)
+        if _bloqueado(atual, agora):
+            raise _erro_aluno_bloqueado(agora, atual["bloqueado_ate"])
 
         if not correto:
-            # Soma no próprio UPDATE: dois erros simultâneos contam como dois.
-            con.execute(
-                f"""UPDATE alunos SET tentativas_erradas = tentativas_erradas + 1,
-                       bloqueado = (tentativas_erradas + 1 >= {MAXIMO_PINS_ERRADOS})
-                     WHERE id = ?""",
-                (aluno["id"],),
-            )
-            bloqueou = con.execute("SELECT bloqueado FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()[0]
+            # Bloqueio vencido: a contagem recomeça do zero.
+            erros = (0 if atual["bloqueado_ate"] else atual["tentativas_erradas"]) + 1
+            bloqueia = erros >= MAXIMO_PINS_ERRADOS
+            bloqueado_ate = para_texto(agora + DURACAO_BLOQUEIO_ALUNO) if bloqueia else None
+            con.execute("UPDATE alunos SET tentativas_erradas = ?, bloqueado_ate = ? WHERE id = ?",
+                        (0 if bloqueia else erros, bloqueado_ate, aluno["id"]))
+            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado",
+                                _alvo_tentativa(aluno, maquina),
+                                {"maquina": maquina["nome"], "erros_seguidos": erros,
+                                 "bloqueado_ate": bloqueado_ate})
             # O erro só é lançado depois do COMMIT, fora do bloco, para a
             # tentativa errada ficar gravada.
-            if bloqueou:
-                erro = ErroRegra("aluno_bloqueado",
-                                 "PIN errado 5 vezes seguidas. Aluno bloqueado; chame o professor.", 403)
-            else:
-                erro = dados_nao_conferem()
+            erro = _erro_aluno_bloqueado(agora, bloqueado_ate) if bloqueia else dados_nao_conferem()
         else:
-            con.execute("UPDATE alunos SET tentativas_erradas = 0 WHERE id = ?", (aluno["id"],))
+            con.execute("UPDATE alunos SET tentativas_erradas = 0, bloqueado_ate = NULL WHERE id = ?",
+                        (aluno["id"],))
             abertas = con.execute(
                 "SELECT * FROM sessoes WHERE saida IS NULL AND (maquina_id = ? OR aluno_id = ?) ORDER BY id",
                 (maquina["id"], aluno["id"]),

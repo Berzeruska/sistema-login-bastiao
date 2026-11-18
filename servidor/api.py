@@ -139,11 +139,12 @@ def registrar_rotas(app: Flask) -> None:
     def professor_listar_alunos():
         professor_autenticado()
         sala = request.args.get("sala")
-        sql = "SELECT id, nome, sala, pin_hash IS NOT NULL AS tem_pin, tentativas_erradas, bloqueado FROM alunos"
-        parametros = ()
+        sql = ("SELECT id, nome, sala, pin_hash IS NOT NULL AS tem_pin, tentativas_erradas, bloqueado_ate, "
+               "COALESCE(bloqueado_ate > ?, 0) AS bloqueado FROM alunos")
+        parametros = (para_texto(agora()),)
         if sala:
             sql += " WHERE sala_chave = ?"
-            parametros = (regras.chave_sala(sala),)
+            parametros += (regras.chave_sala(sala),)
         linhas = banco().execute(sql + " ORDER BY sala, nome", parametros).fetchall()
         return jsonify({"alunos": [
             {**dict(l), "tem_pin": bool(l["tem_pin"]), "bloqueado": bool(l["bloqueado"])} for l in linhas

@@ -14,7 +14,7 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 2
+VERSAO_ESQUEMA = 3
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS alunos (
     sala_chave TEXT NOT NULL,
     pin_hash TEXT,
     tentativas_erradas INTEGER NOT NULL DEFAULT 0,
-    bloqueado INTEGER NOT NULL DEFAULT 0 CHECK (bloqueado IN (0, 1)),
+    -- Bloqueio temporário (15 min) após 5 PINs errados; NULL = não bloqueado.
+    bloqueado_ate TEXT,
     criado_em TEXT NOT NULL,
     UNIQUE (nome_chave, sala_chave)
 );
@@ -116,11 +117,12 @@ CREATE TABLE IF NOT EXISTS eventos (
     hash TEXT NOT NULL
 );
 
--- Toda ação de professor e adm.
+-- Toda ação de professor e adm, e as tentativas erradas de senha e de PIN.
 CREATE TABLE IF NOT EXISTS auditoria (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     horario TEXT NOT NULL,
-    ator_tipo TEXT NOT NULL CHECK (ator_tipo IN ('professor', 'adm')),
+    -- 'maquina': tentativa de PIN errado vinda de um notebook.
+    ator_tipo TEXT NOT NULL CHECK (ator_tipo IN ('professor', 'adm', 'maquina')),
     ator_id INTEGER,
     acao TEXT NOT NULL,
     alvo TEXT,

@@ -16,7 +16,7 @@ Projeto aprovado pelo TI do Núcleo Regional de Educação.
 - Sessões, eventos e auditoria em **cadeia de hash**: cada registro guarda o hash do anterior; existe uma função que verifica a cadeia inteira e aponta onde quebrou.
 - Hora de referência: a do servidor. No banco, UTC; na tela, America/Sao_Paulo.
 - Cada notebook tem token próprio; a API recusa envio sem token válido.
-- 5 PINs errados seguidos no mesmo aluno → bloqueado até um professor liberar.
+- 5 PINs errados seguidos no mesmo aluno → bloqueado por 15 minutos (o professor pode liberar antes). Cada tentativa errada vai para a auditoria com o nome da máquina de onde veio.
 - **Fase atual: sem trava pesada** (sem quiosque nem Shell Launcher). Compensação: o painel marca "uso sem registro" quando o Windows registra logon numa máquina e não há sessão do software no mesmo período.
 - O login roda **só em notebooks Windows**. Chromebooks e tablets entram apenas no controle de empréstimo (módulo 5). Os PCs Linux do laboratório ficam fora.
 - Cada notebook tem um **número físico** (escrito na parte de trás). Ele é um campo da máquina, que só o adm altera, com registro na auditoria. Será preenchido manualmente na implantação; até lá, fica opcional.
@@ -68,3 +68,4 @@ Use exatamente este formato:
 - 2026-11-18: reimportação do CSV só adiciona alunos novos; quem já existe (nome + sala) fica como está. Ao final, avisa possíveis duplicados (mesmo nome em sala diferente), sem alterar nada.
 - 2026-11-18: até o painel (módulo 3), professores são criados pelo comando `criar-professor`, que pede a senha do adm e grava na auditoria.
 - 2026-11-18: ajustes do módulo 1. PIN com pepper (HMAC com chave fora do banco, em `config/servidor.json`, gerado por `instalar`) antes do PBKDF2; iterações do PIN calibradas na instalação para ~100 ms; senhas continuam com 600 mil. O aluno digita sala e nome (sem lista); erros de nome, sala e PIN têm a mesma resposta genérica. Bloqueado, sem PIN e já tem PIN mantêm mensagem própria. Senhas de professor e adm: 5 erros seguidos bloqueiam por 15 min, toda tentativa errada vai para a auditoria. Carência de 3 min ao ligar o servidor. Novos comandos: revogar-maquina, trocar-senha-adm, gravar-ancora. Servidor de produção: waitress.
+- 2026-11-18: ajustes finais do módulo 1. Bloqueio do aluno passa a ser temporário (15 min; professor libera antes); cada PIN errado vai para a auditoria com a máquina. Caminho da âncora absoluto, no `config/servidor.json`. Comando `reemitir-token` (só para máquina revogada). Login do professor bloqueado responde igual a usuário inexistente e senha errada. Guia do TI em `docs/INSTALACAO.md`.

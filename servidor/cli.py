@@ -33,7 +33,7 @@ def _cfg(args):
 
 def _arquivo_ancora(args, obrigatorio: bool):
     if args.ancora:
-        return args.ancora
+        return os.path.abspath(args.ancora)
     try:
         return _cfg(args).arquivo_ancora
     except ErroConfiguracao:
@@ -57,10 +57,11 @@ def _medir_conferencia_pin(iteracoes: int, vezes: int = 5) -> float:
 
 def cmd_instalar(con, args):
     print("Medindo esta máquina para calibrar o PIN...")
-    cfg = gerar_configuracao(args.config, iteracoes_pin=args.iteracoes_pin)
+    cfg = gerar_configuracao(args.config, iteracoes_pin=args.iteracoes_pin, arquivo_ancora=args.arquivo_ancora)
     tempo = _medir_conferencia_pin(cfg.iteracoes_pin)
-    print(f"Configuração criada em {args.config}.")
+    print(f"Configuração criada em {os.path.abspath(args.config)}.")
     print(f"PIN: {cfg.iteracoes_pin} iterações, conferência em {tempo * 1000:.0f} ms nesta máquina.")
+    print(f"Arquivo de âncoras: {cfg.arquivo_ancora}")
     print("IMPORTANTE: guarde uma cópia deste arquivo SEPARADA do backup do banco.")
     print("Sem ele, nenhum PIN confere e todos os alunos precisam refazer o cadastro.")
 
@@ -112,6 +113,13 @@ def cmd_revogar_maquina(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
     regras.revogar_maquina(con, agora_utc(), senha_adm, args.nome)
     print(f"Máquina {args.nome} revogada: o token dela não é mais aceito.")
+
+
+def cmd_reemitir_token(con, args):
+    senha_adm = pedir_senha("Senha do adm: ")
+    token = regras.reemitir_token(con, agora_utc(), senha_adm, args.nome)
+    print(f"Novo token da máquina {args.nome} (aparece só agora; configure-o no notebook):")
+    print(token)
 
 
 def cmd_alterar_numero_fisico(con, args):
@@ -202,6 +210,7 @@ def montar_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("instalar", help="gera o arquivo de configuração (uma vez, na instalação)")
     p.add_argument("--iteracoes-pin", type=int, help="pula a calibração e usa este valor")
+    p.add_argument("--arquivo-ancora", help="onde gravar as âncoras (padrão: ./ancoras/ancoras.jsonl, absoluto)")
     p.set_defaults(func=cmd_instalar)
     sub.add_parser("medir-pin", help="mede o tempo de uma conferência de PIN").set_defaults(func=cmd_medir_pin)
 
@@ -222,6 +231,10 @@ def montar_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("revogar-maquina", help="invalida o token de um notebook")
     p.add_argument("--nome", required=True)
     p.set_defaults(func=cmd_revogar_maquina)
+
+    p = sub.add_parser("reemitir-token", help="gera um token novo para uma máquina revogada")
+    p.add_argument("--nome", required=True)
+    p.set_defaults(func=cmd_reemitir_token)
 
     p = sub.add_parser("alterar-numero-fisico", help="altera o número físico de um notebook")
     p.add_argument("--maquina", required=True)

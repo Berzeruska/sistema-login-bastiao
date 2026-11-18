@@ -1,6 +1,6 @@
 # Especificação — Sistema de Registro de Acesso aos Notebooks
 
-Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista)
+Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; o bloqueio por PIN errado passa a ser temporário)
 
 ## Resumo do acordado
 
@@ -58,7 +58,7 @@ O adm do software não é o administrador do Windows, que continua sendo do Esta
 
 1. Ao ligar ou desbloquear o notebook, a tela de login ocupa a tela inteira.
 2. O aluno digita sala, nome e PIN. Antes de comparar, o servidor ignora acentos, maiúsculas e espaços extras; na sala, ignora também º, ª, hífen e espaço ("2º B", "2b" e "2-B" são a mesma sala).
-3. Nome ou sala fora da lista, ou PIN errado: acesso recusado, sempre com a mesma mensagem ("dados não conferem"), para não revelar quais nomes existem. Depois de 5 erros seguidos no mesmo nome, ele fica bloqueado até o professor liberar.
+3. Nome ou sala fora da lista, ou PIN errado: acesso recusado, sempre com a mesma mensagem ("dados não conferem"), para não revelar quais nomes existem. Depois de 5 erros seguidos no mesmo nome, ele fica bloqueado por 15 minutos; o professor pode liberar antes. Cada tentativa errada fica registrada, com o notebook de onde veio, para que um bloqueio feito de propósito possa ser rastreado.
 4. Tudo certo: a sessão abre e o registro de entrada é gravado.
 
 **Durante a sessão e na saída**
@@ -129,7 +129,7 @@ A proteção principal é tornar visível qualquer adulteração, mais do que es
 - **Hora de referência:** vale a do servidor; a hora do notebook, que o aluno pode mudar, fica só como apoio.
 - **Fila local cifrada:** o que ainda não subiu fica num arquivo cifrado (Fernet). Isso afasta a curiosidade, mas não detém quem tem acesso de administrador; contra esse, a defesa é a cadeia somada ao envio rápido ao servidor.
 - **Identidade das máquinas:** cada notebook tem um token próprio; o servidor recusa envios sem token válido.
-- **Tentativas:** depois de 5 PINs errados no mesmo nome, ele fica bloqueado até o professor liberar.
+- **Tentativas:** depois de 5 PINs errados no mesmo nome, ele fica bloqueado por 15 minutos (nunca de forma permanente); o professor pode liberar antes. Cada tentativa errada vai para a auditoria com o notebook de onde veio.
 
 **Limites conhecidos**
 

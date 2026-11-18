@@ -155,11 +155,11 @@ def test_cinco_senhas_erradas_bloqueiam_professor_por_15_minutos(cenario):
     for _ in range(5):
         assert _login_prof(cenario, "errada-123").status_code == 401
     r = _login_prof(cenario, SENHA_PROF)  # até a certa é recusada
-    assert r.status_code == 429
-    assert r.json["erro"] == "acesso_bloqueado_temporariamente"
+    assert r.status_code == 401
+    assert r.json["erro"] == "login_invalido"
 
     cenario.relogio.avancar(minutes=14, seconds=59)
-    assert _login_prof(cenario, SENHA_PROF).status_code == 429
+    assert _login_prof(cenario, SENHA_PROF).status_code == 401
     cenario.relogio.avancar(seconds=1)
     assert _login_prof(cenario, SENHA_PROF).status_code == 200
 
@@ -168,7 +168,7 @@ def test_bloqueio_nunca_e_permanente(cenario):
     for rodada in range(3):
         for _ in range(5):
             _login_prof(cenario, "errada-123")
-        assert _login_prof(cenario, SENHA_PROF).status_code == 429
+        assert _login_prof(cenario, SENHA_PROF).status_code == 401
         cenario.relogio.avancar(minutes=15)
     assert _login_prof(cenario, SENHA_PROF).status_code == 200
 
