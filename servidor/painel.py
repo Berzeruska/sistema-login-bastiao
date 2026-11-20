@@ -34,18 +34,17 @@ ROTULOS_OCORRENCIA = {
     "fila_reiniciada": "Fila do notebook trocada por outra",
     "fila_com_lacuna": "Itens da fila faltando",
     "cliente_encerrado_a_forca": "Cliente encerrado à força",
-    "uso_sem_sessao": "Notebook em uso sem sessão aberta",
+    "uso_sem_sessao": "Área de trabalho usada sem sessão verificada",
+    "janela_contornada": "Tela de identificação contornada",
     "versao_desconhecida": "Cliente com versão não reconhecida",
     "versao_ausente": "Máquina ativa sem versão do cliente",
 }
 
 ROTULOS_SUSPEITA = {
-    "pin_errado": "PIN provisório não conferiu",
-    "nome_ou_sala_inexistente": "Login provisório com nome/sala que não existem",
-    "aluno_sem_pin": "Login provisório de aluno sem PIN",
-    "pin_errado_no_retorno": "PIN errado ao voltar da tela apagada",
     "retomada_de_sessao_suspeita": "Retomada de uma sessão suspeita",
 }
+
+DIAS_ALERTA_USO_INDEVIDO = 7
 
 NOMES_TURNO = {"manha": "Manhã", "tarde": "Tarde", "noite": "Noite"}
 
@@ -148,10 +147,19 @@ def cabecalhos_de_seguranca(resposta):
     return resposta
 
 
+def uso_indevido_recente() -> int:
+    """Quantas ocorrências de USO INDEVIDO nos últimos 7 dias (faixa vermelha no topo)."""
+    desde = agora() - timedelta(days=DIAS_ALERTA_USO_INDEVIDO)
+    return len(regras.ocorrencias_de_uso_indevido(banco(), desde))
+
+
 @painel.app_context_processor
 def contexto():
-    return {"csrf_token": csrf_token, "usuario": getattr(g, "usuario", None),
-            "banco_demo": obter_valor(banco(), "banco_demo") == "1"}
+    usuario = getattr(g, "usuario", None)
+    return {"csrf_token": csrf_token, "usuario": usuario,
+            "banco_demo": obter_valor(banco(), "banco_demo") == "1",
+            "uso_indevido_recente": uso_indevido_recente() if usuario else 0,
+            "dias_alerta_uso_indevido": DIAS_ALERTA_USO_INDEVIDO}
 
 
 @painel.app_template_filter("hora")
@@ -252,8 +260,6 @@ def marcas_da_sessao(s, motivos_extras: list[str]) -> list[dict]:
         marcas.append({"texto": "Relógio do notebook fora por mais de 5 min", "alerta": True})
     if s["origem"] == "retomada":
         marcas.append({"texto": "Sessão retomada (o servidor tinha encerrado por falta de sinal)", "alerta": True})
-    elif s["origem"] == "provisoria" and not s["suspeita"]:
-        marcas.append({"texto": "Login provisório (sem rede), conferido depois", "alerta": False})
     return marcas
 
 
@@ -337,26 +343,36 @@ def sessoes():
 
 # ========================================================== ocorrências
 
+def _linha_ocorrencia(o) -> dict:
+    detalhes = json.loads(o["detalhes"] or "{}")
+    detalhes.pop("hora_bruta", None)
+    return {"o": o, "rotulo": ROTULOS_OCORRENCIA.get(o["tipo"], o["tipo"]),
+            "detalhes": ", ".join(f"{k}: {v}" for k, v in detalhes.items() if v not in (None, ""))}
+
+
 @painel.get("/ocorrencias")
 @exigir_login()
 def ocorrencias():
+    """USO INDEVIDO (severidade alta) fica num quadro próprio, no topo; as
+    ocorrências comuns vêm embaixo, com o filtro por tipo."""
     tipo = request.args.get("tipo", "")
-    sql = """SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
+    comuns = {k: v for k, v in ROTULOS_OCORRENCIA.items() if k not in regras.TIPOS_USO_INDEVIDO}
+    sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
                FROM ocorrencias o
                JOIN maquinas m ON m.id = o.maquina_id
-               LEFT JOIN alunos a ON a.id = o.aluno_id"""
-    parametros = []
-    if tipo in ROTULOS_OCORRENCIA:
-        sql += " WHERE o.tipo = ?"
+               LEFT JOIN alunos a ON a.id = o.aluno_id
+              WHERE o.tipo NOT IN ({",".join("?" * len(regras.TIPOS_USO_INDEVIDO))})"""
+    parametros = list(regras.TIPOS_USO_INDEVIDO)
+    if tipo in comuns:
+        sql += " AND o.tipo = ?"
         parametros.append(tipo)
-    linhas = []
-    for o in banco().execute(sql + f" ORDER BY o.horario DESC, o.id DESC LIMIT {LIMITE_LINHAS}", parametros):
-        detalhes = json.loads(o["detalhes"] or "{}")
-        detalhes.pop("hora_bruta", None)
-        linhas.append({"o": o, "rotulo": ROTULOS_OCORRENCIA.get(o["tipo"], o["tipo"]),
-                       "detalhes": ", ".join(f"{k}: {v}" for k, v in detalhes.items() if v not in (None, ""))})
-    return render_template("painel/ocorrencias.html", linhas=linhas, tipos=ROTULOS_OCORRENCIA, tipo=tipo,
-                           maquinas_suspeitas=regras.maquinas_suspeitas(banco()))
+    con = banco()
+    linhas = [_linha_ocorrencia(o) for o in
+              con.execute(sql + f" ORDER BY o.horario DESC, o.id DESC LIMIT {LIMITE_LINHAS}", parametros)]
+    uso_indevido = [_linha_ocorrencia(o) for o in regras.ocorrencias_de_uso_indevido(con, limite=LIMITE_LINHAS)]
+    return render_template("painel/ocorrencias.html", linhas=linhas, tipos=comuns, tipo=tipo,
+                           uso_indevido=uso_indevido, recusas=regras.acessos_nao_autorizados(con),
+                           maquinas_suspeitas=regras.maquinas_suspeitas(con))
 
 
 @painel.get("/uso-sem-registro")
@@ -397,12 +413,23 @@ def liberar_sala():
     return redirect(url_for("painel.turmas", sala=sala))
 
 
-@painel.post("/alunos/<int:aluno_id>/apagar-pin")
+@painel.route("/alunos/<int:aluno_id>/apagar-pin", methods=["GET", "POST"])
 @exigir_login()
 def apagar_pin(aluno_id):
+    """Um aluno por vez, sempre com uma confirmação que diz o nome dele.
+
+    Sem senha (quem está aqui já entrou no painel). O GET mostra a pergunta;
+    o POST só apaga se vier do botão dessa pergunta (campo `confirmado`).
+    """
+    aluno = banco().execute("SELECT * FROM alunos WHERE id = ?", (aluno_id,)).fetchone()
+    if aluno is None:
+        flash("Aluno não encontrado.", "erro")
+        return redirect(url_for("painel.turmas"))
+    if request.method == "GET" or request.form.get("confirmado") != "sim":
+        return render_template("painel/confirmar_apagar_pin.html", aluno=aluno)
     executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
-             sucesso="PIN apagado. O aluno refaz o cadastro com a sala liberada.")
-    return redirect(url_for("painel.turmas", sala=request.form.get("sala", "")))
+             sucesso=f"PIN de {aluno['nome']} apagado. O aluno refaz o cadastro com a sala liberada.")
+    return redirect(url_for("painel.turmas", sala=aluno["sala"]))
 
 
 @painel.post("/alunos/<int:aluno_id>/zerar-tentativas")

@@ -75,6 +75,7 @@ python -m servidor registrar-versao-cliente --pasta cliente --descricao "piloto"
 ```
 
 - A senha do adm precisa ter pelo menos 12 caracteres; a dos professores, pelo menos 8.
+- **A lista de alunos é só a das turmas de Desenvolvimento de Sistemas (DS)**, as únicas que usam os notebooks. Quem não está na lista recebe "acesso não autorizado", e a recusa fica registrada no painel (Ocorrências → Acessos não autorizados). Para incluir outra turma depois, basta importá-la.
 - `importar-alunos` aceita vírgula ou ponto e vírgula. Pode ser rodado de novo com a lista atualizada: só acrescenta quem é novo e avisa sobre possíveis duplicados.
 - `registrar-maquina` mostra o **token** do notebook **uma única vez**. Anote-o para configurar o cliente (seção 7). Se ele se perder ou vazar: `python -m servidor revogar-maquina --nome NB-ESC-07` e depois `python -m servidor reemitir-token --nome NB-ESC-07`.
 - `registrar-versao-cliente` registra a "impressão digital" (hash) da versão oficial do cliente. Um notebook que se apresentar com outro hash, ou sem nenhum, fica marcado como suspeito. Repita o comando a cada versão nova do cliente. Quando o cliente virar um `.exe` (módulo 6), use `--hash` com o valor publicado junto do instalador.
@@ -90,7 +91,7 @@ python -m servidor registrar-versao-cliente --pasta cliente --descricao "piloto"
   sudo ufw status
   ```
 
-- **Energia:** em *Menu → Gerenciamento de energia*, deixe "Suspender quando inativo" em **Nunca**. Um servidor suspenso deixa os notebooks no modo provisório.
+- **Energia:** em *Menu → Gerenciamento de energia*, deixe "Suspender quando inativo" em **Nunca**. Com o servidor suspenso ou desligado, **ninguém entra** nos notebooks: não há login provisório, e a tela mostra "Sem conexão com o servidor — chame o responsável". Quem já estava numa sessão continua.
 
 ### 2.6 Pôr o servidor no ar
 
@@ -135,6 +136,8 @@ No navegador de qualquer computador da rede da escola: **`http://IP-DO-PC-CENTRA
 - **Adm:** usuário `adm` e a senha do adm.
 - **Professores:** o usuário criado pelo adm e a senha inicial. No primeiro acesso, o painel exige trocar a senha antes de qualquer outra coisa; assim o adm não conhece a senha definitiva.
 - O login dura 8 horas. Desativar um professor, ou trocar a senha, derruba as sessões abertas dele na hora.
+- **USO INDEVIDO:** contorno da trava (área de trabalho usada sem sessão verificada, cliente encerrado à força, tela contornada) aparece numa faixa vermelha no alto de todas as páginas, enquanto houver casos nos últimos 7 dias, e num quadro próprio no topo de *Ocorrências*. Veja a seção 7.1.
+- **Apagar PIN:** em *Turmas e PINs*, um aluno por vez. O painel pergunta "Apagar o PIN de Fulano, 2º DS?" antes de apagar; não pede senha.
 - **Turnos do filtro de sessões:** ficam no `config/servidor.json`, campo `turnos`. O padrão é manhã 07:00–12:10, tarde 12:10–18:00, noite 18:00–23:00 (hora de Brasília). Para mudar, edite o arquivo e reinicie o serviço (`sudo systemctl restart bastiao`).
 
 Para conhecer o painel antes de ter dados reais, use um banco de **demonstração**, com dados fictícios e separado do real:
@@ -232,6 +235,26 @@ python -m cliente
 ```
 
 A configuração fica em `C:\ProgramData\Bastiao\cliente.json` (Windows). Sem ela, o cliente abre explicando este passo.
+
+### 7.1 A trava: a tela é cortina, não porta
+
+A tela de identificação abre em tela cheia, fica sempre por cima, não tem botão de fechar (o X e o Alt+F4 não fazem nada) e volta para a frente sozinha se for tirada de lá. Sem um PIN conferido no servidor, o notebook não é usável **pelo caminho normal**.
+
+Mas a tela sozinha é **cortina, não porta**: um programa não consegue se proteger de quem tem permissão de administrador no Windows (Gerenciador de Tarefas, encerrar processo, outra conta). **A trava só é completa com a configuração do TI:**
+
+1. **Usuário padrão restrito** nos notebooks: a conta de uso diário dos alunos **não** é administradora. Sem isso, qualquer aluno encerra o cliente.
+2. **Quiosque, onde for possível:** o Shell Launcher (troca a área de trabalho pelo cliente) só existe no Windows Enterprise, Education e IoT Enterprise. Nas máquinas Pro, o TI define a alternativa (políticas de grupo que bloqueiam o Gerenciador de Tarefas e a troca de usuário, por exemplo).
+3. O cliente inicia sozinho no logon dessa conta.
+
+O que a cortina não impede, ela denuncia. Viram ocorrência de **USO INDEVIDO** (severidade alta, em vermelho no topo do painel):
+
+- área de trabalho usada com a tela de login fora da frente (sem sessão verificada);
+- cliente encerrado à força;
+- tela de login ou de bloqueio contornada (minimizada, escondida ou passada por cima).
+
+No próximo contato com o servidor, o próprio notebook mostra na tela de login um aviso de USO INDEVIDO, que fica até o próximo login conferido.
+
+**Atenção:** "cliente encerrado à força" também aparece quando o notebook desliga sem aviso (bateria esgotada, queda de energia). O painel não tem como diferenciar sozinho; confira com o professor antes de concluir que houve contorno.
 
 ## 8. Restaurar depois de um problema
 

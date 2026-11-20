@@ -27,7 +27,7 @@ PROFESSORES = [  # (usuário, nome, já fez o primeiro acesso?)
     ("prof.carla", "Carla Modelo Dias", True),
     ("prof.davi", "Davi Recém-Chegado", False),
 ]
-SALAS = ["1º A", "1º B", "2º A", "2º B", "3º A", "3º C"]
+SALAS = ["1º DS", "2º DS", "3º DS"]  # só as turmas de Desenvolvimento de Sistemas usam os notebooks
 NOMES = ["Ana", "Bruno", "Carla", "Diego", "Elisa", "Fábio", "Gabriela", "Heitor", "Iara", "João", "Kátia",
          "Lucas", "Marina", "Nicolas", "Olívia", "Pedro", "Rafaela", "Samuel", "Taís", "Vítor"]
 SOBRENOMES = ["Amostra", "Ficção", "Modelo", "Exemplar", "Simulado", "Teste", "Demonstração", "Protótipo"]
@@ -66,7 +66,7 @@ class _Semeador:
         usados = set()
         linhas = ["nome,sala"]
         for sala in SALAS:
-            for _ in range(8):
+            for _ in range(16):
                 while True:
                     nome = f"{self.aleatorio.choice(NOMES)} {self.aleatorio.choice(SOBRENOMES)}"
                     if nome not in usados:
@@ -76,8 +76,8 @@ class _Semeador:
                 self.alunos.append((nome, sala))
         # Um nome repetido em outra sala, para o aviso de possíveis duplicados.
         repetido = self.alunos[0][0]
-        linhas.append(f"{repetido},3º C")
-        self.alunos.append((repetido, "3º C"))
+        linhas.append(f"{repetido},3º DS")
+        self.alunos.append((repetido, "3º DS"))
         regras.importar_alunos(con, agora, ADM_AUTENTICADO, texto="\n".join(linhas), nome_arquivo="demo.csv")
 
         prof_ana = con.execute("SELECT id FROM professores WHERE usuario = 'prof.ana'").fetchone()["id"]
@@ -147,26 +147,21 @@ class _Semeador:
                                     self.pins[aluno], _token())
         regras.encerrar_sessao(con, t + timedelta(minutes=40), m["NB-ESC-05"], sessao)
 
-        # 2) Login provisório (sem rede) com PIN errado.
+        # 2) Sala + nome fora da lista: "acesso não autorizado" (recusa limpa).
         t2 = t + timedelta(minutes=45)
-        aluno = self.alunos[10]
-        sessao = regras.login_provisorio(con, t2 + timedelta(minutes=20), self.cfg, m["NB-ESC-02"], *aluno, "0000",
-                                         _token(), momento_do_evento(t2 + timedelta(minutes=20), t2.isoformat(),
-                                                                     (t2 + timedelta(minutes=20)).isoformat()))
-        regras.encerrar_sessao(con, t2 + timedelta(minutes=30), m["NB-ESC-02"], sessao)
+        for maquina, nome, sala in (("NB-ESC-02", "Fulano Inventado", "9º Z"),
+                                    ("NB-ESC-03", "Aluno De Outro Curso", "2º A")):
+            try:
+                regras.login_aluno(con, t2, self.cfg, m[maquina], nome, sala, "1234", _token())
+            except ErroRegra:
+                pass
 
-        # 3) Login provisório com nome e sala que não existem.
-        sessao = regras.login_provisorio(con, t2 + timedelta(minutes=5), self.cfg, m["NB-ESC-03"],
-                                         "Fulano Inventado", "9º Z", "1234", _token(), Momento(t2))
-        regras.encerrar_sessao(con, t2 + timedelta(minutes=25), m["NB-ESC-03"], sessao)
-
-        # 4) Relógio do notebook 12 min adiantado (compensado e marcado para revisão).
+        # 3) Relógio do notebook 12 min adiantado (compensado e marcado para revisão).
         aluno = self.alunos[20]
         chegada = t2 + timedelta(minutes=8)
         relogio_nb = chegada + timedelta(minutes=12)
-        sessao = regras.login_provisorio(con, chegada, self.cfg, m["NB-ESC-04"], *aluno, self.pins[aluno], _token(),
-                                         momento_do_evento(chegada, (relogio_nb - timedelta(minutes=3)).isoformat(),
-                                                           relogio_nb.isoformat()))
+        sessao = regras.login_aluno(con, chegada, self.cfg, m["NB-ESC-04"], *aluno, self.pins[aluno], _token(),
+                                    momento_do_evento(chegada, relogio_nb.isoformat(), relogio_nb.isoformat()))
         regras.encerrar_sessao(con, chegada + timedelta(minutes=30), m["NB-ESC-04"], sessao)
 
         # 5) Rede caiu: o servidor fechou por falta de sinal e o notebook retomou.
@@ -181,14 +176,6 @@ class _Semeador:
                                          momento_do_evento(volta, (t5 + timedelta(minutes=4)).isoformat(),
                                                            volta.isoformat()))["sessao_id"]
         regras.encerrar_sessao(con, volta + timedelta(minutes=20), m["NB-ESC-06"], retomada)
-
-        # 6) Tela apagada sem rede, PIN errado descoberto depois.
-        aluno = self.alunos[35]
-        sessao = regras.login_aluno(con, t5, self.cfg, m["NB-ESC-07"], *aluno, self.pins[aluno], _token())
-        regras.registrar_sinal(con, t5 + timedelta(minutes=2), m["NB-ESC-07"], sessao)
-        regras.confirmar_pin(con, t5 + timedelta(minutes=20), self.cfg, m["NB-ESC-07"], sessao, "9999",
-                             provisorio=True, momento=Momento(t5 + timedelta(minutes=18)))
-        regras.encerrar_sessao(con, t5 + timedelta(minutes=30), m["NB-ESC-07"], sessao)
 
         # 7) PINs errados ao vivo (auditoria com a máquina) e a espera de 30 s.
         aluno = self.alunos[40]
@@ -216,6 +203,9 @@ class _Semeador:
                                                Momento(t + timedelta(minutes=9)))
         regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=14), m["NB-ESC-05"], "uso_sem_sessao",
                                                Momento(t + timedelta(minutes=14)), None, {"segundos_ocioso": 3})
+        regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=17), m["NB-ESC-07"], "janela_contornada",
+                                               Momento(t + timedelta(minutes=17)), None,
+                                               {"como": "janela minimizada ou escondida"})
         # Fila com buraco (itens apagados) e fila trocada por outra, percebidas pelo servidor.
         regras.conferir_fila(con, t + timedelta(minutes=20), m["NB-ESC-06"], {"instancia": "fila-demo-a", "seq": 1})
         regras.conferir_fila(con, t + timedelta(minutes=21), m["NB-ESC-06"], {"instancia": "fila-demo-a", "seq": 7})

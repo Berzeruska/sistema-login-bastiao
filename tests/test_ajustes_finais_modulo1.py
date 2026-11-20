@@ -94,7 +94,7 @@ def test_reemitir_token_de_maquina_revogada(cenario):
     # o token antigo continua recusado; o novo funciona
     assert cenario.nb("POST", "/api/notebook/login", {"nome": "x", "sala": "y", "pin": "0000"}).status_code == 401
     r = cenario.nb("POST", "/api/notebook/login", {"nome": "x", "sala": "y", "pin": "0000"}, token=novo)
-    assert r.json["erro"] == "dados_nao_conferem"  # passou do token; recusou só os dados
+    assert r.json["erro"] == "acesso_nao_autorizado"  # passou do token; recusou só os dados
     registro = cenario.auditoria("reemitir_token")[-1]
     assert registro["alvo"] == "maquina:NB-ESC-01"
     assert json.loads(registro["detalhes"])["revogada_em"] == "2026-11-18T11:00:00+00:00"

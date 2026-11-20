@@ -10,6 +10,7 @@ import threading
 import tkinter as tk
 
 from . import nucleo as N
+from .trava import aplicar_trava, deve_cobrir, reforcar_trava
 
 FUNDO = "#14365c"
 TEXTO = "#ffffff"
@@ -18,6 +19,8 @@ ERRO = "#ffb3b3"
 FONTE = ("Segoe UI", 16)
 FONTE_TITULO = ("Segoe UI", 28, "bold")
 FONTE_BOTAO = ("Segoe UI", 16, "bold")
+FONTE_AVISO = ("Segoe UI", 20, "bold")
+FUNDO_AVISO = "#b3261e"
 
 
 def mostrar_erro_de_configuracao(texto: str) -> None:
@@ -40,14 +43,14 @@ class App:
             self.root.geometry("900x640")
             self.root.protocol("WM_DELETE_WINDOW", self._fechar_dev)
         else:
-            self.root.attributes("-fullscreen", True)
-            self.root.attributes("-topmost", True)
-            self.root.protocol("WM_DELETE_WINDOW", lambda: None)  # não fecha pelo X nem Alt+F4
+            aplicar_trava(self.root)  # tela cheia, por cima, sem fechar (ver trava.py)
+            self.root.bind("<Unmap>", self._ao_esconder)
         nucleo.janela = self.root
         self._resultados: "queue.Queue" = queue.Queue()
         self._ocupado = False
         self._manutencao = None
 
+        self._avisos = []  # um rótulo de USO INDEVIDO em cada tela que cobre o notebook
         self.quadros = {
             "login": self._montar_login(),
             "primeiro": self._montar_primeiro_acesso(),
@@ -76,13 +79,17 @@ class App:
         botao.pack(**({"pady": 8, "anchor": "w"} | pack))
         return botao
 
-    def _quadro(self, titulo):
+    def _quadro(self, titulo, com_aviso=False):
         quadro = tk.Frame(self.root, bg=FUNDO)
+        if com_aviso:
+            aviso = tk.Label(quadro, text="", font=FONTE_AVISO, fg="#ffffff", bg=FUNDO_AVISO,
+                             wraplength=900, justify="left", padx=16, pady=10)
+            self._avisos.append(aviso)
         self._rotulo(quadro, titulo, FONTE_TITULO).pack(anchor="w", pady=(0, 16))
         return quadro
 
     def _montar_login(self):
-        q = self._quadro("Identifique-se para usar o notebook")
+        q = self._quadro("Identifique-se para usar o notebook", com_aviso=True)
         self.login_sala = self._campo(q, "Sala (ex.: 2º B)", largura=12)
         self.login_nome = self._campo(q, "Nome completo")
         self.login_pin = self._campo(q, "PIN (4 dígitos)", oculto=True, largura=8)
@@ -111,7 +118,7 @@ class App:
         return q
 
     def _montar_tela_apagada(self):
-        q = self._quadro("Notebook bloqueado")
+        q = self._quadro("Notebook bloqueado", com_aviso=True)
         self.ap_aluno = self._rotulo(q, "")
         self.ap_aluno.pack(anchor="w")
         self.ap_pin = self._campo(q, "Digite o seu PIN para continuar", oculto=True, largura=8)
@@ -149,7 +156,31 @@ class App:
                     "adm": self.adm_senha}[nome]
         primeiro.focus_set()
 
+    def _mostrar_aviso(self, texto):
+        for rotulo in self._avisos:
+            rotulo.config(text=texto)
+            if texto:
+                rotulo.pack(before=rotulo.master.winfo_children()[1], anchor="w", fill="x", pady=(0, 16))
+            else:
+                rotulo.pack_forget()
+
+    def _ao_esconder(self, evento):
+        """Alguém minimizou/escondeu a tela que devia cobrir o notebook."""
+        if evento.widget is not self.root or not deve_cobrir(self.nucleo.modo):
+            return  # (os quadros internos também disparam Unmap ao trocar de tela)
+        self.root.after(0, self._voltar_para_frente)
+        threading.Thread(target=self.nucleo.janela_contornada, args=("janela minimizada ou escondida",),
+                         daemon=True).start()
+
+    def _voltar_para_frente(self):
+        if deve_cobrir(self.nucleo.modo):
+            self.root.deiconify()
+            reforcar_trava(self.root)
+
     def _aplicar_modo(self, modo, mensagem):
+        if modo == N.AVISO:
+            self._mostrar_aviso(mensagem)
+            return
         if self._manutencao is not None and modo != N.MANUTENCAO:
             self._manutencao.destroy()
             self._manutencao = None
@@ -162,8 +193,8 @@ class App:
             return
         self.root.deiconify()
         if not self.dev:
-            self.root.attributes("-fullscreen", True)
-            self.root.attributes("-topmost", True)
+            aplicar_trava(self.root)
+        self._mostrar_aviso(self.nucleo.aviso_atual())
         if modo == N.TELA_APAGADA:
             sessao = self.nucleo.sessao_atual() or {}
             self.ap_aluno.config(text=f"{sessao.get('nome', '')} — {sessao.get('sala', '')}")
@@ -265,8 +296,8 @@ class App:
             except queue.Empty:
                 break
             self._aplicar_modo(modo, mensagem)
-        if self.nucleo.modo in (N.LOGIN, N.TELA_APAGADA) and not self.dev:
-            self.root.lift()
+        if deve_cobrir(self.nucleo.modo) and not self.dev:
+            reforcar_trava(self.root)
         self.root.after(250, self._laco)
 
     def rodar(self):

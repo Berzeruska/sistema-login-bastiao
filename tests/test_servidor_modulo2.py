@@ -1,6 +1,6 @@
-"""Servidor, ajustes do módulo 2: espera de 30 s, copiar-banco, login
-provisório, retomada, confirmação de PIN, hash do adm, fila, versão do
-cliente e ocorrências."""
+"""Servidor, ajustes do módulo 2: espera de 30 s, copiar-banco, horários
+vindos da fila, retomada, confirmação de PIN, hash do adm, fila, versão do
+cliente e ocorrências. (O login provisório foi removido em 20/11/2026.)"""
 
 import json
 import sqlite3
@@ -136,73 +136,69 @@ def test_instalacao_usa_copiar_banco_e_cobre_linux_mint():
     assert "python3-venv" in texto and "ufw" in texto
 
 
-# ============================================= 3a. login provisório e horários
+# ===================================================== 3a. horários vindos da fila
 
-def _provisorio(cenario, nome="Bruno Exemplo Lima", sala="2º B", pin="1234", token=TOKEN_A,
-                minutos_atras=0, relogio_adiantado_min=0, fila=None, maquina=None):
-    corpo = {"nome": nome, "sala": sala, "pin": pin, "token_sessao": token,
-             "hora_evento": hora(cenario, relogio_adiantado_min - minutos_atras),
-             "hora_envio": hora(cenario, relogio_adiantado_min)}
+def _login_ao_vivo(cenario, token=TOKEN_A, relogio_adiantado_min=0, maquina=None):
+    """Login (sempre ao vivo). O notebook manda a hora dele: evento = envio."""
+    corpo = {"nome": "Bruno Exemplo Lima", "sala": "2º B", "pin": "1234", "token_sessao": token,
+             "hora_evento": hora(cenario, relogio_adiantado_min), "hora_envio": hora(cenario, relogio_adiantado_min)}
+    r = cenario.nb("POST", "/api/notebook/login", corpo, token=maquina)
+    assert r.status_code == 201, r.json
+    return r.json["sessao_id"]
+
+
+def _sinal(cenario, sessao_id, minutos_atras=0, relogio_adiantado_min=0, fila=None, **extra):
+    corpo = {"hora_evento": hora(cenario, relogio_adiantado_min - minutos_atras),
+             "hora_envio": hora(cenario, relogio_adiantado_min), **extra}
     if fila:
         corpo["fila"] = fila
-    return cenario.nb("POST", "/api/notebook/login-provisorio", corpo, token=maquina)
+    return cenario.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", corpo)
 
 
-def test_provisorio_com_pin_certo(com_pin):
-    r = _provisorio(com_pin, minutos_atras=20)
-    assert r.status_code == 201
-    s = com_pin.sessao(r.json["sessao_id"])
-    assert (s["origem"], s["suspeita"]) == ("provisoria", 0)
-    assert s["entrada"] == "2026-11-18T10:40:00+00:00"  # 20 min antes de chegar
-
-
-def test_provisorio_com_pin_errado_fica_suspeito(com_pin):
-    r = _provisorio(com_pin, pin="9999")
-    s = com_pin.sessao(r.json["sessao_id"])
-    assert (s["suspeita"], s["motivo_suspeita"]) == (1, "pin_errado")
-    registro = com_pin.auditoria("pin_errado_provisorio")[-1]
-    assert json.loads(registro["detalhes"])["maquina"] == "NB-ESC-01"
-    # não conta para a espera de 30 s
-    assert com_pin.aluno("Bruno Exemplo Lima", "2º B")["tentativas_erradas"] == 0
-
-
-def test_provisorio_com_nome_inexistente_fica_suspeito_sem_aluno(com_pin):
-    r = _provisorio(com_pin, nome="Fulano De Tal", sala="9Z")
-    s = com_pin.sessao(r.json["sessao_id"])
-    assert s["aluno_id"] is None
-    assert (s["nome_digitado"], s["sala_digitada"]) == ("Fulano De Tal", "9Z")
-    assert s["motivo_suspeita"] == "nome_ou_sala_inexistente"
-    assert cadeia.verificar_tudo(com_pin.con) == []
+def test_rota_de_login_provisorio_nao_existe_mais(com_pin):
+    r = com_pin.nb("POST", "/api/notebook/login-provisorio",
+                   {"nome": "Bruno Exemplo Lima", "sala": "2B", "pin": "1234", "token_sessao": TOKEN_A})
+    assert r.status_code == 404
+    assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] == 0
 
 
 def test_relogio_errado_e_compensado_e_marcado_para_revisao(com_pin):
-    # Relógio do notebook 10 min adiantado; evento de 5 min atrás.
-    r = _provisorio(com_pin, minutos_atras=5, relogio_adiantado_min=10)
-    s = com_pin.sessao(r.json["sessao_id"])
-    assert s["entrada"] == "2026-11-18T10:55:00+00:00"
+    sessao_id = _login_ao_vivo(com_pin)
+    com_pin.relogio.avancar(minutes=2)
+    # Sinal que ficou na fila: evento de 1 min atrás, relógio do notebook 10 min adiantado.
+    assert _sinal(com_pin, sessao_id, minutos_atras=1, relogio_adiantado_min=10).status_code == 200
+    s = com_pin.sessao(sessao_id)
+    assert s["ultimo_sinal"] == "2026-11-18T11:01:00+00:00"
     assert s["revisar_relogio"] == 1
-    entrada = com_pin.con.execute("SELECT * FROM registros_sessao WHERE sessao_id = ? AND tipo = 'entrada'",
-                                  (s["id"],)).fetchone()
-    assert entrada["hora_notebook"].startswith("2026-11-18T08:05:00")  # hora bruta guardada (-03:00)
+    sinal = com_pin.con.execute("SELECT * FROM registros_sessao WHERE sessao_id = ? AND tipo = 'sinal'",
+                                (sessao_id,)).fetchone()
+    assert sinal["hora_notebook"].startswith("2026-11-18T08:11:00")  # hora bruta guardada (-03:00)
+
+
+def test_relogio_adiantado_no_login_marca_a_sessao(com_pin):
+    s = com_pin.sessao(_login_ao_vivo(com_pin, relogio_adiantado_min=12))
+    assert s["entrada"] == "2026-11-18T11:00:00+00:00"  # vale a hora do servidor
+    assert s["revisar_relogio"] == 1
 
 
 def test_diferenca_pequena_nao_marca(com_pin):
-    r = _provisorio(com_pin, relogio_adiantado_min=4)
-    assert com_pin.sessao(r.json["sessao_id"])["revisar_relogio"] == 0
+    sessao_id = _login_ao_vivo(com_pin, relogio_adiantado_min=4)
+    _sinal(com_pin, sessao_id, relogio_adiantado_min=4)
+    assert com_pin.sessao(sessao_id)["revisar_relogio"] == 0
 
 
 def test_hora_sem_fuso_e_recusada(com_pin):
-    r = com_pin.nb("POST", "/api/notebook/login-provisorio",
-                   {"nome": "x", "sala": "y", "pin": "1234", "token_sessao": TOKEN_A,
-                    "hora_evento": "2026-11-18T08:00:00", "hora_envio": "2026-11-18T08:00:00"})
+    sessao_id = _login_ao_vivo(com_pin)
+    r = com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal",
+                   {"hora_evento": "2026-11-18T08:00:00", "hora_envio": "2026-11-18T08:00:00"})
     assert r.json["erro"] == "hora_invalida"
 
 
 def test_evento_nunca_fica_no_futuro(com_pin):
-    corpo = {"nome": "Bruno Exemplo Lima", "sala": "2B", "pin": "1234", "token_sessao": TOKEN_A,
-             "hora_evento": hora(com_pin, 30), "hora_envio": hora(com_pin, 0)}
-    r = com_pin.nb("POST", "/api/notebook/login-provisorio", corpo)
-    assert com_pin.sessao(r.json["sessao_id"])["entrada"] == "2026-11-18T11:00:00+00:00"
+    sessao_id = _login_ao_vivo(com_pin)
+    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal",
+               {"hora_evento": hora(com_pin, 30), "hora_envio": hora(com_pin, 0)})
+    assert com_pin.sessao(sessao_id)["ultimo_sinal"] == "2026-11-18T11:00:00+00:00"
 
 
 # ============================================================ 3b. retomada
@@ -276,8 +272,13 @@ def test_retomar_com_pin_errado_ao_vivo_e_recusado(com_pin):
     assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes WHERE origem = 'retomada'").fetchone()[0] == 0
 
 
+def _marcar_suspeita(cenario, sessao_id):
+    with regras.transacao(cenario.con):
+        regras._marcar_suspeita(cenario.con, sessao_id, "2026-11-18T11:00:00+00:00", "teste")
+
+
 def test_retomada_de_sessao_suspeita_continua_suspeita(com_pin):
-    _provisorio(com_pin, pin="9999")
+    _marcar_suspeita(com_pin, _login_com_token(com_pin))
     _derrubar_por_falta_de_sinal(com_pin)
     r = com_pin.nb("POST", "/api/notebook/sessoes/retomar", {"token_sessao": TOKEN_A, "token_novo": TOKEN_B})
     assert com_pin.sessao(r.json["sessao_id"])["motivo_suspeita"] == "retomada_de_sessao_suspeita"
@@ -304,14 +305,16 @@ def test_confirmar_pin_ao_vivo(com_pin):
     assert com_pin.aluno("Bruno Exemplo Lima", "2º B")["tentativas_erradas"] == 1
 
 
-def test_confirmar_pin_offline_errado_marca_suspeita(com_pin):
+def test_confirmar_pin_e_sempre_ao_vivo_nao_existe_conferir_depois(com_pin):
+    """O antigo "provisorio: true" (PIN conferido depois) é ignorado: o PIN
+    errado é recusado na hora e a sessão não é marcada como suspeita."""
     sessao_id = _login_com_token(com_pin)
     r = com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/confirmar-pin",
                    {"pin": "9999", "provisorio": True, "hora_evento": hora(com_pin, -3), "hora_envio": hora(com_pin)})
-    assert r.status_code == 200
-    s = com_pin.sessao(sessao_id)
-    assert (s["suspeita"], s["motivo_suspeita"]) == (1, "pin_errado_no_retorno")
-    assert cadeia.verificar_tudo(com_pin.con) == []
+    assert r.status_code == 401 and r.json["erro"] == "dados_nao_conferem"
+    assert com_pin.sessao(sessao_id)["suspeita"] == 0
+    assert com_pin.aluno("Bruno Exemplo Lima", "2º B")["tentativas_erradas"] == 1
+    assert not com_pin.auditoria("pin_errado_provisorio")
 
 
 def test_confirmar_pin_ao_vivo_em_sessao_fechada_pede_retomada(com_pin):
@@ -322,8 +325,9 @@ def test_confirmar_pin_ao_vivo_em_sessao_fechada_pede_retomada(com_pin):
 
 
 def test_marca_de_suspeita_apagada_a_mao_e_acusada(com_pin):
-    r = _provisorio(com_pin, pin="9999")
-    com_pin.con.execute("UPDATE sessoes SET suspeita = 0 WHERE id = ?", (r.json["sessao_id"],))
+    sessao_id = _login_com_token(com_pin)
+    _marcar_suspeita(com_pin, sessao_id)
+    com_pin.con.execute("UPDATE sessoes SET suspeita = 0 WHERE id = ?", (sessao_id,))
     problemas = cadeia.verificar_sessoes_contra_cadeia(com_pin.con)
     assert problemas and "suspeita" in problemas[0]["problema"]
 
@@ -354,10 +358,11 @@ def _fila(seq, instancia="fila-1"):
 
 
 def test_item_reenviado_nao_e_aplicado_duas_vezes(com_pin):
-    primeira = _provisorio(com_pin, fila=_fila(1))
-    segunda = _provisorio(com_pin, fila=_fila(1))
-    assert segunda.json == {"sessao_id": primeira.json["sessao_id"], "duplicado": True}
-    assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] == 1
+    sessao_id = _login_ao_vivo(com_pin)
+    primeira = _sinal(com_pin, sessao_id, fila=_fila(1))
+    segunda = _sinal(com_pin, sessao_id, fila=_fila(1))
+    assert segunda.json == {**primeira.json, "duplicado": True}
+    assert com_pin.con.execute("SELECT COUNT(*) FROM registros_sessao WHERE tipo = 'sinal'").fetchone()[0] == 1
 
 
 def _ocorrencias(cenario, tipo=None):
@@ -368,7 +373,8 @@ def _ocorrencias(cenario, tipo=None):
 
 
 def test_buraco_na_fila_vira_ocorrencia(com_pin):
-    sessao_id = _provisorio(com_pin, fila=_fila(1)).json["sessao_id"]
+    sessao_id = _login_ao_vivo(com_pin)
+    _sinal(com_pin, sessao_id, fila=_fila(1))
     com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": _fila(2)})
     com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": _fila(5)})
     lacunas = _ocorrencias(com_pin, "fila_com_lacuna")
@@ -378,7 +384,8 @@ def test_buraco_na_fila_vira_ocorrencia(com_pin):
 
 
 def test_fila_trocada_vira_ocorrencia(com_pin):
-    sessao_id = _provisorio(com_pin, fila=_fila(1)).json["sessao_id"]
+    sessao_id = _login_ao_vivo(com_pin)
+    _sinal(com_pin, sessao_id, fila=_fila(1))
     com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": _fila(1, "fila-2")})
     assert len(_ocorrencias(com_pin, "fila_reiniciada")) == 1
 

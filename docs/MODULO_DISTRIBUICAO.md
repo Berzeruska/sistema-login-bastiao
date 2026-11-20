@@ -1,6 +1,13 @@
 # Módulo 5 — Quadro de distribuição de equipamentos
 
-**Estado:** modelo revisado com as respostas de 18/11/2026. Restam as perguntas do fim; não implementar antes do módulo 4.
+**Estado:** modelo revisado com as respostas de 18/11/2026 e as decisões de 20/11/2026 (quem opera e o que marca). Restam as perguntas do fim; não implementar antes do módulo 4.
+
+## Quem opera e o que marca (decidido em 20/11/2026)
+
+- **Quem opera é uma pessoa leiga**, na sala dos PCs (PC central). Não é o TI nem o professor.
+- Ao emprestar, ela marca só três coisas: **quantos notebooks, para qual sala, com qual professor**. Ela **não** marca números de notebook.
+- **O empréstimo é só contagem** (quantos / sala / professor). A ligação entre um aluno e um notebook específico, em caso de dano, vem do **login**: a sessão grava o token da máquina, ou seja, qual notebook o aluno usou. Não vem do empréstimo.
+- **A tela do empréstimo tem de ser à prova de leigo:** pouquíssimos campos, sem número de patrimônio, sem lista de notebooks para escolher. Botões grandes, uma decisão por vez, e o que for possível já vem sugerido (a sala e o professor da aula atual, pela grade).
 
 **Referências:** fotos em `docs/referencias/` (horários aSc, folhas de reserva, calendário, bloco de notas do PC central). Uma foto mais nítida do horário pode vir depois.
 
@@ -69,7 +76,7 @@ Turmas da noite citadas: 1º C, 2º C, 3º C, 2º D, 3º B (lista completa a con
 - **grade:** turma × dia da semana × aula → disciplina, professor.
 - **substituicao:** data, turma, aula, professor ou turma no lugar do original, motivo. É a versão digital das anotações à mão; vale só para aquela data e não apaga a grade.
 - **tipo_equipamento:** notebook, chromebook, tablet.
-- **emprestimo:** data, aula(s), turma, professor, tipo, quantidade, entregue às, devolvido às, conferido por, observação. Notebooks Windows podem levar a lista dos números físicos emprestados.
+- **emprestimo:** data, aula(s), turma, professor, tipo, quantidade, entregue às, devolvido às, conferido por, observação. **Só contagem:** nenhum número de notebook nem de patrimônio, nem para os notebooks Windows.
 
 ### Regras
 
@@ -89,12 +96,12 @@ Uma linha por empréstimo, lida da esquerda para a direita, ligada por setas:
 - Filtro por data (hoje, amanhã) e por turno.
 - Cor do último bloco = estado: **planejado** (cinza), **em uso** (amarelo), **devolvido e conferido** (verde), **com problema** (vermelho).
 - Totais no topo: quantos de cada tipo estão fora agora e quantos sobram.
-- Lançar um empréstimo em três passos: turma → professor (sugerido pela grade, já com as substituições do dia) → tipo e quantidade.
+- Lançar um empréstimo em três passos: turma → professor (sugerido pela grade, já com as substituições do dia) → tipo e quantidade. Nada além disso é obrigatório (tela à prova de leigo).
 
 ### Ligação com o login
 
 - Notebooks emprestados a uma turma: se um aluno de outra turma logar num deles, o painel marca a divergência.
-- Em caso de dano: o empréstimo diz turma e professor; nos notebooks Windows, o login diz também o aluno. Nos Chromebooks e tablets, a responsabilidade chega até turma e professor.
+- Em caso de dano: o empréstimo diz turma e professor; nos notebooks Windows, o login (o token da máquina na sessão) diz qual notebook cada aluno usou. Nos Chromebooks e tablets, que não têm login, a responsabilidade chega até turma e professor.
 
 ### Fases
 
@@ -111,4 +118,4 @@ Uma linha por empréstimo, lida da esquerda para a direita, ligada por setas:
 4. As reservas do laboratório e dos tablets entram no sistema? Se sim, valem por semana fixa ou por data?
 5. A noite entra no quadro? Quais são as turmas e os horários da noite?
 6. A grade é digitada no sistema, ou o aSc da escola exporta um arquivo que dê para importar?
-7. Quem lança e confere os empréstimos: só quem fica no PC central, ou também os professores?
+7. ~~Quem lança e confere os empréstimos?~~ Respondida em 20/11/2026: uma pessoa leiga, na sala dos PCs (ver "Quem opera e o que marca").

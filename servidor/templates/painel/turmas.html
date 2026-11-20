@@ -41,10 +41,7 @@
         </form>
         {% endif %}
         {% if a.pin_hash %}
-        <form class="junto" method="post" action="{{ url_for('painel.apagar_pin', aluno_id=a.id) }}">
-          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="sala" value="{{ nome_sala }}">
-          <button class="pequeno perigo" type="submit">Apagar PIN</button>
-        </form>
+        <a class="botao pequeno perigo" href="{{ url_for('painel.apagar_pin', aluno_id=a.id) }}">Apagar PIN</a>
         {% endif %}
       </td>
     </tr>

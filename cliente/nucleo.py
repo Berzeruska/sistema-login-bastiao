@@ -1,12 +1,21 @@
 """O "cérebro" do cliente, sem nada de interface.
 
-Regra geral: o cliente nunca atrasa nem trava a aula.
-- Rede só com timeout de 3 s; sem resposta, segue offline (login provisório).
-- Tudo o que precisa chegar ao servidor passa pela fila cifrada, em ordem.
+Regras gerais:
+- A ENTRADA exige o servidor: o PIN é sempre conferido lá (login, primeiro
+  acesso e volta da tela apagada). Sem servidor, o notebook fica travado e a
+  tela diz "Sem conexão com o servidor — chame o responsável". Não existe
+  login provisório.
+- Uma sessão já verificada continua numa queda curta de rede: sinais e
+  encerramento ficam na fila cifrada e sobem, em ordem, quando a rede volta.
+- Rede só com timeout de 3 s, para a tela nunca congelar.
 - A tela (tela.py) nunca chama estes métodos na thread dela: usa threads
   em segundo plano, e recebe as mudanças de modo pela fila `eventos`.
 
 Modos: login -> sessao -> tela_apagada -> sessao ...; e manutencao (adm).
+
+Contorno da trava (área de trabalho usada sem sessão verificada, cliente
+encerrado à força, tela contornada) vira ocorrência de USO INDEVIDO. Quando
+o servidor confirma, o aviso aparece na tela do próprio notebook.
 """
 
 import hashlib
@@ -30,6 +39,10 @@ from .rede import Resposta, SemRede, Servidor, TokenRecusado
 log = logging.getLogger("bastiao.cliente")
 
 LOGIN, SESSAO, TELA_APAGADA, MANUTENCAO = "login", "sessao", "tela_apagada", "manutencao"
+AVISO = "aviso"  # evento para a tela: mudou o aviso de USO INDEVIDO (não é um modo)
+
+SEM_CONEXAO = "Sem conexão com o servidor — chame o responsável"
+MAQUINA_RECUSADA = "Este notebook não está autorizado no servidor — chame o responsável"
 
 ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
 INTERVALO_BATIMENTO = timedelta(seconds=60)
@@ -44,7 +57,7 @@ _PIN = re.compile(r"[0-9]{4}")
 class Resultado:
     ok: bool
     mensagem: str = ""
-    provisorio: bool = False
+    offline: bool = False  # desbloqueio do adm feito sem rede (registro vai depois)
     segundos_espera: int = 0
 
 
@@ -141,6 +154,24 @@ class Nucleo:
     def sessao_atual(self) -> dict | None:
         return self.arm.estado("sessao")
 
+    # ------------------------------------------------- aviso de USO INDEVIDO
+
+    def aviso_atual(self) -> str:
+        """Aviso de USO INDEVIDO confirmado pelo servidor ("" = nenhum).
+
+        Fica na tela de login e na de bloqueio até o próximo login verificado.
+        """
+        return self.arm.estado("aviso_uso_indevido") or ""
+
+    def _mostrar_aviso(self, texto: str) -> None:
+        self.arm.gravar_estado(aviso_uso_indevido=texto)
+        self.eventos.put((AVISO, texto))
+
+    def _limpar_aviso(self) -> None:
+        if self.aviso_atual():
+            self.arm.gravar_estado(aviso_uso_indevido=None)
+            self.eventos.put((AVISO, ""))
+
     def _rede_liberada(self) -> bool:
         """Depois de uma falha, só tenta de novo após 10 s: assim o aluno não
         espera um timeout a cada clique enquanto a rede está fora."""
@@ -193,6 +224,10 @@ class Nucleo:
         if esperas.pop(chave, None) is not None:
             self.arm.gravar_estado(esperas=esperas)
 
+    def _sem_servidor(self) -> Resultado:
+        """O servidor não conferiu: o notebook continua travado."""
+        return Resultado(False, MAQUINA_RECUSADA if self.token_recusado else SEM_CONEXAO)
+
     def _resultado_de_erro(self, resposta: Resposta, chave: str) -> Resultado:
         if resposta.erro == "aguarde_para_tentar":
             segundos = int(resposta.dados.get("segundos_restantes", 30))
@@ -209,16 +244,9 @@ class Nucleo:
         corpo = {**self._horas(item["hora_evento"]), "fila": {"instancia": self.arm.instancia, "seq": item["seq"]}}
         mapa = self._mapa()
         sessao_id = mapa.get(dados.get("sessao"))
-        if tipo == "login_provisorio":
-            corpo.update(nome=dados["nome"], sala=dados["sala"], pin=dados["pin"],
-                         token_sessao=self._tokens().get(dados["sessao"]))
-            return "POST", "/api/notebook/login-provisorio", corpo
-        if tipo in ("sinal", "encerramento", "confirmar_pin"):
+        if tipo in ("sinal", "encerramento"):
             if sessao_id is None:
                 return None
-            if tipo == "confirmar_pin":
-                corpo.update(pin=dados["pin"], provisorio=True)
-                return "POST", f"/api/notebook/sessoes/{sessao_id}/confirmar-pin", corpo
             return "POST", f"/api/notebook/sessoes/{sessao_id}/{tipo}", corpo
         if tipo == "ocorrencia":
             corpo.update(tipo=dados["tipo_ocorrencia"], detalhes=dados.get("detalhes"), sessao_id=sessao_id)
@@ -247,8 +275,8 @@ class Nucleo:
                 except (SemRede, TokenRecusado):
                     return "sem_rede"
                 if resposta.ok:
-                    if item["tipo"] == "login_provisorio":
-                        self._guardar_sessao_servidor(item["dados"]["sessao"], resposta.dados["sessao_id"])
+                    if resposta.dados.get("aviso"):
+                        self._mostrar_aviso(resposta.dados["aviso"])
                     self.arm.remover(item["seq"])
                     continue
                 if resposta.erro == "sessao_encerrada" and item["tipo"] in ("sinal", "encerramento"):
@@ -318,30 +346,23 @@ class Nucleo:
                 return Resultado(False, f"Aguarde {espera} s para tentar de novo.", segundos_espera=espera)
             local, token = f"L-{uuid.uuid4().hex}", secrets.token_urlsafe(32)
 
-            # Com rede (e a fila em dia), o servidor confere na hora.
-            if self._rede_liberada() and self.enviar_fila() == "vazia":
-                try:
-                    resposta = self._pedir("POST", "/api/notebook/login",
-                                           {"sala": sala, "nome": nome, "pin": pin, "token_sessao": token,
-                                            **self._horas()})
-                except (SemRede, TokenRecusado):
-                    resposta = None
-                if resposta is not None:
-                    if not resposta.ok:
-                        return self._resultado_de_erro(resposta, chave)
-                    self._limpar_espera(chave)
-                    self._guardar_sessao_servidor(local, resposta.dados["sessao_id"], token)
-                    self._abrir_local(local, sala, nome, "online")
-                    return Resultado(True)
-
-            # Sem rede: libera na hora e confere depois.
-            tokens = self._tokens()
-            tokens[local] = token
-            self.arm.gravar_estado(tokens=tokens)
-            self._enfileirar("login_provisorio", {"sessao": local, "sala": sala, "nome": nome, "pin": pin})
-            self._abrir_local(local, sala, nome, "provisoria")
-            return Resultado(True, "Sem conexão com o servidor: entrada provisória. "
-                                   "Seus dados serão conferidos depois.", provisorio=True)
+            # Só o servidor libera. Tenta sempre (sem a espera de 10 s entre
+            # tentativas): o aluno está na frente, e o timeout é de 3 s.
+            if self.enviar_fila() != "vazia":
+                return self._sem_servidor()
+            try:
+                resposta = self._pedir("POST", "/api/notebook/login",
+                                       {"sala": sala, "nome": nome, "pin": pin, "token_sessao": token,
+                                        **self._horas()})
+            except (SemRede, TokenRecusado):
+                return self._sem_servidor()
+            if not resposta.ok:
+                return self._resultado_de_erro(resposta, chave)
+            self._limpar_espera(chave)
+            self._guardar_sessao_servidor(local, resposta.dados["sessao_id"], token)
+            self._limpar_aviso()
+            self._abrir_local(local, sala, nome, "online")
+            return Resultado(True)
 
     def primeiro_acesso(self, sala: str, nome: str, pin: str, confirmacao: str) -> Resultado:
         sala, nome = " ".join((sala or "").split()), " ".join((nome or "").split())
@@ -356,8 +377,7 @@ class Nucleo:
                 resposta = self._pedir("POST", "/api/notebook/cadastro-pin",
                                        {"sala": sala, "nome": nome, "pin": pin, "confirmacao": confirmacao})
             except (SemRede, TokenRecusado):
-                return Resultado(False, "O primeiro acesso precisa de conexão com o servidor. "
-                                        "Tente de novo daqui a pouco ou fale com o professor.")
+                return self._sem_servidor()
             if not resposta.ok:
                 return Resultado(False, resposta.dados.get("mensagem") or "Não foi possível criar o PIN.")
             resultado = self.entrar(sala, nome, pin)
@@ -377,25 +397,20 @@ class Nucleo:
             if espera:
                 return Resultado(False, f"Aguarde {espera} s para tentar de novo.", segundos_espera=espera)
 
-            if self._rede_liberada():
-                estado_fila = self.enviar_fila(pin_para_retomar=pin)
-                if isinstance(estado_fila, Resposta):
-                    return self._resultado_de_erro(estado_fila, chave)
-                if self.sessao_atual() is None:
-                    return Resultado(False, "Sua sessão foi encerrada no servidor. Entre de novo.")
-                sessao_id = self._mapa().get(sessao["local"])
-                if estado_fila == "vazia" and sessao_id is not None:
-                    resultado = self._confirmar_ao_vivo(sessao["local"], sessao_id, pin, chave)
-                    if resultado is not None:
-                        return resultado
-
-            # Sem rede: libera e confere depois (PIN errado => sessão suspeita).
-            self._enfileirar("confirmar_pin", {"sessao": sessao["local"], "pin": pin})
-            self._mudar_modo(SESSAO)
-            return Resultado(True, "Sem conexão: o PIN será conferido depois.", provisorio=True)
+            # O PIN só é conferido no servidor. Sem ele, continua bloqueado.
+            estado_fila = self.enviar_fila(pin_para_retomar=pin)
+            if isinstance(estado_fila, Resposta):
+                return self._resultado_de_erro(estado_fila, chave)
+            if self.sessao_atual() is None:
+                return Resultado(False, "Sua sessão foi encerrada no servidor. Entre de novo.")
+            sessao_id = self._mapa().get(sessao["local"])
+            if estado_fila != "vazia" or sessao_id is None:
+                return self._sem_servidor()
+            resultado = self._confirmar_ao_vivo(sessao["local"], sessao_id, pin, chave)
+            return resultado if resultado is not None else self._sem_servidor()
 
     def _confirmar_ao_vivo(self, local, sessao_id, pin, chave) -> Resultado | None:
-        """None = caiu a rede no meio; o chamador segue pelo caminho offline."""
+        """None = caiu a rede no meio; o notebook continua bloqueado."""
         try:
             resposta = self._pedir("POST", f"/api/notebook/sessoes/{sessao_id}/confirmar-pin",
                                    {"pin": pin, **self._horas()})
@@ -450,7 +465,7 @@ class Nucleo:
                 return Resultado(False, "Senha incorreta.")
             self._enfileirar("desbloqueio_offline", {})
             self._mudar_modo(MANUTENCAO)
-            return Resultado(True, "Desbloqueado sem conexão; o registro vai ao servidor depois.", provisorio=True)
+            return Resultado(True, "Desbloqueado sem conexão; o registro vai ao servidor depois.", offline=True)
 
     def sair_da_manutencao(self) -> None:
         with self._trava:
@@ -465,6 +480,25 @@ class Nucleo:
         if resposta.ok and resposta.dados.get("senha_hash"):
             self.arm.gravar_estado(adm_hash=resposta.dados["senha_hash"])
         self._ultimo_hash_adm = self.relogio()
+
+    # ====================================================== contorno da trava
+
+    def _registrar_contorno(self, tipo: str, detalhes: dict) -> bool:
+        """No máximo uma ocorrência a cada 10 min (não inunda a fila)."""
+        agora = self.relogio()
+        if self._ultimo_uso_sem_sessao is not None and agora - self._ultimo_uso_sem_sessao < INTERVALO_USO_SEM_SESSAO:
+            return False
+        self._ultimo_uso_sem_sessao = agora
+        sessao = self.sessao_atual()
+        self._enfileirar_ocorrencia(tipo, detalhes, sessao["local"] if sessao and self.modo == TELA_APAGADA else None)
+        return True
+
+    def janela_contornada(self, como: str) -> bool:
+        """A tela avisa que foi minimizada/escondida quando devia cobrir tudo."""
+        with self._trava:
+            if self.modo not in (LOGIN, TELA_APAGADA):
+                return False
+            return self._registrar_contorno("janela_contornada", {"como": como})
 
     # ============================================================= desligamento
 
@@ -501,19 +535,26 @@ class Nucleo:
             ):
                 self._mudar_modo(TELA_APAGADA)
 
-            if (self.modo == LOGIN and not self.plataforma.janela_em_primeiro_plano(self.janela)
-                    and self.plataforma.segundos_ocioso() < OCIOSO_CONTA_COMO_USO_S
-                    and (self._ultimo_uso_sem_sessao is None
-                         or agora - self._ultimo_uso_sem_sessao >= INTERVALO_USO_SEM_SESSAO)):
-                # Alguém mexe no notebook, mas a tela de login não está na frente.
-                self._ultimo_uso_sem_sessao = agora
-                self._enfileirar_ocorrencia("uso_sem_sessao", {"segundos_ocioso": self.plataforma.segundos_ocioso()})
+            if (self.modo in (LOGIN, TELA_APAGADA)
+                    and not self.plataforma.janela_em_primeiro_plano(self.janela)
+                    and self.plataforma.segundos_ocioso() < OCIOSO_CONTA_COMO_USO_S):
+                # Alguém mexe no notebook, mas a tela que deveria cobrir tudo
+                # não está na frente: na tela de login, é a área de trabalho
+                # usada sem sessão verificada; na tela de bloqueio, é a
+                # trava contornada (a sessão é de outra pessoa, que saiu).
+                if self.modo == LOGIN:
+                    self._registrar_contorno("uso_sem_sessao", {"segundos_ocioso": self.plataforma.segundos_ocioso()})
+                else:
+                    self._registrar_contorno("janela_contornada",
+                                             {"como": "tela de bloqueio fora da frente com o notebook em uso"})
 
         if self._rede_liberada():
             if len(self.arm):
                 self.enviar_fila()
-            if self.online is not False and (self._ultimo_hash_adm is None
-                                             or agora - self._ultimo_hash_adm >= INTERVALO_HASH_ADM):
+            # Sem rede, este pedido curto também serve de teste (a cada 10 s)
+            # para perceber que o servidor voltou, mesmo sem nada na fila.
+            if (self.online is False or self._ultimo_hash_adm is None
+                    or agora - self._ultimo_hash_adm >= INTERVALO_HASH_ADM):
                 self._atualizar_hash_adm()
 
 

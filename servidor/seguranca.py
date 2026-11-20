@@ -70,10 +70,6 @@ def conferir_hash_pin(pin: str, pepper: bytes, guardado: str | None) -> bool:
     return _conferir("hmac_pbkdf2_sha256", _com_pepper(pin, pepper), guardado)
 
 
-def gastar_tempo_como_conferencia_pin(pin: str, pepper: bytes, iteracoes: int) -> None:
-    _derivar(_com_pepper(pin, pepper), b"\0" * 16, iteracoes)
-
-
 # ------------------------------------------------------------------- tokens
 
 def gerar_token() -> str:

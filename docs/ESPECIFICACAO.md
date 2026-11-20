@@ -1,17 +1,18 @@
 # Especificação — Sistema de Registro de Acesso aos Notebooks
 
-Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; PIN errado 5 vezes pede espera de 30 segundos, sem bloqueio; login provisório sem rede; tela apagada pede o PIN de novo)
+Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; PIN errado 5 vezes pede espera de 30 segundos, sem bloqueio; login provisório sem rede; tela apagada pede o PIN de novo) · ajustada em 20/11/2026 (login só online: **não há login provisório**, toda sessão é verificada na entrada; só as turmas de Desenvolvimento de Sistemas usam os notebooks, e quem está fora da lista recebe "acesso não autorizado"; contorno da trava vira **USO INDEVIDO**; apagar PIN com confirmação, um aluno por vez)
 
 ## Resumo do acordado
 
 O sistema registra quem usou cada notebook, quando entrou e quando saiu. Não registra sites nem conteúdo acessado.
 
-- **Login:** o aluno digita sala, nome e um PIN de 4 dígitos, conferidos no servidor contra a lista da turma. Nenhuma lista de nomes aparece na tela.
+- **Login:** o aluno digita sala, nome e um PIN de 4 dígitos, sempre conferidos no servidor contra a lista de alunos cadastrados. Nenhuma lista de nomes aparece na tela. Sem servidor, o notebook não libera.
+- **Quem usa:** só as turmas de Desenvolvimento de Sistemas (DS). A lista cadastrada é a dessas turmas. Regra geral: cadastrado = pode; não cadastrado = recusado. Incluir outra turma depois é só cadastrá-la.
 - **Primeiro uso:** o PIN é criado na primeira vez, com o professor presente. Se alguém gravar o PIN de outro, o professor apaga e o aluno refaz ao lado dele.
 - **Três papéis:** estudante; professor, com login próprio e senha que ele mesmo troca; adm do software, com senha mais forte, que desbloqueia a máquina e gerencia tudo.
-- **Onde ficam os dados:** cada notebook grava primeiro no próprio disco e envia ao servidor, um PC fixo da escola. Se o servidor cair, nada se perde.
+- **Onde ficam os dados:** cada notebook grava primeiro no próprio disco e envia ao servidor, um PC fixo da escola. Se o servidor cair, nada se perde: a sessão já verificada continua e os registros sobem quando ele volta. Só a **entrada** exige o servidor.
 - **Contra adulteração:** cada registro carrega a assinatura (hash) do anterior; mexer em um quebra a cadeia, e o servidor percebe.
-- **Tranca da tela:** impedir que o aluno saia da tela de login é tarefa do TI, com as ferramentas oficiais do Windows. O software roda dentro desse ambiente.
+- **Tranca da tela:** a tela de login ocupa a tela inteira, fica sempre por cima e não tem botão de fechar: o notebook não é usável sem um PIN verificado. Mas a tela sozinha é **cortina, não porta**: a trava só é completa com a configuração do TI (usuário padrão restrito e, onde for possível, quiosque), com as ferramentas oficiais do Windows. O que a cortina não impede, ela denuncia: o contorno vira ocorrência de **USO INDEVIDO**.
 - **Painel:** sessões por aluno, sala, máquina e horário; logs do Windows (logon, logoff, desligamento) em área separada, consultável.
 - **Antes de programar:** validação do TI, autorização da direção e aviso aos alunos.
 
@@ -51,24 +52,24 @@ O adm do software não é o administrador do Windows, que continua sendo do Esta
 
 1. O professor entra com o login dele e libera o cadastro da turma.
 2. O aluno digita a sala e o nome e um PIN de 4 dígitos duas vezes. O servidor confere sala e nome com o banco e não devolve lista nenhuma.
-3. O servidor grava só o hash do PIN. Se o nome já tiver PIN, o cadastro é recusado. Sala ou nome que não existem recebem a mesma resposta genérica do login ("dados não conferem").
-4. Troca indevida: o professor apaga o PIN daquele aluno, e ele refaz o cadastro ao lado do professor.
+3. O servidor grava só o hash do PIN. Se o nome já tiver PIN, o cadastro é recusado. Sala e nome fora da lista recebem "acesso não autorizado", como no login.
+4. Troca indevida: o professor (ou o adm) apaga o PIN daquele aluno, e ele refaz o cadastro ao lado do professor. Apagar é **um aluno por vez**, nunca uma turma inteira, sem pedir senha (quem apaga já entrou no painel) e depois de uma confirmação simples que nomeia o aluno ("Apagar o PIN de Fulano, 2º DS?").
 
 **Login do aluno**
 
 1. Ao ligar ou desbloquear o notebook, a tela de login ocupa a tela inteira.
 2. O aluno digita sala, nome e PIN. Antes de comparar, o servidor ignora acentos, maiúsculas e espaços extras; na sala, ignora também º, ª, hífen e espaço ("2º B", "2b" e "2-B" são a mesma sala).
-3. Nome ou sala fora da lista, ou PIN errado: acesso recusado, sempre com a mesma mensagem ("dados não conferem"), para não revelar quais nomes existem. A partir do 5º erro seguido no mesmo nome, cada nova tentativa só é aceita 30 segundos depois do último erro, e a tela mostra quantos segundos faltam. O acerto zera a contagem, e o professor também pode zerá-la. Cada tentativa errada fica registrada, com o notebook de onde veio.
+3. Sala + nome fora da lista: **"acesso não autorizado"**. Não é sessão suspeita: é uma recusa limpa, registrada com a sala e o nome digitados, a máquina e a hora, e mostrada no painel em lista própria. PIN errado de um aluno da lista: "dados não conferem". A partir do 5º erro seguido no mesmo nome, cada nova tentativa só é aceita 30 segundos depois do último erro, e a tela mostra quantos segundos faltam. O acerto zera a contagem, e o professor também pode zerá-la. Cada tentativa errada fica registrada, com o notebook de onde veio.
 4. Tudo certo: a sessão abre e o registro de entrada é gravado.
-5. Sem rede, ou se o servidor não responder em 3 segundos: **login provisório**. O notebook guarda sala, nome, PIN e hora na fila cifrada, libera na hora e envia ao servidor quando a rede voltar. O servidor confere depois: PIN errado, ou nome e sala que não existem, deixam a sessão marcada como **suspeita**, com máquina e horário. Nenhum PIN nem hash de PIN fica guardado no notebook. A espera de 30 segundos informada pelo servidor continua valendo no notebook mesmo sem rede; um login provisório não conta como erro na hora.
-6. O primeiro acesso (cadastro do PIN) só funciona com rede.
+5. Sem rede, ou se o servidor não responder em 3 segundos: o notebook **não libera**. A tela mostra "Sem conexão com o servidor — chame o responsável" e continua travada. Não há login provisório: toda sessão é verificada na entrada. Nenhum PIN nem hash de PIN fica guardado no notebook.
+6. O primeiro acesso (cadastro do PIN) também só funciona com o servidor.
 
 **Durante a sessão e na saída**
 
-1. A cada 60 segundos, o notebook envia um sinal de vida ao servidor. O que não sobe fica na fila e é enviado, em ordem, quando a rede volta.
+1. A cada 60 segundos, o notebook envia um sinal de vida ao servidor. Numa queda curta de rede, a sessão já verificada continua: o que não sobe fica na fila e é enviado, em ordem, quando a rede volta (o servidor espera 3 minutos sem sinal antes de encerrar, e dá 3 minutos de carência ao ligar).
 2. Ao sair ou desligar normalmente, grava a saída como encerramento normal.
 3. Desligado à força ou sem bateria: a saída é o último sinal recebido, marcada como encerramento sem aviso.
-4. **Tela apagada:** depois de 5 minutos sem uso (configurável) ou quando o Windows bloqueia a tela, o notebook pede de novo o PIN do mesmo aluno. Sem rede, aceita e confere depois (PIN errado marca a sessão como suspeita). Nessa tela, o botão "Outro aluno" encerra a sessão atual como normal e abre um login novo: o notebook pode ser revezado entre alunos.
+4. **Tela apagada:** depois de 5 minutos sem uso (configurável) ou quando o Windows bloqueia a tela, o notebook pede de novo o PIN do mesmo aluno, conferido no servidor. Sem rede, continua bloqueado ("Sem conexão com o servidor — chame o responsável"). Nessa tela, o botão "Outro aluno" encerra a sessão atual como normal e abre um login novo: o notebook pode ser revezado entre alunos.
 5. **Retomada:** se o servidor encerrou a sessão por falta de sinal enquanto o notebook seguia em uso (rede ou servidor fora do ar), o notebook a retoma sozinho com o token da sessão, sem pedir PIN, numa sessão nova marcada como "retomada". Se a tela tiver apagado, a retomada espera o PIN. Uma sessão encerrada porque o mesmo aluno entrou em outra máquina não é retomada.
 6. **Horário do que ficou na fila:** o notebook manda a hora do evento e a hora do envio; o servidor desloca o evento pela diferença entre os relógios e guarda também as horas brutas. Diferença acima de 5 minutos marca a sessão para o adm revisar. A compensação não cobre quem mexe no relógio durante a sessão; para isso servem as horas brutas.
 
@@ -79,7 +80,10 @@ Registrados com máquina, horário e aluno da sessão, enviados pela fila, e mos
 - arquivos do cliente alterados: o notebook apresenta a cada conexão o hash dos seus arquivos, e o servidor compara com a versão oficial registrada pelo adm. Máquina ativa com hash diferente, **ou sem hash reconhecido**, fica suspeita;
 - fila do notebook alterada, apagada ou trocada (o servidor também percebe buracos na numeração dos itens);
 - tela de login ou cliente encerrados à força;
-- notebook em uso sem sessão aberta.
+- área de trabalho usada sem sessão verificada;
+- tela de login ou de bloqueio contornada (minimizada, escondida ou passada por cima).
+
+Os três últimos são **contorno da trava**: severidade alta, com o rótulo **USO INDEVIDO**, destacados bem grandes, em vermelho, no topo do painel e separados das ocorrências comuns. No próximo contato com o servidor, a própria máquina mostra um aviso de USO INDEVIDO na tela de login.
 
 **Desbloqueio pelo adm**
 

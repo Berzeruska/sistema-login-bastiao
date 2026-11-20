@@ -1,5 +1,7 @@
-"""Cliente (módulo 2): fila cifrada, modo offline, retomada, espera de 30 s,
-tela apagada, desbloqueio do adm offline e detecção de adulteração.
+"""Cliente (módulo 2, ajustado em 20/11/2026): fila cifrada, login só com o
+servidor (sem login provisório), sessão que continua numa queda curta,
+retomada, espera de 30 s, tela apagada, desbloqueio do adm offline,
+detecção de adulteração e aviso de USO INDEVIDO.
 
 Os testes usam o servidor de verdade (waitress, HTTP real) num banco
 temporário, e um relógio falso compartilhado pelo servidor e pelo cliente.
@@ -161,7 +163,7 @@ def test_fila_com_chave_errada_conta_como_adulterada(tmp_path):
 
 def test_login_online_sinais_e_outro_aluno(amb):
     r = entrar(amb)
-    assert r.ok and not r.provisorio
+    assert r.ok
     assert amb.nucleo.modo == N.SESSAO
     sessao = amb.sessoes()[-1]
     assert (sessao["origem"], sessao["suspeita"]) == ("online", 0)
@@ -204,45 +206,31 @@ def test_primeiro_acesso_sem_sala_liberada(amb):
     assert not r.ok and "liberado" in r.mensagem
 
 
-# =============================================================== offline
+# ================================================= sem servidor, não entra
 
-def test_login_offline_libera_na_hora_e_confere_depois(amb):
+def _itens_da_fila(amb):
+    return [i["tipo"] for i in amb.nucleo.arm.itens()]
+
+
+@pytest.mark.parametrize("dados", [
+    {},                                              # aluno certo, PIN certo
+    {"pin": "9999"},                                 # PIN errado
+    {"nome": "Fulano Inventado", "sala": "9Z"},      # fora da lista
+])
+def test_sem_servidor_o_login_nao_libera(amb, dados):
     amb.cair_rede()
     inicio = time.perf_counter()
-    r = entrar(amb)
+    r = entrar(amb, **dados)
     assert time.perf_counter() - inicio < 1
-    assert r.ok and r.provisorio and amb.nucleo.modo == N.SESSAO
-    assert amb.sessoes() == []  # ainda não chegou nada
-
-    amb.passar_minutos(2)
-    amb.voltar_rede()
-    amb.avancar(seconds=60)
-    sessao = amb.sessoes()[-1]
-    assert (sessao["origem"], sessao["suspeita"]) == ("provisoria", 0)
-    assert sessao["entrada"] == "2026-11-18T11:00:00+00:00"  # hora do evento, não da chegada
-    sinais = amb.con.execute("SELECT horario FROM registros_sessao WHERE tipo = 'sinal' ORDER BY id").fetchall()
-    assert [s[0][11:16] for s in sinais] == ["11:01", "11:02", "11:03"]
-    assert len(amb.nucleo.arm) == 0
-
-
-def test_login_offline_com_pin_errado_vira_suspeita(amb):
-    amb.cair_rede()
-    assert entrar(amb, pin="9999").ok  # sem rede não há como saber
+    assert not r.ok and r.mensagem == "Sem conexão com o servidor — chame o responsável"
+    assert amb.nucleo.modo == N.LOGIN                # continua travado
+    assert _itens_da_fila(amb) == []                 # nada de "conferir depois"
     amb.voltar_rede()
     amb.avancar(seconds=11)
-    assert (amb.sessoes()[-1]["suspeita"], amb.sessoes()[-1]["motivo_suspeita"]) == (1, "pin_errado")
+    assert amb.sessoes() == []                       # e nada aparece depois
 
 
-def test_login_offline_com_nome_inexistente_vira_suspeita(amb):
-    amb.cair_rede()
-    entrar(amb, nome="Fulano Inventado", sala="9Z")
-    amb.voltar_rede()
-    amb.avancar(seconds=11)
-    sessao = amb.sessoes()[-1]
-    assert sessao["aluno_id"] is None and sessao["nome_digitado"] == "Fulano Inventado"
-
-
-def test_servidor_que_nao_responde_em_3_s_vira_login_provisorio(amb):
+def test_servidor_que_nao_responde_em_3_s_mantem_o_notebook_travado(amb):
     buraco = socket.socket()
     buraco.bind(("127.0.0.1", 0))
     buraco.listen(5)  # aceita a conexão e nunca responde
@@ -251,20 +239,66 @@ def test_servidor_que_nao_responde_em_3_s_vira_login_provisorio(amb):
     r = entrar(amb)
     duracao = time.perf_counter() - inicio
     buraco.close()
-    assert r.ok and r.provisorio
+    assert not r.ok and r.mensagem == N.SEM_CONEXAO and amb.nucleo.modo == N.LOGIN
     assert duracao < 3.6
 
 
-def test_reenvio_depois_de_resposta_perdida_nao_duplica(amb):
+def test_login_funciona_assim_que_a_rede_volta(amb):
     amb.cair_rede()
+    assert not entrar(amb).ok
+    amb.voltar_rede()                                # sem esperar os 10 s entre tentativas
+    assert entrar(amb).ok and amb.nucleo.modo == N.SESSAO
+    assert [s["origem"] for s in amb.sessoes()] == ["online"]
+
+
+def test_sessao_verificada_continua_numa_queda_curta(amb):
+    assert entrar(amb).ok
+    amb.cair_rede()
+    amb.passar_minutos(2)                            # aula segue; sinais na fila
+    assert amb.nucleo.modo == N.SESSAO
+    assert _itens_da_fila(amb) == ["sinal", "sinal"]
+    amb.voltar_rede()
+    amb.avancar(seconds=60)
+    (sessao,) = amb.sessoes()                        # a mesma sessão, ainda aberta
+    assert sessao["saida"] is None and sessao["origem"] == "online"
+    sinais = amb.con.execute("SELECT horario FROM registros_sessao WHERE tipo = 'sinal' ORDER BY id").fetchall()
+    assert [s[0][11:16] for s in sinais] == ["11:01", "11:02", "11:03"]  # hora do evento, não da chegada
+    assert len(amb.nucleo.arm) == 0
+
+
+def test_fila_atrasada_sobe_antes_do_proximo_login(amb):
+    assert entrar(amb).ok
+    amb.cair_rede()
+    amb.passar_minutos(1)
+    amb.nucleo.outro_aluno()                         # encerramento fica na fila
+    assert _itens_da_fila(amb) == ["sinal", "encerramento"]
+    amb.voltar_rede()
+    assert entrar(amb, nome="Ana Paula Ficticia", pin="4321").ok
+    primeira, segunda = amb.sessoes()
+    assert primeira["tipo_encerramento"] == "normal" and segunda["saida"] is None
+
+
+def test_reenvio_depois_de_resposta_perdida_nao_duplica(amb):
     entrar(amb)
+    amb.cair_rede()
+    amb.passar_minutos(1)
     item = amb.nucleo.arm.primeiro()
     amb.voltar_rede()
     corpo = amb.nucleo._traduzir(item)
     # o servidor recebe, mas a resposta "se perde": o cliente manda de novo
     amb.nucleo.servidor.pedir(*corpo)
     amb.avancar(seconds=11)
-    assert len(amb.sessoes()) == 1
+    sinais = amb.con.execute("SELECT COUNT(*) FROM registros_sessao WHERE tipo = 'sinal'").fetchone()[0]
+    assert sinais == 1  # o ciclo reenvia o mesmo item; o servidor reconhece e não grava de novo
+
+
+def test_aluno_fora_da_lista_recebe_acesso_nao_autorizado(amb):
+    r = entrar(amb, nome="Fulano Inventado", sala="9Z")
+    assert not r.ok and r.mensagem.startswith("Acesso não autorizado")
+    assert amb.nucleo.modo == N.LOGIN and amb.sessoes() == []
+    recusa = regras.acessos_nao_autorizados(amb.con)[0]
+    assert (recusa["nome_digitado"], recusa["sala_digitada"], recusa["maquina"]) == ("Fulano Inventado", "9Z",
+                                                                                     "NB-ESC-01")
 
 
 # ======================================================= espera de 30 s
@@ -283,7 +317,7 @@ def test_espera_informada_pelo_servidor_vale_offline(amb):
 
     amb.relogio.avancar(seconds=20)
     r = entrar(amb)
-    assert r.ok and r.provisorio  # passou a espera: provisório liberado, não conta como erro
+    assert not r.ok and r.mensagem == N.SEM_CONEXAO  # passou a espera, mas sem servidor não entra
 
 
 def test_espera_de_um_aluno_nao_atinge_outro(amb):
@@ -326,18 +360,22 @@ def test_outro_aluno_na_tela_apagada(amb):
     assert [s["aluno_id"] for s in amb.sessoes()] == [2, 1]
 
 
-def test_tela_apagada_sem_rede_aceita_e_confere_depois(amb):
+def test_tela_apagada_sem_rede_continua_bloqueada(amb):
     entrar(amb)
     amb.cair_rede()
     amb.plataforma.ocioso = 600
     amb.avancar(seconds=1)
     amb.plataforma.ocioso = 0
-    r = amb.nucleo.voltar_da_tela_apagada("9999")
-    assert r.ok and r.provisorio
+    for pin in ("9999", "1234"):  # nem o PIN certo libera sem o servidor
+        r = amb.nucleo.voltar_da_tela_apagada(pin)
+        assert not r.ok and r.mensagem == N.SEM_CONEXAO
+        assert amb.nucleo.modo == N.TELA_APAGADA
+    assert "confirmar_pin" not in _itens_da_fila(amb)
     amb.voltar_rede()
-    amb.avancar(seconds=11)
-    sessao = amb.sessoes()[-1]
-    assert (sessao["suspeita"], sessao["motivo_suspeita"]) == (1, "pin_errado_no_retorno")
+    assert not amb.nucleo.voltar_da_tela_apagada("9999").ok
+    assert amb.nucleo.voltar_da_tela_apagada("1234").ok
+    assert amb.nucleo.modo == N.SESSAO
+    assert amb.sessoes()[-1]["suspeita"] == 0
 
 
 # =============================================================== retomada
@@ -409,7 +447,7 @@ def test_desbloqueio_adm_offline_contra_o_hash_guardado(amb):
     amb.cair_rede()
     assert not amb.nucleo.desbloquear_adm("errada-xxxxxx").ok
     r = amb.nucleo.desbloquear_adm(SENHA_ADM)
-    assert r.ok and r.provisorio and amb.nucleo.modo == N.MANUTENCAO
+    assert r.ok and r.offline and amb.nucleo.modo == N.MANUTENCAO
     amb.voltar_rede()
     amb.avancar(seconds=11)
     registro = amb.con.execute("SELECT * FROM auditoria WHERE acao = 'desbloquear_maquina_offline'").fetchone()
@@ -420,9 +458,9 @@ def test_hash_do_adm_e_atualizado_quando_a_senha_muda(amb):
     antigo = amb.nucleo.arm.estado("adm_hash")
     regras.trocar_senha_adm(amb.con, amb.relogio(), SENHA_ADM, "nova-senha-do-adm-99")
     amb.cair_rede()
-    entrar(amb)              # um uso sem rede: o cliente percebe que caiu
+    assert not entrar(amb).ok  # uma tentativa sem rede: o cliente percebe que caiu
     amb.voltar_rede()
-    amb.avancar(seconds=11)  # a conexão voltou: baixa o hash de novo
+    amb.avancar(seconds=11)    # 10 s depois testa de novo, mesmo com a fila vazia: baixa o hash
     assert amb.nucleo.arm.estado("adm_hash") != antigo
     amb.nucleo.outro_aluno()
     amb.cair_rede()
@@ -452,8 +490,8 @@ def test_sem_hash_guardado_e_sem_rede_nao_desbloqueia(tmp_path, cfg):
 
 def test_relogio_do_notebook_errado_e_compensado(amb):
     amb.desvio_relogio_cliente = timedelta(minutes=-40)  # notebook 40 min atrasado
-    amb.cair_rede()
     entrar(amb)
+    amb.cair_rede()
     amb.passar_minutos(2)
     amb.voltar_rede()
     amb.avancar(seconds=11)
@@ -495,8 +533,8 @@ def test_desligamento_sem_rede_vai_na_proxima_vez(amb):
 
 
 def test_fila_apagada_no_notebook_chega_ao_servidor(amb):
-    amb.cair_rede()
     entrar(amb)
+    amb.cair_rede()
     amb.passar_minutos(2)
     (Path(amb.nucleo.cfg.pasta_dados) / "fila.bin").unlink()  # alguém apaga a fila
     amb.nucleo = amb.novo_nucleo()
@@ -527,6 +565,58 @@ def test_uso_sem_sessao_vira_ocorrencia(amb):
     assert amb.ocorrencias().count("uso_sem_sessao") == 1
 
 
+def test_tela_de_bloqueio_contornada_vira_uso_indevido_com_o_aluno(amb):
+    entrar(amb)
+    amb.plataforma.ocioso = 600
+    amb.avancar(seconds=1)
+    assert amb.nucleo.modo == N.TELA_APAGADA
+    amb.plataforma.primeiro_plano = False  # a tela de bloqueio não está na frente
+    amb.plataforma.ocioso = 2              # e alguém usa o notebook
+    amb.avancar(seconds=1)
+    ocorrencia = amb.con.execute("SELECT * FROM ocorrencias WHERE tipo = 'janela_contornada'").fetchone()
+    assert ocorrencia is not None
+    assert ocorrencia["aluno_id"] == amb.sessoes()[-1]["aluno_id"]  # dono da sessão bloqueada
+    assert regras.severidade_da_ocorrencia("janela_contornada") == "alta"
+
+
+def test_janela_minimizada_avisada_pela_tela_vira_ocorrencia(amb):
+    assert amb.nucleo.janela_contornada("janela minimizada ou escondida")
+    assert not amb.nucleo.janela_contornada("de novo")  # no máximo uma a cada 10 min
+    amb.avancar(seconds=1)
+    assert amb.ocorrencias().count("janela_contornada") == 1
+    entrar(amb)
+    amb.relogio.avancar(minutes=11)
+    assert not amb.nucleo.janela_contornada("em sessão")  # com sessão aberta a tela fica escondida mesmo
+
+
+def test_uso_indevido_mostra_aviso_na_tela_do_notebook(amb):
+    entrar(amb)
+    amb.passar_minutos(1)
+    amb.nucleo = amb.novo_nucleo()  # processo morto à força; o cliente volta
+    amb.nucleo.iniciar()
+    assert amb.nucleo.aviso_atual() == regras.AVISO_USO_INDEVIDO
+    assert "USO INDEVIDO" in amb.nucleo.aviso_atual()
+    eventos = []
+    while not amb.nucleo.eventos.empty():
+        eventos.append(amb.nucleo.eventos.get_nowait())
+    assert (N.AVISO, regras.AVISO_USO_INDEVIDO) in eventos
+    # o aviso fica até o próximo login verificado
+    amb.nucleo = amb.novo_nucleo()
+    amb.nucleo.iniciar()
+    assert amb.nucleo.aviso_atual()
+    assert entrar(amb).ok
+    assert amb.nucleo.aviso_atual() == ""
+
+
+def test_ocorrencia_comum_nao_mostra_aviso(amb):
+    amb.nucleo.desligamento()
+    (Path(amb.nucleo.cfg.pasta_dados) / "fila.bin").unlink()
+    amb.nucleo = amb.novo_nucleo()
+    amb.nucleo.iniciar()
+    assert "fila_apagada" in amb.ocorrencias()
+    assert amb.nucleo.aviso_atual() == ""
+
+
 def test_uso_com_a_tela_de_login_na_frente_nao_e_ocorrencia(amb):
     amb.plataforma.ocioso = 2
     amb.avancar(seconds=1)
@@ -550,12 +640,15 @@ def test_cliente_alterado_deixa_a_maquina_suspeita(amb):
     assert [m["nome"] for m in regras.maquinas_suspeitas(amb.con)] == ["NB-ESC-01"]
 
 
-def test_token_revogado_mantem_a_fila(amb):
+def test_token_revogado_mantem_a_fila_e_nao_libera(amb):
+    assert entrar(amb).ok
     regras.revogar_maquina(amb.con, amb.relogio(), SENHA_ADM, "NB-ESC-01")
-    r = entrar(amb)
-    assert r.ok and r.provisorio
+    amb.passar_minutos(1)
     assert amb.nucleo.token_recusado
-    assert len(amb.nucleo.arm) == 1  # nada se perde até o TI reemitir o token
+    assert "sinal" in _itens_da_fila(amb)  # nada se perde até o TI reemitir o token
+    amb.nucleo.outro_aluno()
+    r = entrar(amb, nome="Ana Paula Ficticia", pin="4321")
+    assert not r.ok and r.mensagem == N.MAQUINA_RECUSADA and amb.nucleo.modo == N.LOGIN
 
 
 # ============================================================ configuração

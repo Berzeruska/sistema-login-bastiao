@@ -112,22 +112,20 @@ def test_cadastro_aceita_nome_e_sala_digitados(cenario):
     assert cenario.aluno("Carla Teste Rocha", "2º B")["pin_hash"] is not None
 
 
-def test_mesma_resposta_para_nome_sala_ou_pin_errados(com_pin):
-    respostas = [
-        com_pin.login(nome="Fulano Inexistente"),
-        com_pin.login(sala="9Z"),
-        com_pin.login(pin="9999"),
-    ]
-    corpos = {json.dumps(r.json, sort_keys=True) for r in respostas}
-    assert len(corpos) == 1
-    assert {r.status_code for r in respostas} == {401}
-    assert respostas[0].json["mensagem"] == "Dados não conferem."
+def test_nome_ou_sala_fora_da_lista_tem_resposta_igual_e_pin_errado_outra(com_pin):
+    """Desde 20/11/2026: fora da lista = "acesso não autorizado" (recusa limpa);
+    nome e sala errados respondem igual entre si. PIN errado segue genérico."""
+    fora = [com_pin.login(nome="Fulano Inexistente"), com_pin.login(sala="9Z")]
+    assert len({json.dumps(r.json, sort_keys=True) for r in fora}) == 1
+    assert {r.status_code for r in fora} == {403}
+    assert fora[0].json["erro"] == "acesso_nao_autorizado"
+    assert com_pin.login(pin="9999").json == {"erro": "dados_nao_conferem", "mensagem": "Dados não conferem."}
 
 
-def test_cadastro_tambem_responde_generico(cenario):
+def test_cadastro_fora_da_lista_tambem_e_acesso_nao_autorizado(cenario):
     cenario.liberar()
     r = cenario.cadastrar(nome="Fulano Inexistente")
-    assert r.json == {"erro": "dados_nao_conferem", "mensagem": "Dados não conferem."}
+    assert r.json["erro"] == "acesso_nao_autorizado"
 
 
 def test_importacao_considera_nomes_normalizados_como_o_mesmo_aluno(con, relogio, tmp_path):

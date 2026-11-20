@@ -220,10 +220,10 @@ def registrar_rotas(app: Flask) -> None:
 
     @app.post("/api/notebook/cadastro-pin")
     def notebook_cadastrar_pin():
-        maquina_autenticada()
+        maquina = maquina_autenticada()
         dados = corpo_json()
         regras.cadastrar_pin(banco(), agora(), cfg(), dados.get("nome"), dados.get("sala"),
-                             dados.get("pin"), dados.get("confirmacao"))
+                             dados.get("pin"), dados.get("confirmacao"), maquina)
         return jsonify({"ok": True}), 201
 
     @app.post("/api/notebook/login")
@@ -235,25 +235,12 @@ def registrar_rotas(app: Flask) -> None:
         entrada = regras._sessao(banco(), sessao_id)["entrada"]
         return jsonify({"sessao_id": sessao_id, "entrada": entrada}), 201
 
-    @app.post("/api/notebook/login-provisorio")
-    def notebook_login_provisorio():
-        maquina = maquina_autenticada()
-        dados = corpo_json()
-
-        def executar():
-            sessao_id = regras.login_provisorio(banco(), agora(), cfg(), maquina, dados.get("nome"),
-                                                dados.get("sala"), dados.get("pin"), dados.get("token_sessao"),
-                                                momento(dados))
-            return {"sessao_id": sessao_id}
-        return pela_fila(maquina, dados, executar, 201)
-
     @app.post("/api/notebook/sessoes/retomar")
     def notebook_retomar():
         maquina = maquina_autenticada()
         dados = corpo_json()
         resposta = regras.retomar_sessao(banco(), agora(), cfg(), maquina, dados.get("token_sessao"),
-                                         dados.get("token_novo"), momento(dados), dados.get("pin"),
-                                         bool(dados.get("provisorio")))
+                                         dados.get("token_novo"), momento(dados), dados.get("pin"))
         return jsonify(resposta), 201
 
     @app.post("/api/notebook/sessoes/<int:sessao_id>/sinal")
@@ -278,14 +265,11 @@ def registrar_rotas(app: Flask) -> None:
 
     @app.post("/api/notebook/sessoes/<int:sessao_id>/confirmar-pin")
     def notebook_confirmar_pin(sessao_id):
+        # Sempre ao vivo (nunca pela fila): sem servidor, o notebook fica bloqueado.
         maquina = maquina_autenticada()
         dados = corpo_json()
-
-        def executar():
-            regras.confirmar_pin(banco(), agora(), cfg(), maquina, sessao_id, dados.get("pin"),
-                                 bool(dados.get("provisorio")), momento(dados))
-            return {"ok": True}
-        return pela_fila(maquina, dados, executar)
+        regras.confirmar_pin(banco(), agora(), cfg(), maquina, sessao_id, dados.get("pin"))
+        return jsonify({"ok": True})
 
     @app.post("/api/notebook/ocorrencias")
     def notebook_ocorrencia():
@@ -293,9 +277,13 @@ def registrar_rotas(app: Flask) -> None:
         dados = corpo_json()
 
         def executar():
-            regras.registrar_ocorrencia_do_cliente(banco(), agora(), maquina, dados.get("tipo"), momento(dados),
+            tipo = dados.get("tipo")
+            regras.registrar_ocorrencia_do_cliente(banco(), agora(), maquina, tipo, momento(dados),
                                                    dados.get("sessao_id"), dados.get("detalhes"))
-            return {"ok": True}
+            resposta = {"ok": True, "severidade": regras.severidade_da_ocorrencia(tipo)}
+            if resposta["severidade"] == "alta":
+                resposta["aviso"] = regras.AVISO_USO_INDEVIDO  # mostrado na tela do próprio notebook
+            return resposta
         return pela_fila(maquina, dados, executar, 201)
 
     @app.get("/api/notebook/adm-hash")

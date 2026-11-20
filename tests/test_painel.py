@@ -146,12 +146,10 @@ def test_templates_nao_tem_estilo_nem_script_embutido():
         assert "style=" not in html and "<script" not in html and "onclick" not in html, arquivo.name
 
 
-def test_conteudo_digitado_e_escapado(adm, con, relogio, maquina):
-    from servidor.configuracao import Configuracao
-    cfg = Configuracao(b"p" * 32, 1000, "x", "/tmp/a")
-    regras.login_provisorio(con, relogio(), cfg, maquina, "<script>alert(1)</script>", "1A", "1234", TOKEN,
-                            regras.Momento(relogio()))
-    texto = adm.texto("/painel/sessoes")
+def test_conteudo_digitado_e_escapado(adm, con, relogio, cfg, maquina):
+    with pytest.raises(regras.ErroRegra):
+        regras.login_aluno(con, relogio(), cfg, maquina, "<script>alert(1)</script>", "1A", "1234", TOKEN)
+    texto = adm.texto("/painel/ocorrencias")  # a recusa mostra o que foi digitado
     assert "<script>alert(1)</script>" not in texto
     assert "&lt;script&gt;" in texto
 
@@ -239,13 +237,46 @@ def test_professor_libera_a_sala_por_30_minutos(prof, con, relogio):
     assert "Cadastro de PIN fechado" in prof.texto("/painel/turmas?sala=2b")
 
 
+def _pin_de(con, aluno_id):
+    return con.execute("SELECT pin_hash FROM alunos WHERE id = ?", (aluno_id,)).fetchone()[0]
+
+
 def test_professor_apaga_o_pin(prof, con, relogio, cfg):
     aluno = _com_pin(con, relogio, cfg)
-    prof.abrir("/painel/turmas?sala=2b")
-    resposta = prof.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {"sala": "2º B"})
-    assert "PIN apagado" in resposta.get_data(as_text=True)
-    assert con.execute("SELECT pin_hash FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()[0] is None
+    prof.abrir(f"/painel/alunos/{aluno['id']}/apagar-pin")
+    resposta = prof.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {"confirmado": "sim"})
+    assert "PIN de Bruno Exemplo Lima apagado" in resposta.get_data(as_text=True)
+    assert _pin_de(con, aluno["id"]) is None
     assert auditoria(con, "apagar_pin")[-1]["ator_tipo"] == "professor"
+
+
+def test_apagar_pin_pede_confirmacao_com_o_nome_do_aluno_sem_senha(adm, con, relogio, cfg):
+    aluno = _com_pin(con, relogio, cfg)
+    turma = adm.texto("/painel/turmas?sala=2b")
+    assert f'href="/painel/alunos/{aluno["id"]}/apagar-pin"' in turma  # o botão só leva à pergunta
+    pergunta = adm.texto(f"/painel/alunos/{aluno['id']}/apagar-pin")
+    assert "Apagar o PIN de Bruno Exemplo Lima, 2º B?" in pergunta
+    assert 'type="password"' not in pergunta and 'name="senha"' not in pergunta  # sem senha
+    assert _pin_de(con, aluno["id"]) is not None  # abrir a pergunta não apaga nada
+    # Um POST sem a confirmação (ex.: formulário antigo) só mostra a pergunta de novo.
+    texto = adm.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {}).get_data(as_text=True)
+    assert "Apagar o PIN de Bruno Exemplo Lima, 2º B?" in texto
+    assert _pin_de(con, aluno["id"]) is not None
+    adm.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {"confirmado": "sim"})
+    assert _pin_de(con, aluno["id"]) is None
+    assert auditoria(con, "apagar_pin")[-1]["ator_tipo"] == "adm"
+
+
+def test_apagar_pin_e_um_aluno_por_vez(adm, con, relogio, cfg):
+    bruno = _com_pin(con, relogio, cfg)
+    colega = _com_pin(con, relogio, cfg, "Ana Paula Ficticia", "2B", "4321")
+    adm.abrir(f"/painel/alunos/{bruno['id']}/apagar-pin")
+    adm.enviar(f"/painel/alunos/{bruno['id']}/apagar-pin", {"confirmado": "sim"})
+    assert _pin_de(con, bruno["id"]) is None
+    assert _pin_de(con, colega["id"]) is not None  # a colega da mesma turma continua com PIN
+    assert [r["alvo"] for r in auditoria(con, "apagar_pin")] == [f"aluno:{bruno['id']} Bruno Exemplo Lima (2º B)"]
+    # não existe rota para apagar a turma inteira
+    assert adm.cliente.post("/painel/turmas/apagar-pins", data={"csrf": adm.csrf, "sala": "2B"}).status_code == 404
 
 
 def test_professor_zera_a_contagem_de_erros(prof, con, relogio, cfg, maquina):
@@ -296,11 +327,11 @@ def com_sessoes(con, relogio, cfg, caminho_banco):
     noite = agora + timedelta(hours=11)
     entrar(noite, "NB-ESC-01", "Fabio Simulado Reis", "3A", "4321")
     entrar(noite + timedelta(minutes=5), "NB-ESC-02", "Fabio Simulado Reis", "3A", "4321")
-    # dia 17: provisório com PIN errado e relógio fora
+    # dia 17: relógio do notebook 10 min adiantado
     ontem = agora - timedelta(days=1)
-    regras.login_provisorio(con, ontem, cfg, m["NB-ESC-03"], "Bruno Exemplo Lima", "2B", "9999", TOKEN,
-                            regras.momento_do_evento(ontem, (ontem + timedelta(minutes=10)).isoformat(),
-                                                     (ontem + timedelta(minutes=20)).isoformat()))
+    adiantado = (ontem + timedelta(minutes=10)).isoformat()
+    regras.login_aluno(con, ontem, cfg, m["NB-ESC-03"], "Bruno Exemplo Lima", "2B", "1234", TOKEN,
+                       regras.momento_do_evento(ontem, adiantado, adiantado))
     regras.encerrar_sessoes_sem_sinal(con, ontem + timedelta(minutes=10))
     # dia 17: retomada
     retomada = regras.retomar_sessao(con, ontem + timedelta(minutes=12), cfg, m["NB-ESC-03"], TOKEN,
@@ -315,7 +346,7 @@ def test_sessoes_lista_colunas_e_destaca_suspeitas(prof, com_sessoes):
         assert f"<th>{coluna}</th>" in texto
     assert "18/11/2026 08:00:00" in texto and "18/11/2026 08:40:00" in texto  # hora de Brasília
     assert "indício de PIN compartilhado" in texto
-    assert "PIN provisório não conferiu" in texto
+    assert "provisório" not in texto  # não existe mais login provisório
     assert "Relógio do notebook fora por mais de 5 min" in texto
     assert "Sessão retomada" in texto
     assert texto.count('<tr class="alerta">') >= 3
@@ -346,12 +377,17 @@ def test_filtro_so_suspeitas(prof, com_sessoes):
     assert "Nenhuma sessão com esses filtros." in texto  # a da manhã do dia 18 é normal
 
 
-def test_sessao_sem_aluno_mostra_o_que_foi_digitado(prof, con, relogio, cfg, maquina):
-    regras.login_provisorio(con, relogio(), cfg, maquina, "Fulano Inventado", "9Z", "1234", TOKEN,
-                            regras.Momento(relogio()))
-    texto = prof.texto("/painel/sessoes")
-    assert "“Fulano Inventado” (não está na lista)" in texto
-    assert "nome/sala que não existem" in texto
+def test_acesso_nao_autorizado_aparece_como_recusa_e_nao_como_sessao(prof, con, relogio, cfg, maquina):
+    with pytest.raises(regras.ErroRegra):
+        regras.login_aluno(con, relogio(), cfg, maquina, "Fulano Inventado", "9Z", "1234", TOKEN)
+    assert "Fulano Inventado" not in prof.texto("/painel/sessoes")
+    texto = prof.texto("/painel/ocorrencias")
+    assert "<title>Ocorrências — Bastião</title>" in texto
+    assert texto.count('id="acessos-nao-autorizados"') == 1  # a lista aparece uma vez só, no corpo
+    recusas = texto.split('id="acessos-nao-autorizados"')[1]
+    assert "Fulano Inventado" in recusas and "9Z" in recusas and "NB-ESC-01" in recusas
+    assert "18/11/2026 08:00:00" in recusas
+    assert "Fulano Inventado" not in texto.split('id="acessos-nao-autorizados"')[0]  # não é USO INDEVIDO
 
 
 # ======================================================== 12. ocorrências
@@ -359,7 +395,8 @@ def test_sessao_sem_aluno_mostra_o_que_foi_digitado(prof, con, relogio, cfg, maq
 def test_ocorrencias_com_maquina_horario_e_aluno(prof, con, relogio, cfg, maquina):
     _com_pin(con, relogio, cfg)
     sessao = regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "1234")
-    for tipo in ("fila_adulterada", "fila_apagada", "cliente_encerrado_a_forca", "uso_sem_sessao"):
+    for tipo in ("fila_adulterada", "fila_apagada", "cliente_encerrado_a_forca", "uso_sem_sessao",
+                 "janela_contornada"):
         regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()),
                                                sessao if tipo == "cliente_encerrado_a_forca" else None)
     regras.conferir_fila(con, relogio(), maquina, {"instancia": "a", "seq": 1})
@@ -367,14 +404,53 @@ def test_ocorrencias_com_maquina_horario_e_aluno(prof, con, relogio, cfg, maquin
     regras.conferir_versao(con, relogio(), con.execute("SELECT * FROM maquinas").fetchone(), None)
     texto = prof.texto("/painel/ocorrencias")
     for rotulo in ("Fila do notebook alterada", "Fila do notebook apagada", "Fila do notebook trocada por outra",
-                   "Cliente encerrado à força", "Notebook em uso sem sessão aberta",
+                   "Cliente encerrado à força", "Área de trabalho usada sem sessão verificada",
+                   "Tela de identificação contornada",
                    "Máquina ativa sem versão do cliente"):
         assert rotulo in texto, rotulo
     assert "Bruno Exemplo Lima — 2º B" in texto
     assert "NB-ESC-01" in texto and "18/11/2026 08:00:00" in texto
     assert "Máquinas sem versão de cliente reconhecida" in texto
     so_fila = prof.texto("/painel/ocorrencias?tipo=fila_apagada")
-    assert "Fila do notebook apagada" in so_fila and "Cliente encerrado à força</td>" not in so_fila
+    comuns = so_fila.split("Ocorrências de adulteração</h1>")[1]
+    tabela = comuns.split("</select>")[1].split("acessos-nao-autorizados")[0]
+    assert "Fila do notebook apagada" in tabela and "Fila do notebook alterada" not in tabela
+
+
+def test_uso_indevido_fica_no_topo_separado_e_em_destaque(prof, con, relogio, cfg, maquina):
+    _com_pin(con, relogio, cfg)
+    sessao = regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "1234")
+    regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "fila_apagada", regras.Momento(relogio()))
+    for tipo in regras.TIPOS_USO_INDEVIDO:
+        regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()), sessao)
+    texto = prof.texto("/painel/ocorrencias")
+    topo, comuns = texto.split("Ocorrências de adulteração</h1>")
+    assert '<section id="uso-indevido" class="uso-indevido">' in topo and "<h1>USO INDEVIDO</h1>" in topo
+    for rotulo in ("Cliente encerrado à força", "Área de trabalho usada sem sessão verificada",
+                   "Tela de identificação contornada"):
+        assert rotulo in topo and rotulo not in comuns, rotulo
+    assert "Bruno Exemplo Lima — 2º B" in topo
+    assert "Fila do notebook apagada" in comuns and "Fila do notebook apagada" not in topo.split("<main>")[1]
+    # a faixa vermelha aparece no alto de TODAS as páginas do painel
+    for url in ("/painel/sessoes", "/painel/turmas", "/painel/ocorrencias"):
+        pagina = prof.texto(url)
+        assert 'class="uso-indevido-faixa"' in pagina, url
+        assert pagina.index("uso-indevido-faixa") < pagina.index("<main>")
+        assert "3 ocorrência(s) nos últimos 7 dias" in pagina
+
+
+def test_sem_uso_indevido_nao_ha_faixa(prof, con, relogio, maquina):
+    regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "fila_apagada", regras.Momento(relogio()))
+    assert 'class="uso-indevido-faixa"' not in prof.texto("/painel/sessoes")
+    assert "Nenhum uso indevido registrado." in prof.texto("/painel/ocorrencias")
+
+
+def test_faixa_de_uso_indevido_some_depois_de_7_dias(prof, con, relogio, maquina):
+    regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "uso_sem_sessao", regras.Momento(relogio()))
+    assert 'class="uso-indevido-faixa"' in prof.texto("/painel/sessoes")
+    relogio.avancar(days=8)
+    assert 'class="uso-indevido-faixa"' not in prof.texto("/painel/sessoes")
+    assert "Área de trabalho usada sem sessão verificada" in prof.texto("/painel/ocorrencias")  # histórico fica
 
 
 def test_ocorrencias_sao_so_leitura(prof):
@@ -550,12 +626,14 @@ def test_demo_tem_de_tudo_e_cadeia_valida(banco_demo):
     pasta, _ = banco_demo
     con = conectar(pasta / "demo.sqlite3")
     assert cadeia.verificar_tudo(con) == []
-    assert con.execute("SELECT COUNT(DISTINCT sala_chave) FROM alunos").fetchone()[0] == 6
+    salas = {r[0] for r in con.execute("SELECT DISTINCT sala FROM alunos")}
+    assert salas == {"1º DS", "2º DS", "3º DS"}  # só as turmas de Desenvolvimento de Sistemas
     assert con.execute("SELECT COUNT(*) FROM professores").fetchone()[0] == 4
     assert con.execute("SELECT COUNT(*) FROM maquinas").fetchone()[0] == 10
     assert con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] > 50
-    motivos = {r[0] for r in con.execute("SELECT motivo_suspeita FROM sessoes WHERE suspeita = 1")}
-    assert {"pin_errado", "nome_ou_sala_inexistente", "pin_errado_no_retorno"} <= motivos
+    assert con.execute("SELECT COUNT(*) FROM sessoes WHERE origem = 'provisoria' OR aluno_id IS NULL"
+                       ).fetchone()[0] == 0
+    assert len(regras.acessos_nao_autorizados(con)) >= 2
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE revisar_relogio = 1").fetchone()[0]
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE origem = 'retomada'").fetchone()[0]
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE motivo_encerramento = ?",
@@ -563,7 +641,7 @@ def test_demo_tem_de_tudo_e_cadeia_valida(banco_demo):
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE tipo_encerramento = 'sem_aviso'").fetchone()[0]
     tipos = {r[0] for r in con.execute("SELECT tipo FROM ocorrencias")}
     assert {"fila_adulterada", "fila_apagada", "fila_reiniciada", "fila_com_lacuna", "cliente_encerrado_a_forca",
-            "uso_sem_sessao", "versao_desconhecida", "versao_ausente"} <= tipos
+            "uso_sem_sessao", "janela_contornada", "versao_desconhecida", "versao_ausente"} <= tipos
     con.close()
 
 
@@ -576,7 +654,8 @@ def test_painel_no_banco_demo(banco_demo):
     texto = nav.entrar("adm", SENHA_ADM_DEMO).get_data(as_text=True)
     assert "BANCO DE DEMONSTRAÇÃO" in texto
     assert "indício de PIN compartilhado" in texto
-    for url in ("/painel/ocorrencias", "/painel/turmas?sala=2A", "/painel/professores", "/painel/maquinas",
+    assert "USO INDEVIDO" in texto
+    for url in ("/painel/ocorrencias", "/painel/turmas?sala=2DS", "/painel/professores", "/painel/maquinas",
                 "/painel/uso-sem-registro", "/painel/importar"):
         assert nav.abrir(url).status_code == 200, url
     prof = Navegador(app)

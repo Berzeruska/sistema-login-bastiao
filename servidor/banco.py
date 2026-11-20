@@ -110,11 +110,13 @@ CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
 -- a verificação confere se esta tabela bate com a cadeia.
 CREATE TABLE IF NOT EXISTS sessoes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    -- NULL quando um login provisório chegou com nome/sala que não existem.
+    -- Sempre um aluno da lista desde 20/11/2026 (sem login provisório); NULL só em
+    -- dados antigos.
     aluno_id INTEGER REFERENCES alunos(id),
     maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
-    -- 'online' (conferido na hora), 'provisoria' (feito sem rede, conferido
-    -- depois) ou 'retomada' (continuação de uma sessão fechada por falta de sinal).
+    -- 'online' (conferido na hora) ou 'retomada' (continuação de uma sessão
+    -- fechada por falta de sinal). 'provisoria' não é mais criada (login só
+    -- online desde 20/11/2026); fica aceita só por compatibilidade.
     origem TEXT NOT NULL DEFAULT 'online' CHECK (origem IN ('online', 'provisoria', 'retomada')),
     sessao_anterior_id INTEGER REFERENCES sessoes(id),
     nome_digitado TEXT,

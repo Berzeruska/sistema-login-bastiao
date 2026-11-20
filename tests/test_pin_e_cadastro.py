@@ -61,8 +61,8 @@ def test_confirmacao_diferente_e_recusada(cenario):
 def test_cadastro_de_aluno_fora_da_lista_e_recusado(cenario):
     cenario.liberar()
     r = cenario.cadastrar(nome="Fulano Inexistente")
-    assert r.status_code == 401
-    assert r.json["erro"] == "dados_nao_conferem"
+    assert r.status_code == 403
+    assert r.json["erro"] == "acesso_nao_autorizado"
 
 
 def test_aceite_pin_so_recriado_depois_que_professor_apaga(com_pin):

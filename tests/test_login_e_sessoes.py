@@ -9,12 +9,12 @@ def test_aceite_aluno_da_lista_entra_e_nome_fora_e_recusado(com_pin):
     assert com_pin.sessao(r.json["sessao_id"])["saida"] is None
 
     r = com_pin.login(nome="Fulano Inexistente")
-    assert r.status_code == 401
-    assert r.json["erro"] == "dados_nao_conferem"
+    assert r.status_code == 403
+    assert r.json["erro"] == "acesso_nao_autorizado"
 
 
 def test_nome_certo_na_sala_errada_e_recusado(com_pin):
-    assert com_pin.login(sala="3º A").json["erro"] == "dados_nao_conferem"
+    assert com_pin.login(sala="3º A").json["erro"] == "acesso_nao_autorizado"
 
 
 def test_aluno_sem_pin_nao_entra(cenario):

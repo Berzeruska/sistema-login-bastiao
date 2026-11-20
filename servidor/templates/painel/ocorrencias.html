@@ -1,6 +1,31 @@
 {% extends "painel/base.html" %}
 {% block titulo %}Ocorrências{% endblock %}
 {% block conteudo %}
+<section id="uso-indevido" class="uso-indevido">
+  <h1>USO INDEVIDO</h1>
+  <p>Severidade alta: a trava foi contornada. Área de trabalho usada sem sessão verificada, cliente encerrado à força ou tela de identificação contornada.</p>
+  {% if uso_indevido %}
+  <div class="rolagem">
+  <table>
+    <thead><tr><th>Horário</th><th>O que houve</th><th>Máquina</th><th>Aluno da sessão</th><th>Detalhes</th></tr></thead>
+    <tbody>
+    {% for l in uso_indevido %}
+      <tr>
+        <td class="nowrap">{{ l.o.horario|hora }}</td>
+        <td><strong>{{ l.rotulo }}</strong></td>
+        <td class="nowrap">{{ l.o.maquina_nome }}{% if l.o.numero_fisico %} <small>(nº {{ l.o.numero_fisico }})</small>{% endif %}</td>
+        <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_sala }}{% else %}—{% endif %}</td>
+        <td class="mono">{{ l.detalhes }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="nenhum">Nenhum uso indevido registrado.</p>
+  {% endif %}
+</section>
+
 <h1>Ocorrências de adulteração</h1>
 <p class="sub">Sinais de que algo foi mexido no notebook ou no cliente. Cada linha tem máquina, horário e, se havia sessão, o aluno.</p>
 
@@ -44,6 +69,27 @@
     </tr>
   {% else %}
     <tr><td colspan="5" class="vazio">Nenhuma ocorrência.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2 id="acessos-nao-autorizados">Acessos não autorizados</h2>
+<p class="sub">Recusas de sala + nome que não estão na lista de alunos cadastrados. Não são sessões suspeitas: o notebook não foi liberado.</p>
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Hora</th><th>Sala digitada</th><th>Nome digitado</th><th>Máquina</th><th>Onde</th></tr></thead>
+  <tbody>
+  {% for r in recusas %}
+    <tr>
+      <td class="nowrap">{{ (r.horario or r.recebido_em)|hora }}</td>
+      <td>{{ r.sala_digitada or '—' }}</td>
+      <td>{{ r.nome_digitado or '—' }}</td>
+      <td class="nowrap">{{ r.maquina or '—' }}{% if r.numero_fisico %} <small>(nº {{ r.numero_fisico }})</small>{% endif %}</td>
+      <td>{{ 'primeiro acesso' if r.etapa == 'primeiro_acesso' else 'login' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="vazio">Nenhuma recusa.</td></tr>
   {% endfor %}
   </tbody>
 </table>

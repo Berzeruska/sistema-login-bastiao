@@ -66,8 +66,8 @@ button, .botao {
   background: var(--primaria); color: #fff; text-decoration: none; display: inline-block;
 }
 button.secundario, .botao.secundario { background: var(--primaria-clara); color: var(--primaria); }
-button.perigo { background: var(--alerta-fundo); color: var(--alerta); }
-button.pequeno { padding: 4px 10px; font-size: 13px; }
+button.perigo, .botao.perigo { background: var(--alerta-fundo); color: var(--alerta); }
+button.pequeno, .botao.pequeno { padding: 4px 10px; font-size: 13px; }
 form.junto { display: inline; }
 
 /* tabelas */
@@ -108,3 +108,18 @@ code.token { display: block; font-size: 17px; padding: 14px; background: #111a24
 .esticar { flex: 1; }
 .estreito { max-width: 720px; }
 .espaco-baixo { margin-bottom: 12px; }
+
+/* USO INDEVIDO: severidade alta, grande, vermelho, sempre no topo */
+.uso-indevido-faixa {
+  display: flex; gap: 18px; align-items: baseline; justify-content: center; flex-wrap: wrap;
+  background: var(--alerta); color: #fff; text-decoration: none; padding: 16px 24px;
+}
+.uso-indevido-faixa strong { font-size: 30px; letter-spacing: 1px; }
+.uso-indevido-faixa span { font-size: 18px; text-decoration: underline; }
+.uso-indevido { background: var(--alerta); color: #fff; border-radius: 10px; padding: 20px; margin-bottom: 28px; }
+.uso-indevido h1 { font-size: 34px; letter-spacing: 1px; margin-bottom: 6px; }
+.uso-indevido p { margin: 0 0 14px; }
+.uso-indevido table { color: var(--texto); }
+.uso-indevido .nenhum { margin: 0; font-size: 16px; }
+.confirmar { max-width: 640px; }
+.confirmar h1 { font-size: 24px; margin-bottom: 10px; }

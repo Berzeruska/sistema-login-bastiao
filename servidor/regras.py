@@ -76,12 +76,37 @@ def _bloqueado(linha, agora) -> bool:
 
 
 def dados_nao_conferem() -> ErroRegra:
-    """Resposta única para nome/sala inexistentes e PIN errado.
-
-    Mesma mensagem, mesmo código e mesmo status: quem tenta não descobre
-    se errou o nome, a sala ou o PIN.
-    """
+    """Resposta para PIN errado de um aluno cadastrado."""
     return ErroRegra("dados_nao_conferem", "Dados não conferem.", 401)
+
+
+MENSAGEM_ACESSO_NAO_AUTORIZADO = ("Acesso não autorizado: esta sala e este nome não estão na lista de alunos "
+                                  "que usam os notebooks. Confira o que digitou ou fale com o professor.")
+
+
+def recusar_acesso_nao_autorizado(con, agora, maquina, nome, sala, momento: "Momento | None" = None,
+                                  etapa: str = "login") -> ErroRegra:
+    """Sala + nome fora da lista: recusa limpa (não é sessão suspeita).
+
+    Regra geral: cadastrado = pode; não cadastrado = recusado. A recusa vai
+    para a auditoria com o que foi digitado, a máquina e a hora. Devolve o
+    erro para quem chamou lançar (depois do COMMIT).
+    """
+    nome = _limpar(nome if isinstance(nome, str) else "")[:120]
+    sala = _limpar(sala if isinstance(sala, str) else "")[:40]
+    horario = momento.horario if momento is not None else agora
+    with transacao(con):
+        registrar_auditoria(
+            con, agora, "maquina", maquina["id"] if maquina is not None else None, ACAO_ACESSO_NAO_AUTORIZADO,
+            f"maquina:{maquina['nome']}" if maquina is not None else None,
+            {"nome_digitado": nome, "sala_digitada": sala, "etapa": etapa,
+             "maquina": maquina["nome"] if maquina is not None else None,
+             "numero_fisico": maquina["numero_fisico"] if maquina is not None else None,
+             "horario": para_texto(horario)})
+    return ErroRegra("acesso_nao_autorizado", MENSAGEM_ACESSO_NAO_AUTORIZADO, 403)
+
+
+ACAO_ACESSO_NAO_AUTORIZADO = "acesso_nao_autorizado"
 
 
 # ------------------------------------------------------------ normalização
@@ -632,20 +657,21 @@ def sala_liberada(con, agora, sala_chave) -> bool:
     ).fetchone() is not None
 
 
-def cadastrar_pin(con, agora, cfg: Configuracao, nome, sala, pin, confirmacao) -> None:
+def cadastrar_pin(con, agora, cfg: Configuracao, nome, sala, pin, confirmacao, maquina=None) -> None:
     _validar_pin(pin)
     if pin != confirmacao:
         raise ErroRegra("pin_nao_confere", "Os dois PINs digitados são diferentes.")
-    # A liberação é da sala (não revela nomes), por isso vem antes.
+    # A liberação é da sala, por isso vem antes.
     if not sala_liberada(con, agora, chave_sala(sala)):
         raise ErroRegra("cadastro_nao_liberado", "O cadastro de PIN desta sala não está liberado.", 403)
-    # O hash é calculado sempre, antes de procurar o aluno: assim a resposta
-    # leva o mesmo tempo exista o nome ou não.
+    if _buscar_aluno(con, nome, sala) is None:
+        raise recusar_acesso_nao_autorizado(con, agora, maquina, nome, sala, etapa="primeiro_acesso")
+    # O hash (lento) é calculado fora da transação, para não travar o banco.
     pin_hash = seguranca.gerar_hash_pin(pin, cfg.pepper, cfg.iteracoes_pin)
     with transacao(con):
         aluno = _buscar_aluno(con, nome, sala)
-        if aluno is None:
-            raise dados_nao_conferem()
+        if aluno is None:  # apagado no meio do caminho
+            raise ErroRegra("acesso_nao_autorizado", MENSAGEM_ACESSO_NAO_AUTORIZADO, 403)
         if aluno["pin_hash"] is not None:
             raise ErroRegra("pin_ja_cadastrado",
                             "Este aluno já tem PIN. Peça ao professor para apagá-lo.", 409)
@@ -717,8 +743,39 @@ TIPOS_OCORRENCIA_DO_CLIENTE = {
     "fila_adulterada",            # a fila não decifrou (arquivo mexido)
     "fila_apagada",               # a fila sumiu do disco
     "cliente_encerrado_a_forca",  # o cliente parou sem encerrar direito
-    "uso_sem_sessao",             # notebook em uso sem sessão aberta
+    "uso_sem_sessao",             # área de trabalho usada sem sessão verificada
+    "janela_contornada",          # tela de login/bloqueio minimizada, escondida ou passada por cima
 }
+
+# Contorno da trava: severidade alta, rótulo "USO INDEVIDO" no painel.
+TIPOS_USO_INDEVIDO = ("uso_sem_sessao", "cliente_encerrado_a_forca", "janela_contornada")
+AVISO_USO_INDEVIDO = ("USO INDEVIDO registrado neste notebook: a tela de identificação foi contornada "
+                      "ou o programa foi encerrado à força. O responsável foi avisado.")
+
+
+def severidade_da_ocorrencia(tipo: str) -> str:
+    return "alta" if tipo in TIPOS_USO_INDEVIDO else "normal"
+
+
+def ocorrencias_de_uso_indevido(con, desde: datetime | None = None, limite: int = 500) -> list[sqlite3.Row]:
+    sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
+                FROM ocorrencias o
+                JOIN maquinas m ON m.id = o.maquina_id
+                LEFT JOIN alunos a ON a.id = o.aluno_id
+               WHERE o.tipo IN ({",".join("?" * len(TIPOS_USO_INDEVIDO))})"""
+    parametros: list = list(TIPOS_USO_INDEVIDO)
+    if desde is not None:
+        sql += " AND o.horario >= ?"
+        parametros.append(para_texto(desde))
+    return con.execute(sql + f" ORDER BY o.horario DESC, o.id DESC LIMIT {int(limite)}", parametros).fetchall()
+
+
+def acessos_nao_autorizados(con, limite: int = 200) -> list[dict]:
+    """Recusas de sala + nome fora da lista, da mais recente para a mais antiga."""
+    linhas = con.execute("SELECT * FROM auditoria WHERE acao = ? ORDER BY id DESC LIMIT ?",
+                         (ACAO_ACESSO_NAO_AUTORIZADO, int(limite))).fetchall()
+    return [{"id": linha["id"], "recebido_em": linha["horario"], **json.loads(linha["detalhes"] or "{}")}
+            for linha in linhas]
 
 
 def _ocorrencia(con, agora, maquina, tipo, momento: Momento, sessao_id=None, detalhes=None) -> int:
@@ -1038,50 +1095,12 @@ def login_aluno(con, agora, cfg: Configuracao, maquina, nome, sala, pin, token_s
     momento = momento or Momento(agora)
     aluno = _buscar_aluno(con, nome, sala)
     if aluno is None:
-        seguranca.gastar_tempo_como_conferencia_pin(pin, cfg.pepper, cfg.iteracoes_pin)
-        raise dados_nao_conferem()
+        raise recusar_acesso_nao_autorizado(con, agora, maquina, nome, sala, momento)
     _hash_token_sessao(token_sessao)  # valida antes de conferir o PIN
     return _conferir_pin_ao_vivo(
         con, agora, cfg, maquina, aluno, pin,
         lambda con: _abrir_sessao(con, agora, momento, maquina, aluno, "online", token_sessao),
     )
-
-
-def _pin_confere(cfg, aluno, pin) -> bool:
-    if aluno is None or aluno["pin_hash"] is None or not isinstance(pin, str) or not _PIN_VALIDO.fullmatch(pin):
-        return False
-    return seguranca.conferir_hash_pin(pin, cfg.pepper, aluno["pin_hash"])
-
-
-def login_provisorio(con, agora, cfg: Configuracao, maquina, nome, sala, pin, token_sessao,
-                     momento: Momento) -> int:
-    """Login feito sem rede, que chega depois pela fila.
-
-    O notebook já foi liberado; aqui só se registra e confere. Não há espera
-    nem contagem de erros (a tentativa já aconteceu). Se o PIN não conferir,
-    ou se nome/sala não existirem, a sessão fica marcada como suspeita, com
-    máquina e horário, e guarda o que foi digitado.
-    """
-    nome, sala = _limpar(nome)[:120], _limpar(sala)[:40]
-    aluno = _buscar_aluno(con, nome, sala)
-    if aluno is None:
-        seguranca.gastar_tempo_como_conferencia_pin(str(pin), cfg.pepper, cfg.iteracoes_pin)
-        motivo = "nome_ou_sala_inexistente"
-    elif aluno["pin_hash"] is None:
-        motivo = "aluno_sem_pin"
-    else:
-        motivo = None if _pin_confere(cfg, aluno, pin) else "pin_errado"
-    with transacao(con):
-        sessao_id = _abrir_sessao(con, agora, momento, maquina, aluno, "provisoria", token_sessao,
-                                  nome_digitado=nome, sala_digitada=sala)
-        if motivo:
-            _marcar_suspeita(con, sessao_id, para_texto(momento.horario), motivo,
-                             {"maquina": maquina["nome"]})
-        if motivo == "pin_errado":
-            registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado_provisorio",
-                                _alvo_tentativa(aluno, maquina),
-                                {"maquina": maquina["nome"], "sessao_id": sessao_id})
-    return sessao_id
 
 
 def _sessao_da_maquina(con, maquina, sessao_id) -> sqlite3.Row:
@@ -1122,29 +1141,16 @@ def encerrar_sessao(con, agora, maquina, sessao_id, momento: Momento | None = No
         _conferir_relogio(con, sessao["id"], momento)
 
 
-def confirmar_pin(con, agora, cfg: Configuracao, maquina, sessao_id, pin, provisorio=False,
-                  momento: Momento | None = None) -> None:
+def confirmar_pin(con, agora, cfg: Configuracao, maquina, sessao_id, pin) -> None:
     """PIN pedido de novo depois que a tela apagou.
 
-    Com rede (provisorio=False): conferido na hora, com a regra de espera;
-    a sessão precisa estar aberta. Sem rede, o notebook já liberou e manda o
-    PIN depois pela fila (provisorio=True): se não conferir, a sessão é
-    marcada como suspeita.
+    Sempre conferido na hora (não há conferência "depois"), com a regra de
+    espera; a sessão precisa estar aberta. Sem servidor, o notebook continua
+    bloqueado.
     """
-    momento = momento or Momento(agora)
     sessao = _sessao_da_maquina(con, maquina, sessao_id)
     aluno = con.execute("SELECT * FROM alunos WHERE id = ?", (sessao["aluno_id"],)).fetchone() \
         if sessao["aluno_id"] is not None else None
-    if provisorio:
-        if not _pin_confere(cfg, aluno, pin):
-            with transacao(con):
-                _marcar_suspeita(con, sessao_id, para_texto(momento.horario), "pin_errado_no_retorno",
-                                 {"maquina": maquina["nome"]})
-                if aluno is not None:
-                    registrar_auditoria(con, agora, "maquina", maquina["id"], "pin_errado_provisorio",
-                                        _alvo_tentativa(aluno, maquina),
-                                        {"maquina": maquina["nome"], "sessao_id": sessao_id})
-        return
     _validar_pin(pin)
     _exigir_aberta(sessao)
     if aluno is None:
@@ -1157,7 +1163,7 @@ def confirmar_pin(con, agora, cfg: Configuracao, maquina, sessao_id, pin, provis
 
 
 def retomar_sessao(con, agora, cfg: Configuracao, maquina, token_anterior, token_novo, momento: Momento,
-                   pin=None, provisorio=False) -> dict:
+                   pin=None) -> dict:
     """Retoma, com o token de sessão, uma sessão que o servidor fechou por
     falta de sinal enquanto o notebook seguia em uso (servidor ou rede fora).
 
@@ -1205,15 +1211,9 @@ def retomar_sessao(con, agora, cfg: Configuracao, maquina, token_anterior, token
     if pin is None:
         with transacao(con):
             return {"sessao_id": criar(con)}
-    if provisorio or aluno is None:
-        confere = _pin_confere(cfg, aluno, pin)
-        with transacao(con):
-            sessao_id = criar(con)
-            if not confere:
-                _marcar_suspeita(con, sessao_id, para_texto(momento.horario), "pin_errado_no_retorno",
-                                 {"maquina": maquina["nome"]})
-        return {"sessao_id": sessao_id}
     _validar_pin(pin)
+    if aluno is None:
+        raise dados_nao_conferem()
     return {"sessao_id": _conferir_pin_ao_vivo(con, agora, cfg, maquina, aluno, pin, criar)}
 
 

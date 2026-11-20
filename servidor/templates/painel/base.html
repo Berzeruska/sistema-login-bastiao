@@ -33,6 +33,12 @@
     </div>
   </div></header>
   {% endif %}
+  {% if usuario and uso_indevido_recente %}
+  <a class="uso-indevido-faixa" href="{{ url_for('painel.ocorrencias') }}#uso-indevido">
+    <strong>USO INDEVIDO</strong>
+    <span>{{ uso_indevido_recente }} ocorrência(s) nos últimos {{ dias_alerta_uso_indevido }} dias — ver detalhes</span>
+  </a>
+  {% endif %}
   <main>
     {% for categoria, mensagem in get_flashed_messages(with_categories=true) %}
       <div class="msg {{ categoria }}">{{ mensagem }}</div>
