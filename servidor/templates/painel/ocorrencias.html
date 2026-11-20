@@ -1,28 +1,38 @@
 {% extends "painel/base.html" %}
 {% block titulo %}Ocorrências{% endblock %}
 {% block conteudo %}
-<section id="uso-indevido" class="uso-indevido">
-  <h1>USO INDEVIDO</h1>
-  <p>Severidade alta: a trava foi contornada. Área de trabalho usada sem sessão verificada, cliente encerrado à força ou tela de identificação contornada.</p>
-  {% if uso_indevido %}
+<section id="burla-do-login" class="burla">
+  <h1>{{ titulo_burla }}</h1>
+  <p>A máquina foi usada por cima da tela de verificação: a tela foi empurrada para trás ou minimizada com o notebook em uso. Severidade alta.</p>
+  {% if burlas %}
   <div class="rolagem">
   <table>
-    <thead><tr><th>Horário</th><th>O que houve</th><th>Máquina</th><th>Aluno da sessão</th><th>Detalhes</th></tr></thead>
+    <thead><tr><th>Horário</th><th>O que houve</th><th>Máquina</th><th>Aluno da sessão</th><th>Detalhes</th><th>Verificado</th></tr></thead>
     <tbody>
-    {% for l in uso_indevido %}
-      <tr>
+    {% for l in burlas %}
+      <tr class="{{ 'verificado' if l.verificado_por else 'pendente' }}">
         <td class="nowrap">{{ l.o.horario|hora }}</td>
-        <td><strong>{{ l.rotulo }}</strong></td>
+        <td><strong>{{ l.rotulo }}</strong><br><span class="instrucao">{{ instrucao_burla }}</span></td>
         <td class="nowrap">{{ l.o.maquina_nome }}{% if l.o.numero_fisico %} <small>(nº {{ l.o.numero_fisico }})</small>{% endif %}</td>
         <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_sala }}{% else %}—{% endif %}</td>
         <td class="mono">{{ l.detalhes }}</td>
+        <td class="nowrap">
+          {% if l.verificado_por %}
+          <span class="selo bom">✓ verificado</span><br><small>{{ l.verificado_por }}, {{ l.o.verificado_em|hora }}</small>
+          {% else %}
+          <form class="junto" method="post" action="{{ url_for('painel.verificar_burla', ocorrencia_id=l.o.id) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="pequeno" type="submit">☐ Verificado</button>
+          </form>
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
   {% else %}
-  <p class="nenhum">Nenhum uso indevido registrado.</p>
+  <p class="nenhum">Nenhuma burla do login registrada.</p>
   {% endif %}
 </section>
 

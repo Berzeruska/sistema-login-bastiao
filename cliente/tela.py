@@ -10,7 +10,7 @@ import threading
 import tkinter as tk
 
 from . import nucleo as N
-from .trava import aplicar_trava, deve_cobrir, reforcar_trava
+from .trava import aplicar_trava, configurar_janela, deve_cobrir, deve_reforcar, reforcar_trava
 
 FUNDO = "#14365c"
 TEXTO = "#ffffff"
@@ -39,18 +39,16 @@ class App:
         self.root = tk.Tk()
         self.root.title("Bastião — identificação")
         self.root.configure(bg=FUNDO)
-        if dev:
-            self.root.geometry("900x640")
-            self.root.protocol("WM_DELETE_WINDOW", self._fechar_dev)
-        else:
-            aplicar_trava(self.root)  # tela cheia, por cima, sem fechar (ver trava.py)
+        # Trava (tela cheia, por cima, sem fechar) só fora do --dev; ver trava.py.
+        configurar_janela(self.root, dev, self._fechar_dev)
+        if not dev:
             self.root.bind("<Unmap>", self._ao_esconder)
         nucleo.janela = self.root
         self._resultados: "queue.Queue" = queue.Queue()
         self._ocupado = False
         self._manutencao = None
 
-        self._avisos = []  # um rótulo de USO INDEVIDO em cada tela que cobre o notebook
+        self._avisos = []  # um rótulo de BURLA DO LOGIN em cada tela que cobre o notebook
         self.quadros = {
             "login": self._montar_login(),
             "primeiro": self._montar_primeiro_acesso(),
@@ -173,7 +171,7 @@ class App:
                          daemon=True).start()
 
     def _voltar_para_frente(self):
-        if deve_cobrir(self.nucleo.modo):
+        if deve_reforcar(self.nucleo.modo, self.dev):
             self.root.deiconify()
             reforcar_trava(self.root)
 
@@ -209,8 +207,9 @@ class App:
     def _abrir_janela_manutencao(self):
         janela = tk.Toplevel()
         janela.title("Manutenção")
-        janela.attributes("-topmost", True)
-        janela.protocol("WM_DELETE_WINDOW", lambda: None)
+        if not self.dev:
+            janela.attributes("-topmost", True)
+            janela.protocol("WM_DELETE_WINDOW", lambda: None)
         tk.Label(janela, text="Modo manutenção (adm)", font=FONTE).pack(padx=16, pady=(12, 4))
         tk.Button(janela, text="Voltar ao login", font=FONTE_BOTAO,
                   command=lambda: self._em_segundo_plano(self.nucleo.sair_da_manutencao, depois=None)
@@ -296,7 +295,7 @@ class App:
             except queue.Empty:
                 break
             self._aplicar_modo(modo, mensagem)
-        if deve_cobrir(self.nucleo.modo) and not self.dev:
+        if deve_reforcar(self.nucleo.modo, self.dev):
             reforcar_trava(self.root)
         self.root.after(250, self._laco)
 

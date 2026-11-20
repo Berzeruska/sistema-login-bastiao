@@ -54,6 +54,7 @@ def main(argv=None, interface: Interface | None = None) -> int:
     logging.getLogger("bastiao").setLevel(logging.INFO)
 
     nucleo = montar(cfg)
+    nucleo.vigiar_burla = not args.dev  # no --dev não há trava, logo não há burla
     trabalhador = Trabalhador(nucleo)
 
     def comecar():

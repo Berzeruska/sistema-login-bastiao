@@ -387,7 +387,7 @@ def test_acesso_nao_autorizado_aparece_como_recusa_e_nao_como_sessao(prof, con, 
     recusas = texto.split('id="acessos-nao-autorizados"')[1]
     assert "Fulano Inventado" in recusas and "9Z" in recusas and "NB-ESC-01" in recusas
     assert "18/11/2026 08:00:00" in recusas
-    assert "Fulano Inventado" not in texto.split('id="acessos-nao-autorizados"')[0]  # não é USO INDEVIDO
+    assert "Fulano Inventado" not in texto.split('id="acessos-nao-autorizados"')[0]  # não é BURLA DO LOGIN
 
 
 # ======================================================== 12. ocorrências
@@ -404,8 +404,8 @@ def test_ocorrencias_com_maquina_horario_e_aluno(prof, con, relogio, cfg, maquin
     regras.conferir_versao(con, relogio(), con.execute("SELECT * FROM maquinas").fetchone(), None)
     texto = prof.texto("/painel/ocorrencias")
     for rotulo in ("Fila do notebook alterada", "Fila do notebook apagada", "Fila do notebook trocada por outra",
-                   "Cliente encerrado à força", "Área de trabalho usada sem sessão verificada",
-                   "Tela de identificação contornada",
+                   "Cliente encerrado sem aviso", "Tela de verificação empurrada para trás",
+                   "Tela de verificação minimizada ou escondida",
                    "Máquina ativa sem versão do cliente"):
         assert rotulo in texto, rotulo
     assert "Bruno Exemplo Lima — 2º B" in texto
@@ -417,40 +417,93 @@ def test_ocorrencias_com_maquina_horario_e_aluno(prof, con, relogio, cfg, maquin
     assert "Fila do notebook apagada" in tabela and "Fila do notebook alterada" not in tabela
 
 
-def test_uso_indevido_fica_no_topo_separado_e_em_destaque(prof, con, relogio, cfg, maquina):
+INSTRUCAO = "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook."
+
+
+def _burlas(con, relogio, cfg, maquina):
     _com_pin(con, relogio, cfg)
     sessao = regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "1234")
     regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "fila_apagada", regras.Momento(relogio()))
-    for tipo in regras.TIPOS_USO_INDEVIDO:
-        regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()), sessao)
+    regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "cliente_encerrado_a_forca",
+                                           regras.Momento(relogio()), sessao)
+    return [regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()), sessao)
+            for tipo in regras.TIPOS_BURLA_DO_LOGIN]
+
+
+def test_burla_do_login_fica_no_topo_separada_e_com_a_instrucao(prof, con, relogio, cfg, maquina):
+    _burlas(con, relogio, cfg, maquina)
     texto = prof.texto("/painel/ocorrencias")
+    assert "USO INDEVIDO" not in texto  # nome antigo não aparece mais
     topo, comuns = texto.split("Ocorrências de adulteração</h1>")
-    assert '<section id="uso-indevido" class="uso-indevido">' in topo and "<h1>USO INDEVIDO</h1>" in topo
-    for rotulo in ("Cliente encerrado à força", "Área de trabalho usada sem sessão verificada",
-                   "Tela de identificação contornada"):
+    assert '<section id="burla-do-login" class="burla">' in topo and "<h1>BURLA DO LOGIN</h1>" in topo
+    for rotulo in ("Tela de verificação empurrada para trás com a máquina em uso",
+                   "Tela de verificação minimizada ou escondida com a máquina em uso"):
         assert rotulo in topo and rotulo not in comuns, rotulo
-    assert "Bruno Exemplo Lima — 2º B" in topo
-    assert "Fila do notebook apagada" in comuns and "Fila do notebook apagada" not in topo.split("<main>")[1]
-    # a faixa vermelha aparece no alto de TODAS as páginas do painel
+    secao = topo.split('id="burla-do-login"')[1]
+    assert secao.count(INSTRUCAO) == 2  # a instrução em cada caso
+    assert "Bruno Exemplo Lima — 2º B" in secao
+    # "cliente encerrado à força" é comum, não vermelho
+    rotulo_forca = "Cliente encerrado sem aviso (bateria, falta de energia ou à força)"
+    assert rotulo_forca in comuns and rotulo_forca not in secao
+    assert "Fila do notebook apagada" in comuns and "Fila do notebook apagada" not in secao
+    # a faixa vermelha, com a instrução, aparece no alto de TODAS as páginas
     for url in ("/painel/sessoes", "/painel/turmas", "/painel/ocorrencias"):
         pagina = prof.texto(url)
-        assert 'class="uso-indevido-faixa"' in pagina, url
-        assert pagina.index("uso-indevido-faixa") < pagina.index("<main>")
-        assert "3 ocorrência(s) nos últimos 7 dias" in pagina
+        assert 'class="burla-faixa"' in pagina, url
+        faixa = pagina.split('class="burla-faixa"')[1].split("</a>")[0]
+        assert INSTRUCAO in faixa and "2 caso(s) ainda não verificado(s)" in faixa
+        assert pagina.index("burla-faixa") < pagina.index("<main>")
 
 
-def test_sem_uso_indevido_nao_ha_faixa(prof, con, relogio, maquina):
-    regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "fila_apagada", regras.Momento(relogio()))
-    assert 'class="uso-indevido-faixa"' not in prof.texto("/painel/sessoes")
-    assert "Nenhum uso indevido registrado." in prof.texto("/painel/ocorrencias")
+def test_sem_burla_nao_ha_faixa(prof, con, relogio, maquina):
+    for tipo in ("fila_apagada", "cliente_encerrado_a_forca"):
+        regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()))
+    assert 'class="burla-faixa"' not in prof.texto("/painel/sessoes")
+    assert "Nenhuma burla do login registrada." in prof.texto("/painel/ocorrencias")
 
 
-def test_faixa_de_uso_indevido_some_depois_de_7_dias(prof, con, relogio, maquina):
+def test_check_verificado_tira_da_faixa_e_grava_quem_e_quando(prof, con, relogio, cfg, maquina):
+    primeira, segunda = _burlas(con, relogio, cfg, maquina)
+    pagina = prof.texto("/painel/ocorrencias")
+    acao = f'action="/painel/ocorrencias/{primeira}/verificado"'
+    formulario = pagina.split(acao)[1].split("</form>")[0]
+    assert "<textarea" not in formulario and 'type="text"' not in formulario  # um clique, sem texto
+    relogio.avancar(minutes=7)
+    resposta = prof.enviar(f"/painel/ocorrencias/{primeira}/verificado").get_data(as_text=True)
+    assert "Caso marcado como verificado." in resposta
+    assert "1 caso(s) ainda não verificado(s)" in resposta
+    assert "✓ verificado" in resposta and "Maria Professora, 18/11/2026 08:07:00" in resposta
+    registro = auditoria(con, "verificar_burla_do_login")[-1]
+    assert (registro["ator_tipo"], registro["alvo"], registro["horario"]) == (
+        "professor", f"ocorrencia:{primeira}", "2026-11-18T11:07:00+00:00")
+    # marcar de novo não duplica
+    assert "já foi marcado" in prof.enviar(f"/painel/ocorrencias/{primeira}/verificado").get_data(as_text=True)
+    assert len(auditoria(con, "verificar_burla_do_login")) == 1
+    prof.enviar(f"/painel/ocorrencias/{segunda}/verificado")
+    assert 'class="burla-faixa"' not in prof.texto("/painel/sessoes")  # todos verificados: faixa some
+    assert "Tela de verificação empurrada para trás" in prof.texto("/painel/ocorrencias")  # histórico fica
+    assert cadeia.verificar_tudo(con) == []
+
+
+def test_so_burla_pode_ser_marcada_como_verificada(adm, con, relogio, maquina):
+    comum = regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "cliente_encerrado_a_forca",
+                                                   regras.Momento(relogio()))
+    assert "não encontrado" in adm.enviar(f"/painel/ocorrencias/{comum}/verificado").get_data(as_text=True)
+    assert auditoria(con, "verificar_burla_do_login") == []
+
+
+def test_verificado_pelo_adm_mostra_adm(adm, con, relogio, maquina):
+    caso = regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "janela_contornada",
+                                                  regras.Momento(relogio()))
+    texto = adm.enviar(f"/painel/ocorrencias/{caso}/verificado").get_data(as_text=True)
+    assert "Adm, 18/11/2026 08:00:00" in texto
+    assert auditoria(con, "verificar_burla_do_login")[-1]["ator_tipo"] == "adm"
+
+
+def test_faixa_nao_some_com_o_tempo_so_ao_verificar(prof, con, relogio, maquina):
     regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "uso_sem_sessao", regras.Momento(relogio()))
-    assert 'class="uso-indevido-faixa"' in prof.texto("/painel/sessoes")
-    relogio.avancar(days=8)
-    assert 'class="uso-indevido-faixa"' not in prof.texto("/painel/sessoes")
-    assert "Área de trabalho usada sem sessão verificada" in prof.texto("/painel/ocorrencias")  # histórico fica
+    relogio.avancar(days=30)
+    assert 'class="burla-faixa"' in prof.texto("/painel/sessoes")
 
 
 def test_ocorrencias_sao_so_leitura(prof):
@@ -654,7 +707,9 @@ def test_painel_no_banco_demo(banco_demo):
     texto = nav.entrar("adm", SENHA_ADM_DEMO).get_data(as_text=True)
     assert "BANCO DE DEMONSTRAÇÃO" in texto
     assert "indício de PIN compartilhado" in texto
-    assert "USO INDEVIDO" in texto
+    assert "BURLA DO LOGIN — verifique a sala" in texto
+    assert "3 caso(s) ainda não verificado(s)" in texto  # 4 casos, 1 já verificado pela prof.ana
+    assert "✓ verificado" in nav.abrir("/painel/ocorrencias").get_data(as_text=True)
     for url in ("/painel/ocorrencias", "/painel/turmas?sala=2DS", "/painel/professores", "/painel/maquinas",
                 "/painel/uso-sem-registro", "/painel/importar"):
         assert nav.abrir(url).status_code == 200, url

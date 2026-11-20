@@ -1,6 +1,6 @@
 # Especificação — Sistema de Registro de Acesso aos Notebooks
 
-Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; PIN errado 5 vezes pede espera de 30 segundos, sem bloqueio; login provisório sem rede; tela apagada pede o PIN de novo) · ajustada em 20/11/2026 (login só online: **não há login provisório**, toda sessão é verificada na entrada; só as turmas de Desenvolvimento de Sistemas usam os notebooks, e quem está fora da lista recebe "acesso não autorizado"; contorno da trava vira **USO INDEVIDO**; apagar PIN com confirmação, um aluno por vez)
+Versão validada pelo TI do Núcleo Regional · escrita em 04/11/2026 · autorizada em 18/11/2026 · ajustada em 18/11/2026 (o aluno digita sala e nome, em vez de escolher numa lista; PIN errado 5 vezes pede espera de 30 segundos, sem bloqueio; login provisório sem rede; tela apagada pede o PIN de novo) · ajustada em 20/11/2026 (login só online: **não há login provisório**, toda sessão é verificada na entrada; só as turmas de Desenvolvimento de Sistemas usam os notebooks, e quem está fora da lista recebe "acesso não autorizado"; contorno da trava vira alerta vermelho (antes "USO INDEVIDO", hoje **BURLA DO LOGIN**); apagar PIN com confirmação, um aluno por vez)
 
 ## Resumo do acordado
 
@@ -12,7 +12,7 @@ O sistema registra quem usou cada notebook, quando entrou e quando saiu. Não re
 - **Três papéis:** estudante; professor, com login próprio e senha que ele mesmo troca; adm do software, com senha mais forte, que desbloqueia a máquina e gerencia tudo.
 - **Onde ficam os dados:** cada notebook grava primeiro no próprio disco e envia ao servidor, um PC fixo da escola. Se o servidor cair, nada se perde: a sessão já verificada continua e os registros sobem quando ele volta. Só a **entrada** exige o servidor.
 - **Contra adulteração:** cada registro carrega a assinatura (hash) do anterior; mexer em um quebra a cadeia, e o servidor percebe.
-- **Tranca da tela:** a tela de login ocupa a tela inteira, fica sempre por cima e não tem botão de fechar: o notebook não é usável sem um PIN verificado. Mas a tela sozinha é **cortina, não porta**: a trava só é completa com a configuração do TI (usuário padrão restrito e, onde for possível, quiosque), com as ferramentas oficiais do Windows. O que a cortina não impede, ela denuncia: o contorno vira ocorrência de **USO INDEVIDO**.
+- **Tranca da tela:** a tela de login ocupa a tela inteira, fica sempre por cima e não tem botão de fechar: o notebook não é usável sem um PIN verificado. Mas a tela sozinha é **cortina, não porta**: a trava só é completa com a configuração do TI (usuário padrão restrito e, onde for possível, quiosque), com as ferramentas oficiais do Windows. O que a cortina não impede, ela denuncia: usar a máquina por cima da tela de verificação vira **BURLA DO LOGIN**.
 - **Painel:** sessões por aluno, sala, máquina e horário; logs do Windows (logon, logoff, desligamento) em área separada, consultável.
 - **Antes de programar:** validação do TI, autorização da direção e aviso aos alunos.
 
@@ -79,11 +79,13 @@ Registrados com máquina, horário e aluno da sessão, enviados pela fila, e mos
 
 - arquivos do cliente alterados: o notebook apresenta a cada conexão o hash dos seus arquivos, e o servidor compara com a versão oficial registrada pelo adm. Máquina ativa com hash diferente, **ou sem hash reconhecido**, fica suspeita;
 - fila do notebook alterada, apagada ou trocada (o servidor também percebe buracos na numeração dos itens);
-- tela de login ou cliente encerrados à força;
-- área de trabalho usada sem sessão verificada;
-- tela de login ou de bloqueio contornada (minimizada, escondida ou passada por cima).
+- cliente encerrado sem aviso (pode ser bateria, falta de energia ou encerramento à força: sozinho, não distingue; é ocorrência comum);
+- tela de verificação empurrada para trás com a máquina em uso;
+- tela de verificação minimizada ou escondida com a máquina em uso.
 
-Os três últimos são **contorno da trava**: severidade alta, com o rótulo **USO INDEVIDO**, destacados bem grandes, em vermelho, no topo do painel e separados das ocorrências comuns. No próximo contato com o servidor, a própria máquina mostra um aviso de USO INDEVIDO na tela de login.
+Os dois últimos são **BURLA DO LOGIN**: a máquina usada por cima da tela de verificação, detectada pelo cliente vivo. Não disparam com bateria acabando, falta de energia, desligamento normal nem com a tela do Windows bloqueada. Severidade alta: faixa vermelha no topo de todas as páginas do painel e quadro próprio, separado das ocorrências comuns. A faixa e cada caso trazem a instrução: "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook.". Cada caso tem um check **"verificado"** (um clique, sem texto): quem verificou e quando vão para a auditoria, e o caso sai da faixa, que conta só os não verificados. No próximo contato com o servidor, a própria máquina mostra o aviso de BURLA DO LOGIN na tela de login.
+
+O caminho Ctrl+Alt+Del → encerrar o cliente → usar a área de trabalho só é flagrado com segurança no módulo 4, cruzando o logon do Windows ativo sem sessão do Bastião; esse caso também vira BURLA DO LOGIN.
 
 **Desbloqueio pelo adm**
 

@@ -1,5 +1,5 @@
 """Ajustes de 20/11/2026: login só online, recusa "acesso não autorizado",
-USO INDEVIDO e trava da tela. Nenhum teste abre janela: a trava é testada
+BURLA DO LOGIN (antes "USO INDEVIDO") e trava da tela. Nenhum teste abre janela: a trava é testada
 com uma janela de mentira, e o tkinter continua bloqueado (conftest)."""
 
 import json
@@ -72,25 +72,25 @@ def test_regras_nao_tem_mais_login_provisorio():
     assert "login_provisorio" not in fonte and "login-provisorio" not in fonte
 
 
-# ====================================================== 2. USO INDEVIDO
+# ===================================================== 2. BURLA DO LOGIN
 
-@pytest.mark.parametrize("tipo", ["uso_sem_sessao", "cliente_encerrado_a_forca", "janela_contornada"])
+@pytest.mark.parametrize("tipo", ["uso_sem_sessao", "janela_contornada"])
 def test_contorno_e_severidade_alta_e_devolve_aviso_para_a_maquina(cenario, tipo):
     corpo = {"tipo": tipo, "fila": {"instancia": "f-1", "seq": 1}}
     r = cenario.nb("POST", "/api/notebook/ocorrencias", corpo)
     assert r.status_code == 201
-    assert r.json["severidade"] == "alta" and r.json["aviso"] == regras.AVISO_USO_INDEVIDO
+    assert r.json["severidade"] == "alta" and r.json["aviso"] == regras.AVISO_BURLA_DO_LOGIN
     # reenvio da fila: mesma resposta, com o aviso, sem gravar de novo
     de_novo = cenario.nb("POST", "/api/notebook/ocorrencias", corpo)
-    assert de_novo.json["duplicado"] and de_novo.json["aviso"] == regras.AVISO_USO_INDEVIDO
-    assert len(regras.ocorrencias_de_uso_indevido(cenario.con)) == 1
+    assert de_novo.json["duplicado"] and de_novo.json["aviso"] == regras.AVISO_BURLA_DO_LOGIN
+    assert len(regras.ocorrencias_de_burla(cenario.con)) == 1
 
 
-@pytest.mark.parametrize("tipo", ["fila_adulterada", "fila_apagada"])
-def test_ocorrencia_comum_nao_e_uso_indevido(cenario, tipo):
+@pytest.mark.parametrize("tipo", ["fila_adulterada", "fila_apagada", "cliente_encerrado_a_forca"])
+def test_ocorrencia_comum_nao_e_burla(cenario, tipo):
     r = cenario.nb("POST", "/api/notebook/ocorrencias", {"tipo": tipo})
     assert r.json["severidade"] == "normal" and "aviso" not in r.json
-    assert regras.ocorrencias_de_uso_indevido(cenario.con) == []
+    assert regras.ocorrencias_de_burla(cenario.con) == []
 
 
 # ================================================================ 2. trava
@@ -161,7 +161,7 @@ def test_documentos_dizem_que_nao_ha_login_provisorio_e_que_a_tela_e_cortina():
     for texto in (claude, instalacao):
         assert "cortina, não porta" in texto.lower()
         assert "quiosque" in texto.lower() and "usuário padrão" in texto.lower()
-    assert "USO INDEVIDO" in claude and "USO INDEVIDO" in instalacao
+    assert "BURLA DO LOGIN" in claude and "BURLA DO LOGIN" in instalacao
 
 
 def test_modulo_5_registra_emprestimo_so_por_contagem():

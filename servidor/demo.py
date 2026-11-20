@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import regras
-from .banco import FUSO_TELA, conectar, gravar_valor, obter_valor, transacao
+from .banco import FUSO_TELA, conectar, de_texto, gravar_valor, obter_valor, transacao
 from .configuracao import CAMINHO_PADRAO as CONFIG_PADRAO, carregar_configuracao, gerar_configuracao
 from .regras import ADM_AUTENTICADO, ErroRegra, Momento, momento_do_evento
 
@@ -250,6 +250,11 @@ def semear_demo(caminho_banco, caminho_config, agora=None, banco_real=None) -> d
             if atras in (1, 3):
                 semeador.casos_especiais(dia)
                 semeador.ocorrencias(dia)
+        # O caso de BURLA DO LOGIN mais antigo já foi verificado pela prof.ana (mostra o check).
+        mais_antigo = regras.ocorrencias_de_burla(con)[-1]
+        prof_ana = con.execute("SELECT id FROM professores WHERE usuario = 'prof.ana'").fetchone()["id"]
+        regras.verificar_burla_do_login(con, de_texto(mais_antigo["horario"]) + timedelta(minutes=20), prof_ana,
+                                        mais_antigo["id"])
         return {"adm": ("adm", SENHA_ADM),
                 "professores": [(u, SENHA_PROFESSOR, trocou) for u, _, trocou in PROFESSORES],
                 "sessoes": con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0],

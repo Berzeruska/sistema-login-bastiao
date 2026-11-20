@@ -743,31 +743,67 @@ TIPOS_OCORRENCIA_DO_CLIENTE = {
     "fila_adulterada",            # a fila não decifrou (arquivo mexido)
     "fila_apagada",               # a fila sumiu do disco
     "cliente_encerrado_a_forca",  # o cliente parou sem encerrar direito
-    "uso_sem_sessao",             # área de trabalho usada sem sessão verificada
-    "janela_contornada",          # tela de login/bloqueio minimizada, escondida ou passada por cima
+    "uso_sem_sessao",             # tela de verificação empurrada para trás com a máquina em uso
+    "janela_contornada",          # tela de verificação minimizada/escondida com a máquina em uso
 }
 
-# Contorno da trava: severidade alta, rótulo "USO INDEVIDO" no painel.
-TIPOS_USO_INDEVIDO = ("uso_sem_sessao", "cliente_encerrado_a_forca", "janela_contornada")
-AVISO_USO_INDEVIDO = ("USO INDEVIDO registrado neste notebook: a tela de identificação foi contornada "
-                      "ou o programa foi encerrado à força. O responsável foi avisado.")
+# BURLA DO LOGIN: a máquina usada por cima da tela de verificação, detectada
+# pelo cliente vivo. As chaves são as gravadas na cadeia de hash (não mudam);
+# o nome "BURLA DO LOGIN" é só o que o painel mostra.
+# "cliente_encerrado_a_forca" NÃO entra: sozinho, não distingue sabotagem de
+# bateria acabando ou queda de energia (é um encerramento sem aviso comum).
+# O caminho Ctrl+Alt+Del -> encerrar o cliente -> usar a área de trabalho só
+# é flagrado com segurança no módulo 4 (logon do Windows sem sessão).
+TIPOS_BURLA_DO_LOGIN = ("uso_sem_sessao", "janela_contornada")
+AVISO_BURLA_DO_LOGIN = ("BURLA DO LOGIN registrada neste notebook: a tela de verificação foi empurrada para trás "
+                        "ou minimizada com a máquina em uso. O responsável foi avisado.")
+ACAO_VERIFICAR_BURLA = "verificar_burla_do_login"
 
 
 def severidade_da_ocorrencia(tipo: str) -> str:
-    return "alta" if tipo in TIPOS_USO_INDEVIDO else "normal"
+    return "alta" if tipo in TIPOS_BURLA_DO_LOGIN else "normal"
 
 
-def ocorrencias_de_uso_indevido(con, desde: datetime | None = None, limite: int = 500) -> list[sqlite3.Row]:
-    sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
+def _alvo_ocorrencia(ocorrencia_id: int) -> str:
+    return f"ocorrencia:{int(ocorrencia_id)}"
+
+
+def ocorrencias_de_burla(con, so_nao_verificadas: bool = False, limite: int = 500) -> list[sqlite3.Row]:
+    """Casos de BURLA DO LOGIN, com quem verificou e quando (da auditoria)."""
+    sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala,
+                     v.horario AS verificado_em, v.ator_tipo AS verificado_por_tipo,
+                     p.nome AS verificado_por_professor
                 FROM ocorrencias o
                 JOIN maquinas m ON m.id = o.maquina_id
                 LEFT JOIN alunos a ON a.id = o.aluno_id
-               WHERE o.tipo IN ({",".join("?" * len(TIPOS_USO_INDEVIDO))})"""
-    parametros: list = list(TIPOS_USO_INDEVIDO)
-    if desde is not None:
-        sql += " AND o.horario >= ?"
-        parametros.append(para_texto(desde))
+                LEFT JOIN auditoria v ON v.acao = ? AND v.alvo = 'ocorrencia:' || o.id
+                LEFT JOIN professores p ON v.ator_tipo = 'professor' AND p.id = v.ator_id
+               WHERE o.tipo IN ({",".join("?" * len(TIPOS_BURLA_DO_LOGIN))})"""
+    if so_nao_verificadas:
+        sql += " AND v.id IS NULL"
+    parametros = [ACAO_VERIFICAR_BURLA, *TIPOS_BURLA_DO_LOGIN]
     return con.execute(sql + f" ORDER BY o.horario DESC, o.id DESC LIMIT {int(limite)}", parametros).fetchall()
+
+
+def burlas_nao_verificadas(con) -> int:
+    return len(ocorrencias_de_burla(con, so_nao_verificadas=True, limite=100_000))
+
+
+def verificar_burla_do_login(con, agora, professor_id, ocorrencia_id) -> None:
+    """Marca um caso como verificado (um clique). Grava quem e quando na
+    auditoria (cadeia de hash); o caso sai da faixa vermelha do painel.
+    `professor_id` None = o adm."""
+    with transacao(con):
+        ocorrencia = con.execute("SELECT o.*, m.nome AS maquina_nome FROM ocorrencias o "
+                                 "JOIN maquinas m ON m.id = o.maquina_id WHERE o.id = ?", (ocorrencia_id,)).fetchone()
+        if ocorrencia is None or ocorrencia["tipo"] not in TIPOS_BURLA_DO_LOGIN:
+            raise ErroRegra("burla_nao_encontrada", "Caso de BURLA DO LOGIN não encontrado.", 404)
+        if con.execute("SELECT 1 FROM auditoria WHERE acao = ? AND alvo = ?",
+                       (ACAO_VERIFICAR_BURLA, _alvo_ocorrencia(ocorrencia_id))).fetchone():
+            raise ErroRegra("burla_ja_verificada", "Este caso já foi marcado como verificado.", 409)
+        registrar_auditoria(con, agora, *_ator(professor_id), ACAO_VERIFICAR_BURLA, _alvo_ocorrencia(ocorrencia_id),
+                            {"tipo": ocorrencia["tipo"], "maquina": ocorrencia["maquina_nome"],
+                             "horario_do_caso": ocorrencia["horario"]})
 
 
 def acessos_nao_autorizados(con, limite: int = 200) -> list[dict]:

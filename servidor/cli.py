@@ -79,6 +79,9 @@ def cmd_iniciar_banco(con, args):
 
 def cmd_criar_adm(con, args):
     if regras.existe_adm(con):
+        if getattr(args, "se_nao_existir", False):
+            print("O adm já existe; nada a fazer.")
+            return
         raise ErroRegra("adm_ja_existe", "O adm já foi criado.")
     senha = pedir_senha(f"Nova senha do adm (mín. {regras.TAMANHO_MINIMO_SENHA_ADM} caracteres): ", True)
     regras.criar_adm(con, agora_utc(), senha)
@@ -223,6 +226,23 @@ def cmd_listar_pin_compartilhado(con, args):
         print(f"  - {l['nome']} ({l['sala']}) em {l['maquina']}: {para_tela(l['entrada'])} até {para_tela(l['saida'])}")
 
 
+def cmd_mostrar_endereco(con, args):
+    from .rede_interna import e_endereco_interno, endereco_nesta_rede
+    ip = args.ip or endereco_nesta_rede()
+    if not ip:
+        raise ErroRegra("sem_rede_interna", "Esta máquina não está numa rede interna (10.x, 172.16–31.x ou "
+                                            "192.168.x). Conecte-a à rede da escola e rode de novo.")
+    if not e_endereco_interno(ip):
+        raise ErroRegra("ip_publico", f"{ip} não é um endereço de rede interna. O Bastião não deve ficar "
+                                      "exposto à internet.")
+    endereco = f"http://{ip}:{args.porta}"
+    print(f"Servidor esperando os notebooks em: {endereco}")
+    print(f"  IP: {ip}   Porta: {args.porta}")
+    print(f"Painel do adm (neste PC ou na rede da escola): {endereco}/painel/")
+    print("Configurar cada notebook:")
+    print(f"  python -m cliente configurar --servidor {endereco} --maquina NB-ESC-01 --token <token da máquina>")
+
+
 def cmd_rodar(con, args):
     from .api import criar_app
     cfg = _cfg(args)
@@ -255,7 +275,13 @@ def montar_parser() -> argparse.ArgumentParser:
     sub.add_parser("medir-pin", help="mede o tempo de uma conferência de PIN").set_defaults(func=cmd_medir_pin)
 
     sub.add_parser("iniciar-banco", help="cria o banco e as tabelas").set_defaults(func=cmd_iniciar_banco)
-    sub.add_parser("criar-adm", help="cria o adm do software").set_defaults(func=cmd_criar_adm)
+    p = sub.add_parser("criar-adm", help="cria o adm do software")
+    p.add_argument("--se-nao-existir", action="store_true", help="se o adm já existe, não faz nada (instalador)")
+    p.set_defaults(func=cmd_criar_adm)
+    p = sub.add_parser("mostrar-endereco", help="mostra o endereço que os notebooks devem usar")
+    p.add_argument("--porta", type=int, default=8080)
+    p.add_argument("--ip", help="usa este IP em vez de descobrir sozinho")
+    p.set_defaults(func=cmd_mostrar_endereco)
     sub.add_parser("trocar-senha-adm", help="troca a senha do adm").set_defaults(func=cmd_trocar_senha_adm)
 
     p = sub.add_parser("criar-professor", help="cria um professor (pede a senha do adm)")
@@ -323,9 +349,9 @@ def montar_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = montar_parser().parse_args(argv)
-    if args.comando == "semear-demo":
+    if args.comando in ("semear-demo", "mostrar-endereco"):  # não abrem o banco
         try:
-            return cmd_semear_demo(_ConexaoNula(), args) or 0
+            return args.func(_ConexaoNula(), args) or 0
         except (ErroRegra, ErroConfiguracao) as erro:
             print(f"Erro: {getattr(erro, 'mensagem', erro)}", file=sys.stderr)
             return 1

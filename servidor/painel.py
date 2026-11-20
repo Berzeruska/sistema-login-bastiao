@@ -33,9 +33,10 @@ ROTULOS_OCORRENCIA = {
     "fila_apagada": "Fila do notebook apagada",
     "fila_reiniciada": "Fila do notebook trocada por outra",
     "fila_com_lacuna": "Itens da fila faltando",
-    "cliente_encerrado_a_forca": "Cliente encerrado à força",
-    "uso_sem_sessao": "Área de trabalho usada sem sessão verificada",
-    "janela_contornada": "Tela de identificação contornada",
+    # Chaves = tipos gravados na cadeia de hash (não mudam); só o texto mostrado muda.
+    "cliente_encerrado_a_forca": "Cliente encerrado sem aviso (bateria, falta de energia ou à força)",
+    "uso_sem_sessao": "Tela de verificação empurrada para trás com a máquina em uso",
+    "janela_contornada": "Tela de verificação minimizada ou escondida com a máquina em uso",
     "versao_desconhecida": "Cliente com versão não reconhecida",
     "versao_ausente": "Máquina ativa sem versão do cliente",
 }
@@ -44,7 +45,8 @@ ROTULOS_SUSPEITA = {
     "retomada_de_sessao_suspeita": "Retomada de uma sessão suspeita",
 }
 
-DIAS_ALERTA_USO_INDEVIDO = 7
+TITULO_BURLA = "BURLA DO LOGIN"
+INSTRUCAO_BURLA = "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook."
 
 NOMES_TURNO = {"manha": "Manhã", "tarde": "Tarde", "noite": "Noite"}
 
@@ -147,10 +149,6 @@ def cabecalhos_de_seguranca(resposta):
     return resposta
 
 
-def uso_indevido_recente() -> int:
-    """Quantas ocorrências de USO INDEVIDO nos últimos 7 dias (faixa vermelha no topo)."""
-    desde = agora() - timedelta(days=DIAS_ALERTA_USO_INDEVIDO)
-    return len(regras.ocorrencias_de_uso_indevido(banco(), desde))
 
 
 @painel.app_context_processor
@@ -158,8 +156,9 @@ def contexto():
     usuario = getattr(g, "usuario", None)
     return {"csrf_token": csrf_token, "usuario": usuario,
             "banco_demo": obter_valor(banco(), "banco_demo") == "1",
-            "uso_indevido_recente": uso_indevido_recente() if usuario else 0,
-            "dias_alerta_uso_indevido": DIAS_ALERTA_USO_INDEVIDO}
+            # Faixa vermelha no topo: só os casos de BURLA DO LOGIN ainda não verificados.
+            "burlas_pendentes": regras.burlas_nao_verificadas(banco()) if usuario else 0,
+            "instrucao_burla": INSTRUCAO_BURLA, "titulo_burla": TITULO_BURLA}
 
 
 @painel.app_template_filter("hora")
@@ -353,26 +352,41 @@ def _linha_ocorrencia(o) -> dict:
 @painel.get("/ocorrencias")
 @exigir_login()
 def ocorrencias():
-    """USO INDEVIDO (severidade alta) fica num quadro próprio, no topo; as
+    """BURLA DO LOGIN (severidade alta) fica num quadro próprio, no topo; as
     ocorrências comuns vêm embaixo, com o filtro por tipo."""
     tipo = request.args.get("tipo", "")
-    comuns = {k: v for k, v in ROTULOS_OCORRENCIA.items() if k not in regras.TIPOS_USO_INDEVIDO}
+    comuns = {k: v for k, v in ROTULOS_OCORRENCIA.items() if k not in regras.TIPOS_BURLA_DO_LOGIN}
     sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
                FROM ocorrencias o
                JOIN maquinas m ON m.id = o.maquina_id
                LEFT JOIN alunos a ON a.id = o.aluno_id
-              WHERE o.tipo NOT IN ({",".join("?" * len(regras.TIPOS_USO_INDEVIDO))})"""
-    parametros = list(regras.TIPOS_USO_INDEVIDO)
+              WHERE o.tipo NOT IN ({",".join("?" * len(regras.TIPOS_BURLA_DO_LOGIN))})"""
+    parametros = list(regras.TIPOS_BURLA_DO_LOGIN)
     if tipo in comuns:
         sql += " AND o.tipo = ?"
         parametros.append(tipo)
     con = banco()
     linhas = [_linha_ocorrencia(o) for o in
               con.execute(sql + f" ORDER BY o.horario DESC, o.id DESC LIMIT {LIMITE_LINHAS}", parametros)]
-    uso_indevido = [_linha_ocorrencia(o) for o in regras.ocorrencias_de_uso_indevido(con, limite=LIMITE_LINHAS)]
+    burlas = []
+    for o in regras.ocorrencias_de_burla(con, limite=LIMITE_LINHAS):
+        linha = _linha_ocorrencia(o)
+        if o["verificado_em"]:
+            linha["verificado_por"] = o["verificado_por_professor"] or "Adm"
+        burlas.append(linha)
     return render_template("painel/ocorrencias.html", linhas=linhas, tipos=comuns, tipo=tipo,
-                           uso_indevido=uso_indevido, recusas=regras.acessos_nao_autorizados(con),
+                           burlas=burlas, recusas=regras.acessos_nao_autorizados(con),
                            maquinas_suspeitas=regras.maquinas_suspeitas(con))
+
+
+@painel.post("/ocorrencias/<int:ocorrencia_id>/verificado")
+@exigir_login()
+def verificar_burla(ocorrencia_id):
+    """Check "verificado": um clique, sem campo de texto. Quem e quando vão
+    para a auditoria; o caso sai da faixa vermelha."""
+    executar(regras.verificar_burla_do_login, banco(), agora(), ator_id(), ocorrencia_id,
+             sucesso="Caso marcado como verificado.")
+    return redirect(url_for("painel.ocorrencias") + "#burla-do-login")
 
 
 @painel.get("/uso-sem-registro")

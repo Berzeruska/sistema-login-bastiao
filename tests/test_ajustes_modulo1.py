@@ -59,7 +59,29 @@ def test_sem_arquivo_de_configuracao_o_servidor_nao_sobe(tmp_path, capsys):
     assert "instalar" in capsys.readouterr().err
 
 
-def test_calibracao_mira_100_ms():
+def test_calibracao_faz_a_conta_certa(monkeypatch):
+    """A conta da calibração, sem depender da carga da máquina: um relógio
+    falso diz que cada bloco de 50 mil iterações levou 25 ms (o mais rápido)."""
+    duracoes = iter([0.040, 0.025, 0.030])
+    instantes = []
+    for duracao in duracoes:
+        instantes += [0.0, duracao]
+    relogio = iter(instantes)
+    monkeypatch.setattr(configuracao.time, "perf_counter", lambda: next(relogio))
+    # 25 ms / 50 mil = 0,5 µs por iteração -> 100 ms cabem 200 mil iterações
+    assert configuracao.calibrar_iteracoes_pin(0.100) == 200_000
+
+
+def test_calibracao_nunca_fica_abaixo_do_minimo(monkeypatch):
+    relogio = iter([0.0, 10.0] * 3)  # máquina lentíssima
+    monkeypatch.setattr(configuracao.time, "perf_counter", lambda: next(relogio))
+    assert configuracao.calibrar_iteracoes_pin() == configuracao.MINIMO_ITERACOES_PIN
+
+
+def test_calibracao_real_fica_perto_de_100_ms():
+    """Medição de verdade. O limite é folgado de propósito (5x o alvo): com a
+    máquina ocupada por outros programas, o tempo varia muito, e isto não
+    pode quebrar a suíte. A conta exata está no teste acima."""
     iteracoes = configuracao.calibrar_iteracoes_pin()
     assert iteracoes >= configuracao.MINIMO_ITERACOES_PIN
     pepper = os.urandom(32)
@@ -69,8 +91,7 @@ def test_calibracao_mira_100_ms():
         inicio = time.perf_counter()
         seguranca.conferir_hash_pin("1234", pepper, guardado)
         tempos.append(time.perf_counter() - inicio)
-    # Margem larga: a máquina de teste pode estar ocupada com outras coisas.
-    assert min(tempos) < 0.150
+    assert min(tempos) < 0.5
 
 
 def test_comando_instalar(tmp_path, capsys):

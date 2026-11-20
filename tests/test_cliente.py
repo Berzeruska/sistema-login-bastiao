@@ -1,7 +1,7 @@
 """Cliente (módulo 2, ajustado em 20/11/2026): fila cifrada, login só com o
 servidor (sem login provisório), sessão que continua numa queda curta,
 retomada, espera de 30 s, tela apagada, desbloqueio do adm offline,
-detecção de adulteração e aviso de USO INDEVIDO.
+detecção de adulteração e aviso de BURLA DO LOGIN.
 
 Os testes usam o servidor de verdade (waitress, HTTP real) num banco
 temporário, e um relógio falso compartilhado pelo servidor e pelo cliente.
@@ -565,7 +565,7 @@ def test_uso_sem_sessao_vira_ocorrencia(amb):
     assert amb.ocorrencias().count("uso_sem_sessao") == 1
 
 
-def test_tela_de_bloqueio_contornada_vira_uso_indevido_com_o_aluno(amb):
+def test_tela_de_bloqueio_empurrada_para_tras_vira_burla_com_o_aluno(amb):
     entrar(amb)
     amb.plataforma.ocioso = 600
     amb.avancar(seconds=1)
@@ -589,23 +589,35 @@ def test_janela_minimizada_avisada_pela_tela_vira_ocorrencia(amb):
     assert not amb.nucleo.janela_contornada("em sessão")  # com sessão aberta a tela fica escondida mesmo
 
 
-def test_uso_indevido_mostra_aviso_na_tela_do_notebook(amb):
-    entrar(amb)
-    amb.passar_minutos(1)
-    amb.nucleo = amb.novo_nucleo()  # processo morto à força; o cliente volta
-    amb.nucleo.iniciar()
-    assert amb.nucleo.aviso_atual() == regras.AVISO_USO_INDEVIDO
-    assert "USO INDEVIDO" in amb.nucleo.aviso_atual()
+def test_burla_mostra_aviso_na_tela_do_notebook(amb):
+    amb.plataforma.primeiro_plano = False  # tela de login empurrada para trás
+    amb.plataforma.ocioso = 2              # com a máquina em uso
+    amb.avancar(seconds=1)
+    assert amb.nucleo.aviso_atual() == regras.AVISO_BURLA_DO_LOGIN
+    assert "BURLA DO LOGIN" in amb.nucleo.aviso_atual()
     eventos = []
     while not amb.nucleo.eventos.empty():
         eventos.append(amb.nucleo.eventos.get_nowait())
-    assert (N.AVISO, regras.AVISO_USO_INDEVIDO) in eventos
-    # o aviso fica até o próximo login verificado
+    assert (N.AVISO, regras.AVISO_BURLA_DO_LOGIN) in eventos
+    # o aviso fica até o próximo login verificado, mesmo se o cliente reiniciar
+    amb.nucleo.desligamento()
     amb.nucleo = amb.novo_nucleo()
     amb.nucleo.iniciar()
     assert amb.nucleo.aviso_atual()
+    amb.plataforma.primeiro_plano = True
     assert entrar(amb).ok
     assert amb.nucleo.aviso_atual() == ""
+
+
+def test_cliente_encerrado_a_forca_nao_e_burla_nem_mostra_aviso(amb):
+    entrar(amb)
+    amb.passar_minutos(1)
+    amb.nucleo = amb.novo_nucleo()  # processo morto (ou bateria acabou); o cliente volta
+    amb.nucleo.iniciar()
+    assert "cliente_encerrado_a_forca" in amb.ocorrencias()  # fica registrado, como ocorrência comum
+    assert regras.severidade_da_ocorrencia("cliente_encerrado_a_forca") == "normal"
+    assert amb.nucleo.aviso_atual() == ""
+    assert regras.ocorrencias_de_burla(amb.con) == []
 
 
 def test_ocorrencia_comum_nao_mostra_aviso(amb):

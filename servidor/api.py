@@ -18,6 +18,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from . import regras
 from .banco import abrir, agora_utc, conectar, para_texto
 from .configuracao import Configuracao
+from .rede_interna import e_endereco_interno
 from .regras import ErroRegra
 
 VALIDADE_TOKEN_PROFESSOR = 8 * 60 * 60  # segundos
@@ -49,6 +50,13 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
     @app.errorhandler(ErroRegra)
     def responder_erro(erro: ErroRegra):
         return jsonify({"erro": erro.codigo, "mensagem": erro.mensagem, **erro.extras}), erro.status
+
+    @app.before_request
+    def somente_rede_interna():
+        # Nunca atende a internet, mesmo se o firewall falhar (ver rede_interna.py).
+        if not e_endereco_interno(request.remote_addr):
+            return jsonify({"erro": "fora_da_rede_interna",
+                            "mensagem": "O Bastião só atende a rede interna da escola."}), 403
 
     @app.before_request
     def varrer_sessoes_sem_sinal():
@@ -282,7 +290,7 @@ def registrar_rotas(app: Flask) -> None:
                                                    dados.get("sessao_id"), dados.get("detalhes"))
             resposta = {"ok": True, "severidade": regras.severidade_da_ocorrencia(tipo)}
             if resposta["severidade"] == "alta":
-                resposta["aviso"] = regras.AVISO_USO_INDEVIDO  # mostrado na tela do próprio notebook
+                resposta["aviso"] = regras.AVISO_BURLA_DO_LOGIN  # mostrado na tela do próprio notebook
             return resposta
         return pela_fila(maquina, dados, executar, 201)
 

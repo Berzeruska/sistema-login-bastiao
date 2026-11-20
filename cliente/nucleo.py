@@ -13,9 +13,12 @@ Regras gerais:
 
 Modos: login -> sessao -> tela_apagada -> sessao ...; e manutencao (adm).
 
-Contorno da trava (área de trabalho usada sem sessão verificada, cliente
-encerrado à força, tela contornada) vira ocorrência de USO INDEVIDO. Quando
-o servidor confirma, o aviso aparece na tela do próprio notebook.
+BURLA DO LOGIN = a máquina usada por cima da tela de verificação: a tela
+empurrada para trás ou minimizada COM o notebook em uso (o cliente vivo
+detecta). Não dispara com bateria acabando, falta de energia, desligamento
+normal nem com a tela do Windows bloqueada. "Cliente encerrado à força",
+sozinho, é só uma ocorrência comum (não distingue sabotagem de bateria).
+Quando o servidor confirma a burla, o aviso aparece na tela do notebook.
 """
 
 import hashlib
@@ -39,7 +42,7 @@ from .rede import Resposta, SemRede, Servidor, TokenRecusado
 log = logging.getLogger("bastiao.cliente")
 
 LOGIN, SESSAO, TELA_APAGADA, MANUTENCAO = "login", "sessao", "tela_apagada", "manutencao"
-AVISO = "aviso"  # evento para a tela: mudou o aviso de USO INDEVIDO (não é um modo)
+AVISO = "aviso"  # evento para a tela: mudou o aviso de BURLA DO LOGIN (não é um modo)
 
 SEM_CONEXAO = "Sem conexão com o servidor — chame o responsável"
 MAQUINA_RECUSADA = "Este notebook não está autorizado no servidor — chame o responsável"
@@ -96,6 +99,10 @@ class Nucleo:
         self._ultimo_batimento: datetime | None = None
         self._ultimo_hash_adm: datetime | None = None
         self._ultimo_uso_sem_sessao: datetime | None = None
+        # False no modo --dev: janela comum, que perde a frente o tempo todo
+        # sem que isso seja burla. E durante o desligamento, nada é burla.
+        self.vigiar_burla = True
+        self._desligando = False
 
     # =============================================================== início
 
@@ -154,22 +161,22 @@ class Nucleo:
     def sessao_atual(self) -> dict | None:
         return self.arm.estado("sessao")
 
-    # ------------------------------------------------- aviso de USO INDEVIDO
+    # ----------------------------------------------- aviso de BURLA DO LOGIN
 
     def aviso_atual(self) -> str:
-        """Aviso de USO INDEVIDO confirmado pelo servidor ("" = nenhum).
+        """Aviso de BURLA DO LOGIN confirmado pelo servidor ("" = nenhum).
 
         Fica na tela de login e na de bloqueio até o próximo login verificado.
         """
-        return self.arm.estado("aviso_uso_indevido") or ""
+        return self.arm.estado("aviso_burla") or ""
 
     def _mostrar_aviso(self, texto: str) -> None:
-        self.arm.gravar_estado(aviso_uso_indevido=texto)
+        self.arm.gravar_estado(aviso_burla=texto)
         self.eventos.put((AVISO, texto))
 
     def _limpar_aviso(self) -> None:
         if self.aviso_atual():
-            self.arm.gravar_estado(aviso_uso_indevido=None)
+            self.arm.gravar_estado(aviso_burla=None)
             self.eventos.put((AVISO, ""))
 
     def _rede_liberada(self) -> bool:
@@ -493,10 +500,18 @@ class Nucleo:
         self._enfileirar_ocorrencia(tipo, detalhes, sessao["local"] if sessao and self.modo == TELA_APAGADA else None)
         return True
 
+    def _maquina_em_uso(self) -> bool:
+        """Alguém mexe no notebook agora? (Não conta: vigia desligada no
+        --dev, desligamento em andamento, tela do Windows bloqueada.)"""
+        return (self.vigiar_burla and not self._desligando and not self.plataforma.tela_bloqueada()
+                and self.plataforma.segundos_ocioso() < OCIOSO_CONTA_COMO_USO_S)
+
     def janela_contornada(self, como: str) -> bool:
-        """A tela avisa que foi minimizada/escondida quando devia cobrir tudo."""
+        """A tela avisa que foi minimizada/escondida quando devia cobrir tudo.
+        Só é burla com a máquina em uso (ex.: o Windows esconde as janelas
+        ao desligar ou hibernar, e isso não conta)."""
         with self._trava:
-            if self.modo not in (LOGIN, TELA_APAGADA):
+            if self.modo not in (LOGIN, TELA_APAGADA) or not self._maquina_em_uso():
                 return False
             return self._registrar_contorno("janela_contornada", {"como": como})
 
@@ -504,6 +519,7 @@ class Nucleo:
 
     def desligamento(self) -> None:
         """Windows desligando ou aluno saindo: grava o encerramento normal."""
+        self._desligando = True  # a partir daqui, janela escondida não é burla
         with self._trava:
             sessao = self.sessao_atual()
             if sessao is not None:
@@ -535,13 +551,11 @@ class Nucleo:
             ):
                 self._mudar_modo(TELA_APAGADA)
 
-            if (self.modo in (LOGIN, TELA_APAGADA)
-                    and not self.plataforma.janela_em_primeiro_plano(self.janela)
-                    and self.plataforma.segundos_ocioso() < OCIOSO_CONTA_COMO_USO_S):
-                # Alguém mexe no notebook, mas a tela que deveria cobrir tudo
-                # não está na frente: na tela de login, é a área de trabalho
-                # usada sem sessão verificada; na tela de bloqueio, é a
-                # trava contornada (a sessão é de outra pessoa, que saiu).
+            if (self.modo in (LOGIN, TELA_APAGADA) and self._maquina_em_uso()
+                    and not self.plataforma.janela_em_primeiro_plano(self.janela)):
+                # Alguém usa o notebook, mas a tela de verificação foi
+                # empurrada para trás: BURLA DO LOGIN. Na tela de login, não
+                # há sessão; na de bloqueio, a sessão é de quem saiu.
                 if self.modo == LOGIN:
                     self._registrar_contorno("uso_sem_sessao", {"segundos_ocioso": self.plataforma.segundos_ocioso()})
                 else:

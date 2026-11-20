@@ -5,8 +5,12 @@ botão de fechar, ela impede o uso normal sem um PIN verificado, mas não
 resiste a quem tem permissão de administrador no Windows (Gerenciador de
 Tarefas, outro usuário...). A trava completa depende da configuração do TI:
 usuário padrão restrito e, onde for possível, modo quiosque (ver
-docs/INSTALACAO.md). O que a cortina não impede, ela denuncia: qualquer
-contorno vira ocorrência de USO INDEVIDO.
+docs/INSTALACAO.md). O que a cortina não impede, ela denuncia: usar a
+máquina por cima da tela vira BURLA DO LOGIN.
+
+No modo --dev a trava NUNCA liga: a tela abre como janela comum, que fecha,
+sem tela cheia, sem ficar por cima e sem voltar para a frente a cada 250 ms.
+Assim dá para inspecionar a tela sem risco de prender a máquina.
 
 Este arquivo não importa tkinter: recebe a janela pronta. Assim as regras
 da trava são testadas com uma janela de mentira, sem abrir nada na tela.
@@ -36,3 +40,22 @@ def deve_cobrir(modo: str) -> bool:
     """Em quais modos a tela precisa estar cobrindo o notebook."""
     from .nucleo import LOGIN, TELA_APAGADA
     return modo in (LOGIN, TELA_APAGADA)
+
+
+TAMANHO_JANELA_DEV = "900x640"
+
+
+def configurar_janela(janela, dev: bool, ao_fechar_dev) -> None:
+    """Primeira configuração da janela. Com `dev`, janela comum que fecha."""
+    if dev:
+        janela.geometry(TAMANHO_JANELA_DEV)
+        for nome, _ in ATRIBUTOS_DA_TRAVA:
+            janela.attributes(nome, False)
+        janela.protocol("WM_DELETE_WINDOW", ao_fechar_dev)
+    else:
+        aplicar_trava(janela)
+
+
+def deve_reforcar(modo: str, dev: bool) -> bool:
+    """Se a cada 250 ms a janela deve ser trazida de volta (nunca no --dev)."""
+    return not dev and deve_cobrir(modo)

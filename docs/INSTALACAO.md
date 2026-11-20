@@ -1,12 +1,48 @@
 # Instalação do servidor — guia para o TI
 
-Este guia cobre o **servidor**: o programa que recebe os registros dos notebooks e que também vai servir o painel (módulo 3). Ele roda no **PC central da escola, com Linux Mint**. A seção 8 resume o caso de um servidor Windows, se um dia for preciso.
+## O modelo: servidor e painel na máquina da operadora, só rede interna
 
-Os exemplos usam a pasta `/opt/bastiao`. Os comandos rodam **dentro dessa pasta**.
+- O **servidor** (que recebe os registros dos notebooks) e o **painel do adm** rodam juntos na **máquina da operadora**, o PC com Linux Mint na sala dos PCs.
+- Tudo fica **só na rede interna** da escola. Nada é exposto à internet, por três barreiras: o firewall só abre a porta para a rede local; o PC fica atrás do roteador da escola, sem redirecionamento de porta; e o próprio programa recusa qualquer pedido que não venha de um endereço de rede interna (10.x, 172.16–31.x, 192.168.x).
+- Os notebooks e quem abre o painel precisam estar na mesma rede da escola.
+
+## Instalação rápida: o instalador (recomendado)
+
+Baixou, instalou: o servidor fica esperando os notebooks na rede.
+
+1. Copie a pasta do programa para a máquina da operadora (pendrive ou download do repositório) e abra um terminal dentro dela.
+2. Rode:
+
+   ```
+   sudo ./instalador/instalar-servidor.sh
+   ```
+
+3. Quando ele pedir, escolha a **senha do adm** (mínimo 12 caracteres).
+4. No fim, ele mostra o **endereço e a porta** que os notebooks devem usar, por exemplo `http://192.168.1.23:8080`, e o endereço do painel (`.../painel/`).
+
+O instalador:
+
+- instala o que falta (Python 3.11 ou mais novo, venv, ufw) e baixa as bibliotecas do programa (precisa de internet **só durante a instalação**, para baixar; o servidor nunca fica aberto para a internet);
+- cria a conta de sistema `bastiao` e copia o programa para `/opt/bastiao`;
+- cria a configuração (`config/servidor.json`, com o pepper dos PINs) e o banco, e cria o adm;
+- cria o serviço `bastiao`, que roda com **waitress** e **inicia junto com o sistema**;
+- liga o firewall e abre a porta (padrão 8080) **só para a rede local**. Ele se recusa a abrir a porta para uma faixa que não seja de rede interna.
+
+Pode rodar de novo (para atualizar o programa): ele **não apaga** a configuração, o banco nem as âncoras. Outra porta: `sudo BASTIAO_PORTA=9090 ./instalador/instalar-servidor.sh`. Para ver o que ele faria sem mudar nada: `BASTIAO_SIMULAR=1 ./instalador/instalar-servidor.sh`.
+
+Depois de instalar:
+
+- **Faça já a cópia do `/opt/bastiao/config/servidor.json`** para um pendrive guardado (seção 3).
+- Para ver se está no ar: `systemctl status bastiao`. Para ver o endereço de novo: `cd /opt/bastiao && sudo -u bastiao .venv/bin/python -m servidor mostrar-endereco`.
+- Dê **IP fixo** a esta máquina (no roteador, ou em *Configurações de rede*): se o IP mudar, os notebooks deixam de achar o servidor.
+- Em *Gerenciamento de energia*, deixe "Suspender quando inativo" em **Nunca** (ver 2.5).
+- Cadastre professores, alunos e máquinas pelo painel (seção 2.7) ou pelos comandos da seção 2.4.
+
+As seções 2.1 a 2.6 abaixo descrevem, passo a passo, o que o instalador faz. Use-as só se precisar instalar à mão.
 
 ## 1. O que é preciso
 
-- O PC central ligado durante as aulas, com **IP fixo** na rede interna e 1 GB livre.
+- A máquina da operadora (Linux Mint) ligada durante as aulas, com **IP fixo** na rede interna e 1 GB livre.
 - Python 3.11 ou superior (ver 2.1).
 - A porta do sistema liberada no firewall, só para a rede interna (sugestão: TCP 8080).
 - O CSV com a lista de alunos (colunas `nome` e `sala`) e o nome e o usuário de cada professor.
@@ -131,12 +167,12 @@ Nos primeiros 3 minutos depois de ligar, o servidor não encerra sessões por fa
 
 ### 2.7 Painel
 
-No navegador de qualquer computador da rede da escola: **`http://IP-DO-PC-CENTRAL:8080/painel/`** (no próprio PC central, `http://127.0.0.1:8080/painel/`).
+No navegador de qualquer computador da rede da escola: **`http://IP-DA-MAQUINA-DA-OPERADORA:8080/painel/`** (na própria máquina da operadora, `http://127.0.0.1:8080/painel/`).
 
 - **Adm:** usuário `adm` e a senha do adm.
 - **Professores:** o usuário criado pelo adm e a senha inicial. No primeiro acesso, o painel exige trocar a senha antes de qualquer outra coisa; assim o adm não conhece a senha definitiva.
 - O login dura 8 horas. Desativar um professor, ou trocar a senha, derruba as sessões abertas dele na hora.
-- **USO INDEVIDO:** contorno da trava (área de trabalho usada sem sessão verificada, cliente encerrado à força, tela contornada) aparece numa faixa vermelha no alto de todas as páginas, enquanto houver casos nos últimos 7 dias, e num quadro próprio no topo de *Ocorrências*. Veja a seção 7.1.
+- **BURLA DO LOGIN:** a máquina usada por cima da tela de verificação. Aparece numa faixa vermelha no alto de todas as páginas, com a instrução "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook.", e num quadro próprio no topo de *Ocorrências*. Em cada caso, depois de verificar, clique em **Verificado**: quem marcou e quando ficam na auditoria, e o caso sai da faixa (que conta só os não verificados). Veja a seção 7.1.
 - **Apagar PIN:** em *Turmas e PINs*, um aluno por vez. O painel pergunta "Apagar o PIN de Fulano, 2º DS?" antes de apagar; não pede senha.
 - **Turnos do filtro de sessões:** ficam no `config/servidor.json`, campo `turnos`. O padrão é manhã 07:00–12:10, tarde 12:10–18:00, noite 18:00–23:00 (hora de Brasília). Para mudar, edite o arquivo e reinicie o serviço (`sudo systemctl restart bastiao`).
 
@@ -230,7 +266,7 @@ Senhas erradas: 5 seguidas bloqueiam aquele professor (ou o adm) por 15 minutos.
 Enquanto o `.exe` não existe, cada notebook de teste é configurado uma vez, com o token gerado no passo 2.4:
 
 ```
-python -m cliente configurar --servidor http://IP-DO-PC-CENTRAL:8080 --maquina NB-ESC-07 --token TOKEN-DA-MAQUINA
+python -m cliente configurar --servidor http://IP-DA-MAQUINA-DA-OPERADORA:8080 --maquina NB-ESC-07 --token TOKEN-DA-MAQUINA
 python -m cliente
 ```
 
@@ -246,15 +282,18 @@ Mas a tela sozinha é **cortina, não porta**: um programa não consegue se prot
 2. **Quiosque, onde for possível:** o Shell Launcher (troca a área de trabalho pelo cliente) só existe no Windows Enterprise, Education e IoT Enterprise. Nas máquinas Pro, o TI define a alternativa (políticas de grupo que bloqueiam o Gerenciador de Tarefas e a troca de usuário, por exemplo).
 3. O cliente inicia sozinho no logon dessa conta.
 
-O que a cortina não impede, ela denuncia. Viram ocorrência de **USO INDEVIDO** (severidade alta, em vermelho no topo do painel):
+O que a cortina não impede, ela denuncia. Vira **BURLA DO LOGIN** (severidade alta, em vermelho no topo do painel) quando a máquina é usada por cima da tela de verificação, e o cliente, ainda rodando, percebe:
 
-- área de trabalho usada com a tela de login fora da frente (sem sessão verificada);
-- cliente encerrado à força;
-- tela de login ou de bloqueio contornada (minimizada, escondida ou passada por cima).
+- a tela de verificação empurrada para trás com a máquina em uso;
+- a tela de verificação minimizada ou escondida com a máquina em uso.
 
-No próximo contato com o servidor, o próprio notebook mostra na tela de login um aviso de USO INDEVIDO, que fica até o próximo login conferido.
+**Não** é burla: bateria acabando, falta de energia, desligamento normal, a tela do Windows bloqueada (Win+L), a máquina parada. "Cliente encerrado sem aviso" aparece como ocorrência comum (não vermelha), porque sozinho não diferencia sabotagem de bateria ou energia.
 
-**Atenção:** "cliente encerrado à força" também aparece quando o notebook desliga sem aviso (bateria esgotada, queda de energia). O painel não tem como diferenciar sozinho; confira com o professor antes de concluir que houve contorno.
+Instrução no painel: "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook." No próximo contato com o servidor, o próprio notebook mostra o aviso na tela de login, até o próximo login conferido.
+
+**Ainda não flagrado:** Ctrl+Alt+Del → encerrar o cliente → usar a área de trabalho. Com o cliente morto, ninguém avisa. Isso só é flagrado com segurança no módulo 4, cruzando o logon do Windows ativo sem sessão do Bastião. Até lá, a defesa é o usuário padrão restrito (item 1), que não deixa o aluno encerrar o cliente.
+
+**Modo `--dev`** (`python -m cliente --dev`, só para inspecionar a tela): janela comum, que fecha, sem tela cheia e sem ficar por cima; não gera burla. Nunca use nos notebooks dos alunos.
 
 ## 8. Restaurar depois de um problema
 
