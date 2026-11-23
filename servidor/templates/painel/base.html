@@ -17,6 +17,7 @@
       <a href="{{ url_for('painel.ocorrencias') }}" class="{{ 'ativo' if atual == 'painel.ocorrencias' }}">Ocorrências</a>
       <a href="{{ url_for('painel.uso_sem_registro') }}" class="{{ 'ativo' if atual == 'painel.uso_sem_registro' }}">Uso sem registro</a>
       <a href="{{ url_for('painel.turmas') }}" class="{{ 'ativo' if atual == 'painel.turmas' }}">Turmas e PINs</a>
+      <a href="{{ url_for('painel.baixar') }}" class="{{ 'ativo' if atual == 'painel.baixar' }}">Baixar o programa</a>
       {% if usuario.tipo == 'adm' %}
       <a href="{{ url_for('painel.professores') }}" class="{{ 'ativo' if atual == 'painel.professores' }}">Professores e operadores</a>
       <a href="{{ url_for('painel.maquinas') }}" class="{{ 'ativo' if atual == 'painel.maquinas' }}">Máquinas</a>

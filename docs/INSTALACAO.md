@@ -4,13 +4,13 @@ São duas partes: **hospedar o site** (uma vez) e **baixar o `.exe` em cada note
 
 > **Antes de qualquer dado real:** autorização por escrito da escola/TI para hospedar dados de alunos, em boa parte menores, e aviso aos alunos. Até lá, use só a demonstração (seção 9).
 
-**Ainda a definir (etapa 7):** qual hospedagem, e se o repositório é público ou privado. O `.exe` ainda não foi gerado. O que depende disso está marcado com **[etapa 7]**.
+**Decidido (23/11/2026):** hospedagem num **VPS da escola/Núcleo** (nunca pessoal), com disco persistente e Caddy; repositório **privado**, com todo segredo fora dele; download do `.exe` pelo painel, com login. **Ainda falta:** o VPS e a primeira geração do `.exe` no GitHub. O que depende disso está marcado com **[etapa 7]**.
 
 ## 1. O que é preciso
 
 | Item | Requisito |
 | --- | --- |
-| Hospedagem | Linux com Python 3.11 ou superior, **disco persistente** (o banco é um arquivo SQLite) e 1 GB livre |
+| Hospedagem | VPS da escola/Núcleo, Linux com Python 3.11 ou superior, **disco persistente** (o banco é um arquivo SQLite) e 1 GB livre |
 | Endereço | Um nome (domínio) com **HTTPS** |
 | Processo | **Um só.** O limite de tentativas fica na memória dele; dois processos dobrariam o limite |
 | Notebooks | Windows, com internet. Não precisa de administrador para usar, mas o TI precisa **liberar o `.exe`** (seção 6) |
@@ -20,7 +20,7 @@ Hospedagem que apaga o disco a cada atualização não serve: o banco se perderi
 
 ## 2. Hospedar o site
 
-Os exemplos são para um servidor Linux (Ubuntu ou Debian) próprio. **[etapa 7]** ajusta para a hospedagem escolhida.
+Para um VPS Ubuntu ou Debian, com Caddy. **[etapa 7]** Ainda não executado num VPS real.
 
 ### 2.1 Programa
 
@@ -122,7 +122,7 @@ O resto é feito no painel, pelo adm (usuário `adm`):
 1. **Professores e operadores:** nome, usuário, senha inicial (mínimo 10) e papel. Cada um troca a senha no primeiro acesso.
 2. **Turmas e alunos:** *Importar alunos* (CSV) ou um a um, em *Turmas e PINs*. Confira na prévia as turmas que serão criadas.
 3. **Máquinas:** nome **e número** (o que está escrito atrás do notebook). O **token** aparece uma única vez; sem número no painel, o notebook não é configurado.
-4. **Versão oficial do cliente:** seção 6.
+4. **Programa dos notebooks:** seção 6.
 
 Os mesmos cadastros por comando: `python -m servidor criar-professor` (com `--papel operador`), `python -m servidor importar-alunos`, `python -m servidor registrar-maquina`.
 
@@ -167,7 +167,7 @@ python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl
 
 > **Aviso ao TI — fazer ANTES do piloto.** O `.exe` **não tem assinatura digital** e se comporta de um jeito que antivírus costuma estranhar: dois processos que se reabrem, janela que cobre a tela e abertura automática no logon. É o funcionamento esperado da trava. Sem a liberação, ele pode ser bloqueado, posto em quarentena ou apagado.
 
-1. **Confira o arquivo.** O SHA-256 do `.exe` tem de ser igual ao publicado junto com ele **[etapa 7]**:
+1. **Confira o arquivo.** O SHA-256 do `.exe` tem de ser igual ao mostrado no painel, em *Baixar o programa*:
 
    ```
    certutil -hashfile Bastiao.exe SHA256
@@ -177,17 +177,28 @@ python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl
 3. **SmartScreen:** libere pela política da rede. Num notebook isolado: *Propriedades → Desbloquear* no arquivo, e "Mais informações → Executar assim mesmo" na primeira abertura.
 4. **AppLocker, WDAC ou Smart App Control,** se existirem: inclua a regra para o mesmo hash. O Smart App Control (Windows 11) pode não aceitar exceção por programa; confirme nos notebooks.
 5. **Teste:** abra, feche a tela (ela deve voltar), reinicie o notebook e confira, um dia depois, se o arquivo continua lá.
-6. **Repita a cada versão:** o hash muda. Registre o novo no site, para os notebooks não ficarem suspeitos:
-
-   ```
-   python -m servidor registrar-versao-cliente --hash <sha256 do .exe> --descricao "v1 piloto"
-   ```
+6. **Repita a cada versão:** o hash muda.
 
 Assinar o `.exe` com um certificado de código resolveria a maior parte disto; é decisão da escola/TI.
 
+### 6.1 Gerar e publicar o `.exe` (quem cuida do servidor)
+
+O `.exe` é gerado e testado num Windows do **GitHub Actions** (`.github/workflows/exe.yml`), a cada envio ao repositório. **[etapa 7]** Só funciona depois do primeiro push.
+
+1. No GitHub: *Actions → exe → a execução → Artifacts → Bastiao*. Baixe e descompacte; o `Bastiao.exe.sha256` vem junto.
+2. Copie o `.exe` para o VPS e publique:
+
+   ```
+   python -m servidor publicar-cliente /caminho/Bastiao.exe --versao 1.0.0
+   ```
+
+   O comando põe o arquivo para download no painel e registra o hash como versão oficial; um notebook com outro hash fica suspeito. As versões anteriores continuam reconhecidas até todos atualizarem.
+
+O painel só entrega o arquivo se ele for exatamente o publicado: trocado no disco, é recusado.
+
 ## 7. Notebooks
 
-1. Baixe o `.exe` **[etapa 7]** e ponha numa pasta fixa, por exemplo `%LOCALAPPDATA%\Bastiao\`. Não use Downloads: é desse lugar que ele abrirá em cada logon.
+1. Entre no painel, *Baixar o programa*, e ponha numa pasta fixa, por exemplo `%LOCALAPPDATA%\Bastiao\`. Não use Downloads: é desse lugar que ele abrirá em cada logon.
 2. Abra. Na primeira vez, ele pede o **endereço do site** (`https://...`), o **número da máquina** e o **token**. O site confirma que o número é o daquele token.
 3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows. Havendo mais de um usuário, abra uma vez em cada.
 
@@ -230,6 +241,7 @@ Sem administrador, o Bastião é um **impedimento forte e um registro, não uma 
 | `python -m servidor reemitir-token --nome NB-ESC-07` | Token novo para máquina revogada |
 | `python -m servidor alterar-numero-fisico --maquina NB-ESC-07 --numero 07` | Corrigir o número |
 | `python -m servidor listar-pin-compartilhado` | Indícios de PIN compartilhado |
+| `python -m servidor registrar-versao-cliente --hash <sha256>` | Reconhecer uma versão sem publicá-la |
 | `python -m servidor medir-pin` | Tempo de uma conferência de PIN |
 
 ## 9. Demonstração (dados fictícios)

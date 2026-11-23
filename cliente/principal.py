@@ -25,7 +25,8 @@ from .interface import Interface, InterfaceTk
 from .nucleo import Nucleo, Sentinela, Trabalhador
 from .plataforma import plataforma_atual
 from .rede import Servidor
-from .vigia import SAIDA_AUTORIZADA, SAIDA_JA_ABERTA, Guarda, Processos, Vigia, comando, instancia_unica
+from .vigia import (SAIDA_AUTORIZADA, SAIDA_JA_ABERTA, Guarda, Processos, Vigia, comando, exe_de_arquivo_unico,
+                    instancia_unica)
 
 
 def montar(cfg, dev: bool = False) -> Nucleo:
@@ -108,6 +109,7 @@ def rodar_tela(args, interface: Interface) -> int:
     nucleos: list[Nucleo] = []  # ainda não existe durante a configuração
     if args.vigia_pid:
         Guarda(Processos(), args.config, args.vigia_pid,
+               pid_de_fora=os.getppid() if exe_de_arquivo_unico() else None,
                desligando=lambda: bool(nucleos) and nucleos[0].desligando()).start()
     cfg = _carregar_ou_configurar(args.config, interface, args.dev)
     if cfg is None:

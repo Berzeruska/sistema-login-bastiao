@@ -1,0 +1,63 @@
+# Testa no Linux, gera o Bastiao.exe num Windows de verdade e o testa lá.
+# O .exe sai em "Artifacts" da execução, com o SHA-256. Nenhum segredo é usado.
+name: exe
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q -p no:cacheprovider
+
+  exe:
+    needs: testes
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - run: pip install -r empacotar/requirements.txt
+      - run: pyinstaller --noconfirm --clean empacotar/Bastiao.spec
+      - name: Teste de fumaça no Windows
+        run: python empacotar/fumaca_windows.py dist/Bastiao.exe
+        env:
+          PYTHONUTF8: "1"
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist/Bastiao.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  Bastiao.exe" | Out-File -Encoding ascii dist/Bastiao.exe.sha256
+          "SHA-256 do Bastiao.exe: ``$h``" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Bastiao
+          path: |
+            dist/Bastiao.exe
+            dist/Bastiao.exe.sha256
+          if-no-files-found: error
+          retention-days: 30

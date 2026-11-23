@@ -57,7 +57,7 @@ def test_aviso_de_antivirus_e_smartscreen_antes_do_piloto():
     for trecho in ("antes do piloto", "não tem assinatura digital", "smartscreen", "antivírus", "sha256",
                    "não desative o antivírus", "a cada versão"):
         assert trecho in texto, trecho
-    assert "--hash" in secao
+    assert "SHA-256" in secao and "publicar-cliente" in secao
     assert "antivírus ou pelo smartscreen" in _liso(ESPEC)  # e é critério de aceite
 
 
@@ -177,8 +177,8 @@ def test_proxy_do_guia_combina_com_o_programa():
 
 
 def test_o_que_depende_da_etapa_7_esta_marcado():
-    assert INSTALA.count("**[etapa 7]**") >= 4
-    assert "O `.exe` ainda não foi gerado" in INSTALA
+    assert INSTALA.count("**[etapa 7]**") >= 3
+    assert "primeira geração do `.exe`" in INSTALA and "VPS da escola/Núcleo" in INSTALA
     assert "Pedir autorização antes do push" in CLAUDE_ATUAL
 
 

@@ -71,7 +71,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 ## A trava, com honestidade
 
-Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real ao ADS** é a **entrega física** dos notes pela operadora, só para as turmas de ADS; o software registra quem usou e denuncia o contorno que consegue ver.
+Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real às turmas de DS** (Desenvolvimento de Sistemas) é a **entrega física** dos notes pela operadora, só para essas turmas; o software registra quem usou e denuncia o contorno que consegue ver.
 
 - **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon**: não sobra nada rodando para avisar. A defesa nesse caso é a **entrega física pela operadora**.
 - **A trava cobre só a tela principal.** Segundo monitor e projetor ficam de fora, por ora.

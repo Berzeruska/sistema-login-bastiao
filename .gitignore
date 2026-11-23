@@ -24,3 +24,17 @@ demo/
 
 # Fotos com nomes de pessoas (guardadas fora do repositório)
 docs/referencias/
+
+# Empacotamento (o .exe sai do GitHub Actions e vai ao site por publicar-cliente)
+build/
+dist/
+*.exe
+
+# Segredos, em qualquer lugar
+.env
+.env.*
+*.pem
+*.key
+servidor.json
+cliente.json
+*.bundle

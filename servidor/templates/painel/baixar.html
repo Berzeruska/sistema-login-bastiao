@@ -1,0 +1,23 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Baixar o programa{% endblock %}
+{% block conteudo %}
+<h1>Baixar o programa dos notebooks</h1>
+{% if publicado %}
+<div class="cartao">
+  <p><strong>Versão {{ publicado.versao }}</strong> — publicada em {{ publicado.publicado_em|hora }}, {{ '%.1f'|format(publicado.tamanho / 1048576) }} MB.</p>
+  <p class="sub">SHA-256 (o TI confere antes de liberar no antivírus):</p>
+  <code class="token">{{ publicado.sha256 }}</code>
+  <p><a class="botao" href="{{ url_for('painel.baixar_exe') }}">Baixar o Bastiao.exe</a></p>
+</div>
+<div class="cartao">
+  <h2 class="sem-topo">Em cada notebook</h2>
+  <ol>
+    <li>O TI já liberou este arquivo no antivírus e no SmartScreen? Se não, fale com ele antes.</li>
+    <li>Ponha o arquivo numa pasta fixa (por exemplo <span class="mono">%LOCALAPPDATA%\Bastiao</span>). Não deixe em Downloads.</li>
+    <li>Abra. Na primeira vez, informe o endereço deste site, o número escrito atrás do notebook e o token da máquina.</li>
+  </ol>
+</div>
+{% else %}
+<div class="msg aviso">O programa ainda não foi publicado. Quem cuida do servidor usa o comando <span class="mono">publicar-cliente</span>.</div>
+{% endif %}
+{% endblock %}

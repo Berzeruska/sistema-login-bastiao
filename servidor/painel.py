@@ -10,6 +10,7 @@
 
 import hashlib
 import hmac
+import io
 import json
 import re
 import secrets
@@ -19,7 +20,7 @@ from functools import wraps
 from pathlib import Path
 
 from flask import (Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request,
-                   session, url_for)
+                   send_file, session, url_for)
 
 from . import regras
 from .banco import FUSO_TELA, de_texto, obter_valor, para_tela, para_texto
@@ -659,6 +660,25 @@ def registrar_versao():
     executar(regras.registrar_versao_cliente, banco(), agora(), ADM_AUTENTICADO, request.form.get("hash", ""),
              request.form.get("descricao") or None, sucesso="Versão oficial do cliente registrada.")
     return redirect(url_for("painel.maquinas"))
+
+
+# ============================================================ baixar o .exe
+
+@painel.get("/baixar")
+@exigir_login()
+def baixar():
+    return render_template("painel/baixar.html", publicado=regras.cliente_publicado(banco()))
+
+
+@painel.get("/baixar/Bastiao.exe")
+@exigir_login()
+def baixar_exe():
+    conteudo, ok = executar(regras.ler_cliente_publicado, banco(), current_app.config["BANCO"])
+    if not ok:
+        return redirect(url_for("painel.baixar"))
+    # Envia os mesmos bytes que acabaram de ser conferidos.
+    return sem_cache(send_file(io.BytesIO(conteudo), mimetype="application/octet-stream", as_attachment=True,
+                               download_name=regras.NOME_DO_EXE))
 
 
 # =========================================================== importar (adm)

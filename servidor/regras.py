@@ -10,6 +10,7 @@ esperando cada um terminar o seu PBKDF2 com o banco travado.
 """
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -1068,6 +1069,59 @@ def registrar_versao_cliente(con, agora, senha_adm, hash_versao: str, descricao:
         )
         registrar_auditoria(con, agora, "adm", 1, "registrar_versao_cliente", f"versao:{hash_versao[:16]}",
                             {"hash": hash_versao, "descricao": descricao})
+
+
+TAMANHO_DO_EXE = (1_000_000, 100_000_000)
+NOME_DO_EXE = "Bastiao.exe"
+
+
+def _pasta_do_exe(banco: str | Path) -> Path:
+    return Path(banco).resolve().parent / "cliente"
+
+
+def publicar_cliente(con, agora, senha_adm, banco, arquivo, versao: str) -> str:
+    """Põe um .exe para download no painel e registra o hash dele como oficial.
+    Devolve o SHA-256. As versões anteriores continuam reconhecidas."""
+    exigir_adm(con, agora, senha_adm, "publicar_cliente")
+    versao = _limpar(versao)
+    if not re.fullmatch(r"[0-9A-Za-z.-]{1,30}", versao):
+        raise ErroRegra("versao_invalida", "Informe a versão, ex.: 1.0.0")
+    try:
+        conteudo = Path(arquivo).read_bytes()
+    except OSError as erro:
+        raise ErroRegra("arquivo_ilegivel", f"Não consegui ler {arquivo}: {erro}") from erro
+    if not conteudo.startswith(b"MZ") or not TAMANHO_DO_EXE[0] <= len(conteudo) <= TAMANHO_DO_EXE[1]:
+        raise ErroRegra("nao_e_exe", f"{arquivo} não parece um programa do Windows.")
+    sha256 = hashlib.sha256(conteudo).hexdigest()
+    pasta = _pasta_do_exe(banco)
+    pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporario = pasta / (NOME_DO_EXE + ".tmp")
+    temporario.write_bytes(conteudo)
+    temporario.replace(pasta / NOME_DO_EXE)  # quem está baixando recebe um ou outro, nunca a metade
+    registrar_versao_cliente(con, agora, ADM_AUTENTICADO, sha256, f"v{versao}")
+    gravar_valor(con, "cliente_publicado", json.dumps(
+        {"versao": versao, "sha256": sha256, "tamanho": len(conteudo), "publicado_em": para_texto(agora)}))
+    with transacao(con):
+        registrar_auditoria(con, agora, "adm", 1, "publicar_cliente", f"versao:{versao}", {"sha256": sha256})
+    return sha256
+
+
+def cliente_publicado(con) -> dict | None:
+    valor = obter_valor(con, "cliente_publicado")
+    return json.loads(valor) if valor else None
+
+
+def ler_cliente_publicado(con, banco) -> bytes:
+    """O .exe, só se for exatamente o publicado (arquivo trocado no disco é recusado)."""
+    publicado = cliente_publicado(con)
+    try:
+        conteudo = (_pasta_do_exe(banco) / NOME_DO_EXE).read_bytes() if publicado else b""
+    except OSError:
+        conteudo = b""
+    if not publicado or hashlib.sha256(conteudo).hexdigest() != publicado["sha256"]:
+        raise ErroRegra("cliente_indisponivel", "O programa não está disponível ou foi alterado no servidor. "
+                                                "Publique-o de novo.", 404)
+    return conteudo
 
 
 def conferir_versao(con, agora, maquina, hash_versao: str | None) -> str:
