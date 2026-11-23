@@ -37,7 +37,7 @@ from .armazenamento import Armazenamento
 from .configuracao import ConfiguracaoCliente
 from .normalizacao import chave_aluno
 from .plataforma import Plataforma
-from .rede import Resposta, SemRede, Servidor, TokenRecusado
+from .rede import LimiteDePedidos, Resposta, SemRede, Servidor, TokenRecusado
 
 log = logging.getLogger("bastiao.cliente")
 
@@ -95,6 +95,7 @@ class Nucleo:
         self.token_recusado = False
         self._trava = threading.RLock()
         self._proxima_tentativa_rede: datetime | None = None
+        self._limite_ate: datetime | None = None  # o servidor pediu para esperar (limite de pedidos)
         self._ultimo_sinal: datetime | None = None
         self._ultimo_batimento: datetime | None = None
         self._ultimo_hash_adm: datetime | None = None
@@ -201,11 +202,19 @@ class Nucleo:
         try:
             resposta = self.servidor.pedir(metodo, caminho, corpo)
         except TokenRecusado:
+            self._limite_ate = None
             self._ficou_offline(token_recusado=True)
             raise
+        except LimiteDePedidos as erro:
+            # Há servidor, só não agora: para de insistir até o prazo dele.
+            self._ficou_online()
+            self._limite_ate = self._proxima_tentativa_rede = self.relogio() + timedelta(seconds=erro.segundos)
+            raise
         except SemRede:
+            self._limite_ate = None
             self._ficou_offline()
             raise
+        self._limite_ate = None
         self._ficou_online()
         return resposta
 
@@ -233,6 +242,10 @@ class Nucleo:
 
     def _sem_servidor(self) -> Resultado:
         """O servidor não conferiu: o notebook continua travado."""
+        if self._limite_ate is not None:
+            segundos = max(1, math.ceil((self._limite_ate - self.relogio()).total_seconds()))
+            return Resultado(False, f"Muitas tentativas. Aguarde {segundos} s e tente de novo.",
+                             segundos_espera=segundos)
         return Resultado(False, MAQUINA_RECUSADA if self.token_recusado else SEM_CONEXAO)
 
     def _resultado_de_erro(self, resposta: Resposta, chave: str) -> Resultado:
@@ -455,9 +468,13 @@ class Nucleo:
         with self._trava:
             if self.modo != LOGIN:
                 return Resultado(False, "O desbloqueio é feito na tela de login.")
+            if self._limite_ate is not None and self.relogio() < self._limite_ate:
+                return self._sem_servidor()  # o servidor mandou esperar: não é falta de rede
             if self._rede_liberada():
                 try:
                     resposta = self._pedir("POST", "/api/adm/desbloqueio-maquina", {"senha": senha})
+                except LimiteDePedidos:
+                    return self._sem_servidor()
                 except (SemRede, TokenRecusado):
                     resposta = None
                 if resposta is not None:

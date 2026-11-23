@@ -10,6 +10,7 @@ cadastro). Ele deve entrar na cópia de segurança, mas guardado separado do ban
 """
 
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -17,15 +18,22 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .limites import LIMITES_PADRAO, Limite
+
 CAMINHO_PADRAO = os.environ.get("BASTIAO_CONFIG", "config/servidor.json")
 
 ALVO_CONFERENCIA_PIN = 0.100  # segundos (~100 ms por conferência)
 
 # Turnos para o filtro do painel (hora de Brasília). A manhã vem do horário
-# da escola (docs/referencias); tarde e noite são padrões a confirmar pelo TI,
+# da escola; tarde e noite são padrões a confirmar pelo TI,
 # que pode corrigi-los no servidor.json sem mexer no código.
 TURNOS_PADRAO = {"manha": ["07:00", "12:10"], "tarde": ["12:10", "18:00"], "noite": ["18:00", "23:00"]}
 MINIMO_ITERACOES_PIN = 20_000
+
+# Quem termina o HTTPS é um proxy na frente do Bastião (Caddy, nginx ou o da
+# hospedagem). Só o que vier DELE pode dizer "o pedido chegou por https" e
+# "o IP de origem é este". Padrão: um proxy na própria máquina.
+PROXY_CONFIAVEL_PADRAO = "127.0.0.1"
 
 
 class ErroConfiguracao(Exception):
@@ -39,6 +47,14 @@ class Configuracao:
     chave_secreta: str
     arquivo_ancora: str
     turnos: dict = None  # {"manha": ["07:00", "12:10"], ...}; None = TURNOS_PADRAO
+    # True = HTTP comum, atendendo SÓ a própria máquina (127.0.0.1): demo e
+    # desenvolvimento. Falso (padrão) = só HTTPS.
+    modo_local: bool = False
+    # IP do proxy que termina o HTTPS, ou "*" quando a porta do Bastião só é
+    # alcançável pelo proxy da hospedagem.
+    proxy_confiavel: str = PROXY_CONFIAVEL_PADRAO
+    proxies: int = 1  # quantos proxies confiáveis em sequência
+    limites: dict = None  # {"maquina": Limite(30, 60), ...}; None = LIMITES_PADRAO
 
     def turnos_validos(self) -> dict:
         return self.turnos or TURNOS_PADRAO
@@ -67,7 +83,8 @@ def ancora_padrao() -> Path:
 
 
 def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int | None = None,
-                       arquivo_ancora: str | Path | None = None) -> Configuracao:
+                       arquivo_ancora: str | Path | None = None, modo_local: bool = False,
+                       proxy_confiavel: str = PROXY_CONFIAVEL_PADRAO, proxies: int = 1) -> Configuracao:
     caminho = Path(caminho)
     # Caminho absoluto: o arquivo de âncoras fica no mesmo lugar não importa
     # de que pasta o comando seja rodado (ex.: pelo agendador de tarefas).
@@ -82,6 +99,9 @@ def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int 
         "chave_secreta": secrets.token_hex(32),
         "arquivo_ancora": str(arquivo_ancora),
         "turnos": TURNOS_PADRAO,
+        "modo_local": modo_local,
+        "proxy_confiavel": _validar_proxy(proxy_confiavel),
+        "proxies": _validar_proxies(proxies),
     }
     caminho.parent.mkdir(parents=True, exist_ok=True)
     # Cria já com permissão só para o dono (no Windows, o chmod é ignorado
@@ -104,6 +124,44 @@ def _validar_turnos(turnos) -> dict:
     return turnos
 
 
+def _validar_proxy(endereco) -> str:
+    if endereco == "*":
+        return endereco
+    try:
+        if not isinstance(endereco, str):  # ip_address(5) viraria 0.0.0.5
+            raise ValueError("não é texto")
+        return str(ipaddress.ip_address(endereco))
+    except ValueError as erro:
+        raise ErroConfiguracao(f"proxy_confiavel inválido: {endereco!r} (use um IP, ou \"*\")") from erro
+
+
+def _validar_proxies(proxies) -> int:
+    if type(proxies) is not int or not 1 <= proxies <= 5:
+        raise ErroConfiguracao(f"proxies inválido: {proxies!r} (use um número de 1 a 5)")
+    return proxies
+
+
+def _validar_modo_local(valor) -> bool:
+    # Exige true/false de verdade: "false" entre aspas não pode virar True.
+    if type(valor) is not bool:
+        raise ErroConfiguracao(f"modo_local inválido: {valor!r} (use true ou false)")
+    return valor
+
+
+def _validar_limites(limites) -> dict | None:
+    """No arquivo: {"maquina": [30, 60]} = 30 pedidos a cada 60 segundos."""
+    if limites is None:
+        return None
+    if not isinstance(limites, dict):
+        raise ValueError("limites precisa ser um objeto, ex.: {\"maquina\": [30, 60]}")
+    for nome, valor in limites.items():
+        if nome not in LIMITES_PADRAO:
+            raise ValueError(f"limite desconhecido: {nome!r}")
+        if not isinstance(valor, list) or len(valor) != 2 or not all(type(n) is int and n > 0 for n in valor):
+            raise ValueError(f"limite {nome!r} inválido: use [pedidos, segundos]")
+    return {nome: Limite(*valor) for nome, valor in limites.items()}
+
+
 def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
     caminho = Path(caminho)
     if not caminho.exists():
@@ -121,6 +179,10 @@ def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
             chave_secreta=str(dados["chave_secreta"]),
             arquivo_ancora=str(dados["arquivo_ancora"]),
             turnos=_validar_turnos(dados.get("turnos", TURNOS_PADRAO)),
+            modo_local=_validar_modo_local(dados.get("modo_local", False)),
+            proxy_confiavel=_validar_proxy(dados.get("proxy_confiavel", PROXY_CONFIAVEL_PADRAO)),
+            proxies=_validar_proxies(dados.get("proxies", 1)),
+            limites=_validar_limites(dados.get("limites")),
         )
     except (ValueError, KeyError, TypeError) as erro:
         raise ErroConfiguracao(f"Arquivo de configuração {caminho} inválido: {erro}") from erro

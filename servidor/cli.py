@@ -13,7 +13,7 @@ import time
 
 from . import cadeia, regras, seguranca
 from .banco import ErroBanco, agora_utc, conectar, copiar_banco, para_tela, para_texto
-from .configuracao import (CAMINHO_PADRAO, ALVO_CONFERENCIA_PIN, ErroConfiguracao,
+from .configuracao import (CAMINHO_PADRAO, ALVO_CONFERENCIA_PIN, PROXY_CONFIAVEL_PADRAO, ErroConfiguracao,
                            carregar_configuracao, gerar_configuracao)
 from .regras import ErroRegra
 
@@ -57,7 +57,8 @@ def _medir_conferencia_pin(iteracoes: int, vezes: int = 5) -> float:
 
 def cmd_instalar(con, args):
     print("Medindo esta máquina para calibrar o PIN...")
-    cfg = gerar_configuracao(args.config, iteracoes_pin=args.iteracoes_pin, arquivo_ancora=args.arquivo_ancora)
+    cfg = gerar_configuracao(args.config, iteracoes_pin=args.iteracoes_pin, arquivo_ancora=args.arquivo_ancora,
+                             proxy_confiavel=args.proxy_confiavel, proxies=args.proxies)
     tempo = _medir_conferencia_pin(cfg.iteracoes_pin)
     print(f"Configuração criada em {os.path.abspath(args.config)}.")
     print(f"PIN: {cfg.iteracoes_pin} iterações, conferência em {tempo * 1000:.0f} ms nesta máquina.")
@@ -226,35 +227,41 @@ def cmd_listar_pin_compartilhado(con, args):
         print(f"  - {l['nome']} ({l['sala']}) em {l['maquina']}: {para_tela(l['entrada'])} até {para_tela(l['saida'])}")
 
 
-def cmd_mostrar_endereco(con, args):
-    from .rede_interna import e_endereco_interno, endereco_nesta_rede
-    ip = args.ip or endereco_nesta_rede()
-    if not ip:
-        raise ErroRegra("sem_rede_interna", "Esta máquina não está numa rede interna (10.x, 172.16–31.x ou "
-                                            "192.168.x). Conecte-a à rede da escola e rode de novo.")
-    if not e_endereco_interno(ip):
-        raise ErroRegra("ip_publico", f"{ip} não é um endereço de rede interna. O Bastião não deve ficar "
-                                      "exposto à internet.")
-    endereco = f"http://{ip}:{args.porta}"
-    print(f"Servidor esperando os notebooks em: {endereco}")
-    print(f"  IP: {ip}   Porta: {args.porta}")
-    print(f"Painel do adm (neste PC ou na rede da escola): {endereco}/painel/")
-    print("Configurar cada notebook:")
-    print(f"  python -m cliente configurar --servidor {endereco} --maquina NB-ESC-01 --token <token da máquina>")
+def opcoes_do_waitress(cfg) -> dict:
+    """Em quem o waitress acredita quando um cabeçalho diz "vim por https".
+
+    Cabeçalhos X-Forwarded-* de qualquer outro endereço são apagados antes de
+    chegar ao programa: ninguém finge HTTPS nem falsifica o IP de origem.
+    """
+    if cfg.modo_local:
+        # Sem proxy. Os cabeçalhos ficam para o programa ver e recusar o pedido
+        # (sinal de que puseram um proxy ou túnel na frente do modo local).
+        return {"clear_untrusted_proxy_headers": False}
+    return {"trusted_proxy": cfg.proxy_confiavel, "trusted_proxy_count": cfg.proxies,
+            "trusted_proxy_headers": {"x-forwarded-for", "x-forwarded-proto"},
+            "clear_untrusted_proxy_headers": True}
 
 
 def cmd_rodar(con, args):
     from .api import criar_app
     cfg = _cfg(args)
     con.close()
+    if cfg.modo_local and args.host not in ("127.0.0.1", "::1", "localhost"):
+        raise ErroRegra("modo_local", "O modo local é HTTP sem proteção: só escuta em 127.0.0.1.")
+    if args.dev and not cfg.modo_local:
+        raise ErroRegra("dev_so_local", "--dev só funciona com \"modo_local\": true na configuração.")
     app = criar_app(args.banco, cfg)
     if args.dev:
         print("Servidor de DESENVOLVIMENTO do Flask (não use na escola).")
         app.run(host=args.host, port=args.porta)
         return
     import waitress
-    print(f"Servidor no ar em http://{args.host}:{args.porta} (waitress, {args.threads} threads).")
-    waitress.serve(app, host=args.host, port=args.porta, threads=args.threads)
+    if cfg.modo_local:
+        print(f"Modo LOCAL (só esta máquina): http://{args.host}:{args.porta}/painel/")
+    else:
+        print(f"Bastião escutando em {args.host}:{args.porta} ({args.threads} threads), atrás do proxy HTTPS "
+              f"({cfg.proxy_confiavel}). Pedidos sem HTTPS são recusados.")
+    waitress.serve(app, host=args.host, port=args.porta, threads=args.threads, **opcoes_do_waitress(cfg))
 
 
 class _ConexaoNula:
@@ -271,17 +278,16 @@ def montar_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("instalar", help="gera o arquivo de configuração (uma vez, na instalação)")
     p.add_argument("--iteracoes-pin", type=int, help="pula a calibração e usa este valor")
     p.add_argument("--arquivo-ancora", help="onde gravar as âncoras (padrão: ./ancoras/ancoras.jsonl, absoluto)")
+    p.add_argument("--proxy-confiavel", default=PROXY_CONFIAVEL_PADRAO,
+                   help="IP do proxy que termina o HTTPS (padrão: %(default)s), ou * se só ele alcança a porta")
+    p.add_argument("--proxies", type=int, default=1, help="quantos proxies em sequência (padrão: 1)")
     p.set_defaults(func=cmd_instalar)
     sub.add_parser("medir-pin", help="mede o tempo de uma conferência de PIN").set_defaults(func=cmd_medir_pin)
 
     sub.add_parser("iniciar-banco", help="cria o banco e as tabelas").set_defaults(func=cmd_iniciar_banco)
     p = sub.add_parser("criar-adm", help="cria o adm do software")
-    p.add_argument("--se-nao-existir", action="store_true", help="se o adm já existe, não faz nada (instalador)")
+    p.add_argument("--se-nao-existir", action="store_true", help="se o adm já existe, não faz nada")
     p.set_defaults(func=cmd_criar_adm)
-    p = sub.add_parser("mostrar-endereco", help="mostra o endereço que os notebooks devem usar")
-    p.add_argument("--porta", type=int, default=8080)
-    p.add_argument("--ip", help="usa este IP em vez de descobrir sozinho")
-    p.set_defaults(func=cmd_mostrar_endereco)
     sub.add_parser("trocar-senha-adm", help="troca a senha do adm").set_defaults(func=cmd_trocar_senha_adm)
 
     p = sub.add_parser("criar-professor", help="cria um professor (pede a senha do adm)")
@@ -339,17 +345,17 @@ def montar_parser() -> argparse.ArgumentParser:
                    ).set_defaults(func=cmd_listar_pin_compartilhado)
 
     p = sub.add_parser("rodar", help="sobe o servidor (waitress)")
-    p.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 para aceitar a rede interna")
+    p.add_argument("--host", default="127.0.0.1", help="onde escutar (padrão: só esta máquina, atrás do proxy HTTPS)")
     p.add_argument("--porta", type=int, default=8080)
     p.add_argument("--threads", type=int, default=16)
-    p.add_argument("--dev", action="store_true", help="usa o servidor de desenvolvimento do Flask")
+    p.add_argument("--dev", action="store_true", help="usa o servidor de desenvolvimento do Flask (só no modo local)")
     p.set_defaults(func=cmd_rodar)
     return parser
 
 
 def main(argv=None) -> int:
     args = montar_parser().parse_args(argv)
-    if args.comando in ("semear-demo", "mostrar-endereco"):  # não abrem o banco
+    if args.comando == "semear-demo":  # não abre o banco
         try:
             return args.func(_ConexaoNula(), args) or 0
         except (ErroRegra, ErroConfiguracao) as erro:

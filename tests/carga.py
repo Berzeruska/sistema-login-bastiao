@@ -32,7 +32,8 @@ SENHA_ADM = "senha-do-adm-carga"
 def preparar(pasta: Path, notebooks: int, iteracoes_pin: int):
     """Cria banco, máquinas e alunos (em salas diferentes), já com PIN."""
     cfg = configuracao.Configuracao(pepper=b"c" * 32, iteracoes_pin=iteracoes_pin,
-                                    chave_secreta="carga", arquivo_ancora=str(pasta / "ancoras.jsonl"))
+                                    chave_secreta="carga", arquivo_ancora=str(pasta / "ancoras.jsonl"),
+                                    modo_local=True)
     caminho = pasta / "carga.sqlite3"
     con = conectar(caminho)
     agora = agora_utc()

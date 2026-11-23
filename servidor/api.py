@@ -8,6 +8,7 @@ Autenticação:
 """
 
 import hashlib
+import ipaddress
 from pathlib import Path
 
 from datetime import timedelta
@@ -18,7 +19,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from . import regras
 from .banco import abrir, agora_utc, conectar, para_texto
 from .configuracao import Configuracao
-from .rede_interna import e_endereco_interno
+from .limites import Limitador, chave_de_ip
 from .regras import ErroRegra
 
 VALIDADE_TOKEN_PROFESSOR = 8 * 60 * 60  # segundos
@@ -31,10 +32,12 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
     app.config["BASTIAO"] = cfg
     app.config["SECRET_KEY"] = cfg.chave_secreta
     # Cookie do painel: inacessível ao JavaScript e nunca enviado por outros sites.
-    # (Sem "Secure": o painel roda por HTTP na rede interna; com HTTPS, ligar.)
+    # Secure: o navegador só o envia por HTTPS (menos no modo local, que é HTTP).
     app.config.update(SESSION_COOKIE_NAME="bastiao_painel", SESSION_COOKIE_HTTPONLY=True,
-                      SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+                      SESSION_COOKIE_SAMESITE="Strict", SESSION_COOKIE_SECURE=not cfg.modo_local,
+                      PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
                       MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+    app.config["LIMITADOR"] = Limitador(cfg.limites)
     app.json.ensure_ascii = False
 
     con = conectar(caminho_banco)  # cria as tabelas, se faltarem
@@ -52,11 +55,24 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
         return jsonify({"erro": erro.codigo, "mensagem": erro.mensagem, **erro.extras}), erro.status
 
     @app.before_request
-    def somente_rede_interna():
-        # Nunca atende a internet, mesmo se o firewall falhar (ver rede_interna.py).
-        if not e_endereco_interno(request.remote_addr):
-            return jsonify({"erro": "fora_da_rede_interna",
-                            "mensagem": "O Bastião só atende a rede interna da escola."}), 403
+    def exigir_https():
+        # Primeira coisa de todo pedido, antes de tocar no banco. Recusa em vez
+        # de redirecionar: um PIN que já veio em HTTP já passou aberto na rede.
+        if cfg.modo_local:
+            if pedido_da_propria_maquina():
+                return None
+            return jsonify({"erro": "somente_local",
+                            "mensagem": "O modo local só atende a própria máquina."}), 403
+        if not request.is_secure:
+            return jsonify({"erro": "https_obrigatorio", "mensagem": "Use o endereço https:// do Bastião."}), 403
+        return None
+
+    @app.after_request
+    def anunciar_https(resposta):
+        if not cfg.modo_local and request.is_secure:
+            # O navegador passa a usar só HTTPS neste endereço, por um ano.
+            resposta.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        return resposta
 
     @app.before_request
     def varrer_sessoes_sem_sinal():
@@ -84,6 +100,36 @@ def agora():
 
 def cfg() -> Configuracao:
     return current_app.config["BASTIAO"]
+
+
+def pedido_da_propria_maquina() -> bool:
+    """No modo local: veio de 127.0.0.1 (ou ::1) e não passou por proxy nem túnel."""
+    if any(c in request.headers for c in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host")):
+        return False
+    try:
+        ip = ipaddress.ip_address(request.remote_addr or "")
+    except ValueError:
+        return False
+    return ip.is_loopback or bool(ip.version == 6 and ip.ipv4_mapped and ip.ipv4_mapped.is_loopback)
+
+
+def limitar(nome: str, chave: str) -> None:
+    """Recusa com 429 quem passou do limite de tentativas (ver limites.py)."""
+    espera = current_app.config["LIMITADOR"].contar(nome, chave, agora())
+    if espera:
+        raise ErroRegra("limite_de_pedidos", f"Muitas tentativas. Aguarde {espera} s e tente de novo.", 429,
+                        segundos_restantes=espera)
+
+
+def limitar_por_ip(nome: str) -> None:
+    limitar(nome, chave_de_ip(request.remote_addr))
+
+
+def limitar_aluno(dados: dict) -> None:
+    sala, nome = dados.get("sala"), dados.get("nome")
+    if isinstance(sala, str) and isinstance(nome, str):  # o resto, a regra recusa
+        chave = f"{regras.chave_sala(sala)}|{regras.chave_nome(nome)}"
+        limitar("aluno", hashlib.sha256(chave.encode()).hexdigest())  # tamanho fixo na memória
 
 
 def corpo_json() -> dict:
@@ -142,10 +188,22 @@ def maquina_autenticada():
     desconhecido, ou ausente, deixa a máquina marcada como suspeita.
     """
     if "maquina" not in g:
-        maquina = regras.maquina_pelo_token(banco(), token_do_cabecalho())
+        try:
+            maquina = regras.maquina_pelo_token(banco(), token_do_cabecalho())
+        except ErroRegra:
+            # Só o token recusado conta: um notebook válido no mesmo IP não é afetado.
+            limitar_por_ip("token_invalido_ip")
+            raise
         regras.conferir_versao(banco(), agora(), maquina, request.headers.get("X-Versao-Cliente"))
         g.maquina = maquina
     return g.maquina
+
+
+def maquina_em_login():
+    """Máquina autenticada, numa rota que confere PIN ou senha: com limite por máquina."""
+    maquina = maquina_autenticada()
+    limitar("maquina", str(maquina["id"]))
+    return maquina
 
 
 def corpo_opcional() -> dict:
@@ -181,6 +239,7 @@ def registrar_rotas(app: Flask) -> None:
 
     @app.post("/api/professor/login")
     def professor_login():
+        limitar_por_ip("painel_ip")
         dados = corpo_json()
         prof = regras.autenticar_professor(banco(), agora(), str(dados.get("usuario", "")),
                                            str(dados.get("senha", "")))
@@ -228,16 +287,18 @@ def registrar_rotas(app: Flask) -> None:
 
     @app.post("/api/notebook/cadastro-pin")
     def notebook_cadastrar_pin():
-        maquina = maquina_autenticada()
+        maquina = maquina_em_login()
         dados = corpo_json()
+        limitar_aluno(dados)
         regras.cadastrar_pin(banco(), agora(), cfg(), dados.get("nome"), dados.get("sala"),
                              dados.get("pin"), dados.get("confirmacao"), maquina)
         return jsonify({"ok": True}), 201
 
     @app.post("/api/notebook/login")
     def notebook_login():
-        maquina = maquina_autenticada()
+        maquina = maquina_em_login()
         dados = corpo_json()
+        limitar_aluno(dados)
         sessao_id = regras.login_aluno(banco(), agora(), cfg(), maquina, dados.get("nome"), dados.get("sala"),
                                        dados.get("pin"), dados.get("token_sessao"), momento(dados))
         entrada = regras._sessao(banco(), sessao_id)["entrada"]
@@ -245,7 +306,7 @@ def registrar_rotas(app: Flask) -> None:
 
     @app.post("/api/notebook/sessoes/retomar")
     def notebook_retomar():
-        maquina = maquina_autenticada()
+        maquina = maquina_em_login()
         dados = corpo_json()
         resposta = regras.retomar_sessao(banco(), agora(), cfg(), maquina, dados.get("token_sessao"),
                                          dados.get("token_novo"), momento(dados), dados.get("pin"))
@@ -274,7 +335,7 @@ def registrar_rotas(app: Flask) -> None:
     @app.post("/api/notebook/sessoes/<int:sessao_id>/confirmar-pin")
     def notebook_confirmar_pin(sessao_id):
         # Sempre ao vivo (nunca pela fila): sem servidor, o notebook fica bloqueado.
-        maquina = maquina_autenticada()
+        maquina = maquina_em_login()
         dados = corpo_json()
         regras.confirmar_pin(banco(), agora(), cfg(), maquina, sessao_id, dados.get("pin"))
         return jsonify({"ok": True})
@@ -305,7 +366,7 @@ def registrar_rotas(app: Flask) -> None:
     def adm_desbloquear_maquina():
         # Chamado pelo notebook (com o token dele) quando o adm digita a senha
         # no campo discreto da tela de login.
-        maquina = maquina_autenticada()
+        maquina = maquina_em_login()
         regras.desbloqueio_maquina_pelo_adm(banco(), agora(), maquina, str(corpo_json().get("senha", "")))
         return jsonify({"ok": True, "maquina": maquina["nome"]})
 

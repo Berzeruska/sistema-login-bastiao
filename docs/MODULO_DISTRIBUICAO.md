@@ -9,7 +9,7 @@
 - **O empréstimo é só contagem** (quantos / sala / professor). A ligação entre um aluno e um notebook específico, em caso de dano, vem do **login**: a sessão grava o token da máquina, ou seja, qual notebook o aluno usou. Não vem do empréstimo.
 - **A tela do empréstimo tem de ser à prova de leigo:** pouquíssimos campos, sem número de patrimônio, sem lista de notebooks para escolher. Botões grandes, uma decisão por vez, e o que for possível já vem sugerido (a sala e o professor da aula atual, pela grade).
 
-**Referências:** fotos em `docs/referencias/` (horários aSc, folhas de reserva, calendário, bloco de notas do PC central). Uma foto mais nítida do horário pode vir depois.
+**Referências:** fotos guardadas **fora do repositório** (trazem nomes de pessoas): `../referencias-fora-do-git/` (horários aSc, folhas de reserva, calendário, bloco de notas do PC central). Uma foto mais nítida do horário pode vir depois.
 
 ## Escopo
 

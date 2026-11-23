@@ -58,6 +58,11 @@ def banco():
     return banco_da_api()
 
 
+def limitar_por_ip(nome: str) -> None:
+    from .api import limitar_por_ip as limitar_na_api
+    limitar_na_api(nome)
+
+
 def agora():
     return current_app.config["RELOGIO"]()
 
@@ -178,6 +183,11 @@ def login():
 
     usuario = request.form.get("usuario", "").strip()
     senha = request.form.get("senha", "")
+    try:
+        limitar_por_ip("painel_ip")
+    except ErroRegra as erro:
+        flash(erro.mensagem, "erro")
+        return render_template("painel/login.html", usuario_digitado=usuario), erro.status
     try:
         if usuario.casefold() == regras.USUARIO_ADM:
             regras.autenticar_adm(banco(), agora(), senha)

@@ -14,8 +14,27 @@ class SemRede(Exception):
     """Servidor fora do alcance, lento demais ou com erro interno: tentar depois."""
 
 
+class LimiteDePedidos(SemRede):
+    """O servidor pediu para esperar (limite de tentativas na rede).
+
+    É um SemRede: nada foi processado, então o item da fila fica guardado e
+    sobe depois. Se contasse como recusa, o registro se perderia.
+    """
+
+    def __init__(self, mensagem: str, segundos: int):
+        super().__init__(mensagem)
+        self.segundos = segundos
+
+
 class TokenRecusado(Exception):
     """O servidor não aceita o token desta máquina (revogada?). A fila é mantida."""
+
+
+def _segundos(dados: dict) -> int:
+    try:
+        return min(300, max(1, int(dados.get("segundos_restantes", 60))))
+    except (TypeError, ValueError):
+        return 60
 
 
 @dataclass
@@ -55,6 +74,8 @@ class Servidor:
                 raise SemRede(f"erro {erro.code} no servidor") from erro
             if erro.code == 401 and dados.get("erro") in ("token_ausente", "token_invalido", "maquina_revogada"):
                 raise TokenRecusado(dados.get("mensagem", "token recusado")) from erro
+            if erro.code == 429 and dados.get("erro") == "limite_de_pedidos":
+                raise LimiteDePedidos(dados.get("mensagem", ""), _segundos(dados)) from erro
             return Resposta(erro.code, dados)
         except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as erro:
             raise SemRede(str(erro)) from erro

@@ -1,44 +1,8 @@
 # Instalação do servidor — guia para o TI
 
-## O modelo: servidor e painel na máquina da operadora, só rede interna
-
-- O **servidor** (que recebe os registros dos notebooks) e o **painel do adm** rodam juntos na **máquina da operadora**, o PC com Linux Mint na sala dos PCs.
-- Tudo fica **só na rede interna** da escola. Nada é exposto à internet, por três barreiras: o firewall só abre a porta para a rede local; o PC fica atrás do roteador da escola, sem redirecionamento de porta; e o próprio programa recusa qualquer pedido que não venha de um endereço de rede interna (10.x, 172.16–31.x, 192.168.x).
-- Os notebooks e quem abre o painel precisam estar na mesma rede da escola.
-
-## Instalação rápida: o instalador (recomendado)
-
-Baixou, instalou: o servidor fica esperando os notebooks na rede.
-
-1. Copie a pasta do programa para a máquina da operadora (pendrive ou download do repositório) e abra um terminal dentro dela.
-2. Rode:
-
-   ```
-   sudo ./instalador/instalar-servidor.sh
-   ```
-
-3. Quando ele pedir, escolha a **senha do adm** (mínimo 12 caracteres).
-4. No fim, ele mostra o **endereço e a porta** que os notebooks devem usar, por exemplo `http://192.168.1.23:8080`, e o endereço do painel (`.../painel/`).
-
-O instalador:
-
-- instala o que falta (Python 3.11 ou mais novo, venv, ufw) e baixa as bibliotecas do programa (precisa de internet **só durante a instalação**, para baixar; o servidor nunca fica aberto para a internet);
-- cria a conta de sistema `bastiao` e copia o programa para `/opt/bastiao`;
-- cria a configuração (`config/servidor.json`, com o pepper dos PINs) e o banco, e cria o adm;
-- cria o serviço `bastiao`, que roda com **waitress** e **inicia junto com o sistema**;
-- liga o firewall e abre a porta (padrão 8080) **só para a rede local**. Ele se recusa a abrir a porta para uma faixa que não seja de rede interna.
-
-Pode rodar de novo (para atualizar o programa): ele **não apaga** a configuração, o banco nem as âncoras. Outra porta: `sudo BASTIAO_PORTA=9090 ./instalador/instalar-servidor.sh`. Para ver o que ele faria sem mudar nada: `BASTIAO_SIMULAR=1 ./instalador/instalar-servidor.sh`.
-
-Depois de instalar:
-
-- **Faça já a cópia do `/opt/bastiao/config/servidor.json`** para um pendrive guardado (seção 3).
-- Para ver se está no ar: `systemctl status bastiao`. Para ver o endereço de novo: `cd /opt/bastiao && sudo -u bastiao .venv/bin/python -m servidor mostrar-endereco`.
-- Dê **IP fixo** a esta máquina (no roteador, ou em *Configurações de rede*): se o IP mudar, os notebooks deixam de achar o servidor.
-- Em *Gerenciamento de energia*, deixe "Suspender quando inativo" em **Nunca** (ver 2.5).
-- Cadastre professores, alunos e máquinas pelo painel (seção 2.7) ou pelos comandos da seção 2.4.
-
-As seções 2.1 a 2.6 abaixo descrevem, passo a passo, o que o instalador faz. Use-as só se precisar instalar à mão.
+> **Guia em transição (23/11/2026).** O servidor deixou de ser instalado na rede da escola: agora é hospedado num site, em HTTPS (`docs/ARQUITETURA_ONLINE.md`). As seções abaixo ainda descrevem o modelo antigo e serão reescritas na etapa 6. **Não instale por elas:** por `http://IP:8080`, o servidor novo recusa todo pedido ("https_obrigatorio").
+>
+> O que já vale: o Bastião escuta só em `127.0.0.1` e um proxy na frente dele (Caddy, nginx ou o da hospedagem) cuida do HTTPS. No `config/servidor.json`, `proxy_confiavel` é o IP desse proxy e `limites` ajusta o limite de tentativas. Rode **um** processo só: o limite fica na memória dele.
 
 ## 1. O que é preciso
 

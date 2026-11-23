@@ -65,7 +65,8 @@ def relogio():
 @pytest.fixture
 def cfg(tmp_path):
     return Configuracao(pepper=b"p" * 32, iteracoes_pin=1_000, chave_secreta="chave-de-teste",
-                        arquivo_ancora=str(tmp_path / "ancoras.jsonl"))
+                        arquivo_ancora=str(tmp_path / "ancoras.jsonl"),
+                        modo_local=True)  # HTTP no 127.0.0.1; o HTTPS é testado em test_online_etapa1.py
 
 
 @pytest.fixture

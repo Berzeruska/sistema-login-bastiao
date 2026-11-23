@@ -326,7 +326,8 @@ def test_rodar_dev_usa_flask(tmp_path, monkeypatch):
     chamado = {}
     import flask
     monkeypatch.setattr(flask.Flask, "run", lambda self, **kw: chamado.update(kw))
-    caminho = _config_em_disco(tmp_path)
+    caminho = tmp_path / "servidor.json"
+    configuracao.gerar_configuracao(caminho, iteracoes_pin=1_000, modo_local=True)  # --dev só no modo local
     assert main(["--banco", str(tmp_path / "b.sqlite3"), "--config", str(caminho), "rodar", "--dev"]) == 0
     assert chamado["port"] == 8080
 

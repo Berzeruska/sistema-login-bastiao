@@ -1,11 +1,8 @@
 """Ajustes de 20/11/2026 (segunda rodada): quando a BURLA DO LOGIN dispara,
---dev sem trava, só rede interna e o instalador do servidor.
+--dev sem trava e os comandos de instalação do servidor.
 
-Nenhum teste abre janela (a janela é de mentira) e nenhum mexe no sistema:
-o instalador roda em modo simulação, que só mostra os comandos."""
+Nenhum teste abre janela (a janela é de mentira)."""
 
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,15 +10,12 @@ import pytest
 from cliente import nucleo as N
 from cliente.trava import TAMANHO_JANELA_DEV, configurar_janela, deve_reforcar
 from servidor import regras
-from servidor.api import criar_app
 from servidor.cli import main
-from servidor.rede_interna import e_endereco_interno, e_rede_interna
 from tests.conftest import SENHA_ADM
 from tests.test_ajustes_20nov import JanelaDeMentira
 from tests.test_cliente import Ambiente, InterfaceFalsa, amb, entrar  # noqa: F401 (amb é fixture)
 
 RAIZ = Path(__file__).resolve().parent.parent
-INSTALADOR = RAIZ / "instalador" / "instalar-servidor.sh"
 
 
 # ============================= 2. BURLA DO LOGIN só com a máquina em uso
@@ -137,38 +131,7 @@ def test_sem_vigia_janela_fora_da_frente_nao_e_burla(amb):
     assert amb.ocorrencias() == []
 
 
-# ================================================== 5. só rede interna
-
-@pytest.mark.parametrize("endereco", ["127.0.0.1", "192.168.1.50", "10.0.0.7", "172.20.3.4", "::1",
-                                      "::ffff:192.168.0.9", "fe80::1"])
-def test_enderecos_internos(endereco):
-    assert e_endereco_interno(endereco)
-
-
-@pytest.mark.parametrize("endereco", ["8.8.8.8", "200.160.2.3", "172.32.0.1", "2001:4860::8888", "", None, "x"])
-def test_enderecos_da_internet_sao_recusados(endereco):
-    assert not e_endereco_interno(endereco)
-
-
-def test_servidor_recusa_pedido_que_vem_da_internet(caminho_banco, con, cfg, relogio):
-    cliente = criar_app(caminho_banco, cfg, relogio=relogio).test_client()
-    de_fora = cliente.get("/painel/login", environ_base={"REMOTE_ADDR": "200.160.2.3"})
-    assert de_fora.status_code == 403 and de_fora.json["erro"] == "fora_da_rede_interna"
-    assert cliente.post("/api/notebook/login", json={}, environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 403
-    assert cliente.get("/painel/login", environ_base={"REMOTE_ADDR": "192.168.1.50"}).status_code == 200
-
-
-def test_mostrar_endereco_para_os_notebooks(capsys):
-    assert main(["mostrar-endereco", "--ip", "192.168.1.23", "--porta", "8080"]) == 0
-    saida = capsys.readouterr().out
-    assert "http://192.168.1.23:8080" in saida and "Porta: 8080" in saida
-    assert "--servidor http://192.168.1.23:8080" in saida and "/painel/" in saida
-
-
-def test_mostrar_endereco_recusa_ip_publico(capsys):
-    assert main(["mostrar-endereco", "--ip", "200.160.2.3"]) == 1
-    assert "internet" in capsys.readouterr().err
-
+# ============================================================ comandos de instalação
 
 def test_criar_adm_se_nao_existir_nao_falha_na_reinstalacao(tmp_path, monkeypatch, capsys):
     banco = tmp_path / "b.sqlite3"
@@ -179,8 +142,8 @@ def test_criar_adm_se_nao_existir_nao_falha_na_reinstalacao(tmp_path, monkeypatc
     assert main(["--banco", str(banco), "criar-adm"]) == 1  # sem a opção, continua avisando
 
 
-def test_sequencia_do_instalador_funciona_de_verdade(tmp_path, monkeypatch, capsys):
-    """Os comandos do servidor que o instalador roda, numa pasta temporária."""
+def test_sequencia_de_instalacao_funciona_de_verdade(tmp_path, monkeypatch, capsys):
+    """Os comandos de instalação do servidor, em ordem, numa pasta temporária."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("servidor.cli.getpass.getpass", lambda _t="": SENHA_ADM)
     assert main(["instalar", "--iteracoes-pin", "20000"]) == 0
@@ -190,75 +153,13 @@ def test_sequencia_do_instalador_funciona_de_verdade(tmp_path, monkeypatch, caps
     assert main(["instalar"]) == 1  # reinstalar nunca troca o pepper
 
 
-# ======================================================== 5. instalador
-
-def _simular(**variaveis):
-    ambiente = {**os.environ, "BASTIAO_SIMULAR": "1", **variaveis}
-    return subprocess.run(["bash", str(INSTALADOR)], capture_output=True, text=True, env=ambiente, timeout=60)
-
-
-def test_instalador_sem_erro_de_sintaxe():
-    assert subprocess.run(["bash", "-n", str(INSTALADOR)]).returncode == 0
-    assert os.access(INSTALADOR, os.X_OK)
-
-
-def test_instalador_deixa_tudo_configurado():
-    r = _simular(BASTIAO_REDE="192.168.1.0/24")
-    assert r.returncode == 0, r.stderr
-    saida = r.stdout
-    for esperado in (
-        "apt-get install -y python",                       # dependências
-        "adduser --system --group --home /opt/bastiao bastiao",
-        "-m servidor instalar",                            # configuração (pepper)
-        "-m servidor iniciar-banco",                       # banco
-        "-m servidor criar-adm --se-nao-existir",          # senha do adm
-        "ExecStart=/opt/bastiao/.venv/bin/python -m servidor rodar --host 0.0.0.0 --porta 8080",  # waitress
-        "WantedBy=multi-user.target",
-        "systemctl enable --now bastiao",                  # inicia junto com o sistema
-        "ufw default deny incoming",
-        "ufw allow from 192.168.1.0/24 to any port 8080 proto tcp",  # só a rede interna
-        "ufw --force enable",
-        "-m servidor mostrar-endereco --porta 8080",       # mostra endereço e porta
-    ):
-        assert esperado in saida, esperado
-    # reinstalar não apaga nada: config/, dados/ e ancoras/ ficam fora da cópia
-    assert "--exclude=./config --exclude=./dados --exclude=./ancoras" in saida
-    assert "0.0.0.0/0" not in saida and "allow 8080" not in saida  # nunca "aberto para todos"
-
-
-def test_instalador_aceita_outra_porta():
-    saida = _simular(BASTIAO_REDE="10.1.0.0/16", BASTIAO_PORTA="9090").stdout
-    assert "ufw allow from 10.1.0.0/16 to any port 9090 proto tcp" in saida
-    assert "--porta 9090" in saida
-
-
-@pytest.mark.parametrize("rede", ["200.160.0.0/16", "0.0.0.0/0", "8.8.8.0/24"])
-def test_instalador_recusa_abrir_para_a_internet(rede):
-    r = _simular(BASTIAO_REDE=rede)
-    assert r.returncode != 0
-    assert "não é uma rede interna" in r.stderr
-    assert "ufw allow" not in r.stdout
-
-
-def test_rede_interna_do_firewall():
-    assert e_rede_interna("192.168.1.0/24") and e_rede_interna("10.0.0.0/8")
-    assert not e_rede_interna("0.0.0.0/0") and not e_rede_interna("200.160.0.0/16")
-
-
-# ======================================================= 1, 5 e 7. documentos
+# ======================================================= documentos
 
 def test_documentos_falam_burla_do_login_e_nao_mais_uso_indevido():
     for caminho in ("CLAUDE.md", "docs/ESPECIFICACAO.md", "docs/INSTALACAO.md"):
         texto = (RAIZ / caminho).read_text(encoding="utf-8")
         assert "BURLA DO LOGIN" in texto, caminho
         assert "USO INDEVIDO" not in texto.replace("antes \"USO INDEVIDO\"", ""), caminho
-
-
-def test_instalacao_descreve_o_modelo_da_operadora():
-    texto = (RAIZ / "docs" / "INSTALACAO.md").read_text(encoding="utf-8")
-    assert "instalar-servidor.sh" in texto
-    assert "máquina da operadora" in texto
-    assert "só rede interna" in texto.lower()
 
 
 def test_claude_md_registra_o_escopo_do_modulo_4():

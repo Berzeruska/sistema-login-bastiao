@@ -1,0 +1,83 @@
+# Arquitetura online — Sistema Login Bastião (v2)
+
+Substitui o modelo de servidor em rede local. Hospedagem online autorizada pelo TI em 23/11/2026.
+
+## O que mudou, em uma linha
+
+De "servidor instalado no Linux Mint, só rede interna" para "backend e banco hospedados num site (HTTPS), com um `.exe` baixável em cada notebook que valida o login pela internet". Sem sudo, sem servidor local.
+
+## Componentes
+
+- **Site (backend + API + banco):** hospedado, em HTTPS. Guarda turmas, alunos, PINs (hash), máquinas e todos os registros. É a única fonte da verdade; nenhum dado de aluno fica no PC.
+- **Painel web do admin:** a gestão, no mesmo site. Operador, professor e adm entram pelo navegador.
+- **Cliente (`.exe`):** baixado do site, roda em cada notebook como usuário comum. É a tela de bloqueio; pergunta ao site e obedece.
+
+## Identidade e login
+
+- Cada aluno é cadastrado numa **turma**, com o **e-mail escolar** como identificador único.
+- Na tela do note: o aluno **escolhe a turma** (lista das turmas cadastradas), digita o **e-mail** e o **PIN**. O site valida.
+- **Quem não está cadastrado — e-mail desconhecido ou turma não cadastrada — não passa da tela.** A trava continua.
+
+## PIN
+
+- Criado uma única vez, no primeiro acesso, e guardado como hash no site.
+- Só se recria depois que o **operador** clica em **"Excluir PIN"** no painel, com confirmação que nomeia o aluno. Toda exclusão vai para a auditoria.
+
+## Fluxo do aluno
+
+1. Liga o note → o `.exe` abre a tela de bloqueio: tela cheia, sem X, sempre por cima; se fechada, **volta sozinha**.
+2. Escolhe a turma, digita e-mail e PIN.
+3. O `.exe` envia ao site; o site valida.
+4. **Validou:** a tela some e o note libera. O site grava o log (e-mail, número da máquina, hora).
+5. Durante o uso, o `.exe` avisa o site de tempos em tempos.
+6. **Ocioso por 2 minutos:** a tela volta e pede só o **PIN do mesmo aluno**, validado online, para outra pessoa não herdar a sessão. O botão **"Outro aluno"** encerra a sessão e pede o login completo. (Decidido em 23/11/2026; antes: 30 s e login completo.)
+7. **PIN errado ou sem internet:** continua travado.
+
+## Bloqueios e alertas
+
+- **5 PINs errados seguidos → bloqueio de 30 segundos + marca AMARELA no painel** ("precisa de reset de PIN"). É aviso, não incidente: a maioria é aluno que esqueceu o PIN.
+- **BURLA DO LOGIN (preto):** só quando a máquina é **usada de verdade sem sessão válida** — alguém contornou e operou o desktop.
+  - A tela **voltar sozinha** depois de fechada **NÃO é burla**; é o comportamento normal e **nunca** gera preto.
+  - Heurística sem admin: o agente observa se a tela de bloqueio mantém o primeiro plano. Só marca preto se a tela perder o primeiro plano, sem sessão válida, por **mais que alguns segundos** (configurável). A corrida do relançamento (sub-segundo) nunca cruza esse limite.
+  - Na dúvida, **não marca**. O log preto precisa ser confiável.
+  - Limite honesto: sem admin, detectar "desktop em uso" é aproximado; alguns contornos podem ficar só como suspeita, não preto. O flagrante perfeito depende de sinal do sistema (logon do Windows), que pede admin — fora deste modelo.
+- Cada caso preto tem o check **"Verificado"** (um clique, sem texto), que o tira da faixa vermelha e grava quem verificou.
+
+## O número da máquina
+
+- Cada notebook tem um número fixo, posto **manualmente, uma vez**, na configuração inicial do `.exe`.
+- É a **única** coisa que fica no PC, junto do endereço do site. **Nenhum dado de aluno, nenhum PIN** fica no notebook.
+- Um note sem número configurado não valida; pede a configuração.
+
+## Segurança (agora na internet)
+
+- **HTTPS obrigatório** — o backend fica exposto à internet, não mais só à rede interna.
+- PIN e senhas: hash com sal e **pepper** (chave fora do banco). A **cadeia de hash** dos registros se mantém.
+- **Limite de tentativas na rede** (rate limiting) nas rotas de login, porque agora qualquer um na internet alcança a API.
+- Cada máquina tem um **token** emitido no cadastro; o site recusa quem não tem.
+- Painel: cookie protegido (CSRF, SameSite, HttpOnly); troca de senha no 1º acesso do professor.
+- Registrar por escrito a autorização da escola/TI para os dados dos alunos (menores) ficarem hospedados.
+
+## A trava, com honestidade
+
+Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real ao ADS** é a **entrega física** dos notes pela operadora, só para as turmas de ADS; o software registra quem usou e denuncia o contorno.
+
+## O que sai e o que entra
+
+**Sai (obsoleto):** o instalador de servidor para o Linux Mint; a restrição "só rede interna" (403); todo o modelo de implantação em LAN. (O login provisório já havia saído.)
+
+**Entra:** a hospedagem do backend no site; o download do `.exe` pelo site; a configuração do cliente apontando para a URL pública; o rate limiting.
+
+## Papéis
+
+- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", e exclui PIN quando um aluno precisa refazer.
+- **Professor:** libera cadastro, vê o painel, exclui PIN.
+- **Adm:** gerencia turmas, alunos, máquinas e professores.
+
+## Ordem sugerida
+
+1. Re-arquitetar o backend para hospedagem (remover o que é LAN; manter API, painel, lógica, cadeia).
+2. Ajustar o cliente: login por turma + e-mail + PIN, online puro, número da máquina manual, re-lock em 2 min (PIN do mesmo aluno), trava que relança sem gerar preto.
+3. Empacotar o `.exe` (PyInstaller via GitHub Actions) e disponibilizá-lo para download no site.
+4. Hospedar e testar ponta a ponta.
+5. Depois: coletor de eventos (se o ambiente permitir) e a tela de empréstimo da operadora.

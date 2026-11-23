@@ -21,3 +21,6 @@ ancoras/
 
 # Banco de demonstração (semear-demo)
 demo/
+
+# Fotos com nomes de pessoas (guardadas fora do repositório)
+docs/referencias/

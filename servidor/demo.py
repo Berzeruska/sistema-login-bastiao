@@ -236,7 +236,8 @@ def semear_demo(caminho_banco, caminho_config, agora=None, banco_real=None) -> d
         cfg = carregar_configuracao(caminho_config)
     else:
         cfg = gerar_configuracao(caminho_config, iteracoes_pin=20_000,
-                                 arquivo_ancora=caminho_banco.parent / "ancoras-demo.jsonl")
+                                 arquivo_ancora=caminho_banco.parent / "ancoras-demo.jsonl",
+                                 modo_local=True)  # HTTP, só nesta máquina
     con = conectar(caminho_banco)
     try:
         gravar_valor(con, "banco_demo", "1")
