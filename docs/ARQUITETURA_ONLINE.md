@@ -23,6 +23,8 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 - Criado uma única vez, no primeiro acesso, e guardado como hash no site.
 - Só se recria depois que o **operador** clica em **"Excluir PIN"** no painel, com confirmação que nomeia o aluno. Toda exclusão vai para a auditoria.
 
+- **Liberação:** o cadastro **inicial** é liberado por **turma** (30 min). O **reset** de PIN esquecido é liberado por **aluno**: só quem teve o PIN excluído, sem abrir a turma (e a turma aberta não vale para ele). Quem libera é o professor ou o operador, **com o login próprio**; a conta adm, compartilhada, nunca libera.
+
 ## Fluxo do aluno
 
 1. Liga o note → o `.exe` abre a tela de bloqueio: tela cheia, sem X, sempre por cima; se fechada, **volta sozinha**.
@@ -31,7 +33,8 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 4. **Validou:** a tela some e o note libera. O site grava o log (e-mail, número da máquina, hora).
 5. Durante o uso, o `.exe` avisa o site de tempos em tempos (60 s). Numa queda curta de rede, os avisos esperam **na memória** e sobem depois; se o `.exe` fechar, o site encerra a sessão pelo último aviso.
 6. **Ocioso por 2 minutos:** a tela volta e pede só o **PIN do mesmo aluno**, validado online, para outra pessoa não herdar a sessão. O botão **"Outro aluno"** encerra a sessão e pede o login completo. (Decidido em 23/11/2026; antes: 30 s e login completo.)
-7. **PIN errado ou sem internet:** continua travado.
+7. **30 minutos na tela bloqueada:** a sessão é encerrada, com a saída no momento do bloqueio ("encerrada por inatividade"). Não é burla. Quem voltar faz login novo.
+8. **PIN errado ou sem internet:** continua travado.
 
 ## Bloqueios e alertas
 
@@ -79,7 +82,7 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 
 ## Papéis
 
-- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e **libera a recriação do PIN**, igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
+- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e **libera o PIN** (turma e aluno), igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
 - **Professor:** libera cadastro, vê o painel, exclui PIN.
 - **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica.
 

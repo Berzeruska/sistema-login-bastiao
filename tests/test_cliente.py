@@ -11,7 +11,7 @@ import json
 import socket
 import threading
 import time
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -1051,3 +1051,109 @@ def test_comando_configurar_gera_arquivo_protegido(amb, tmp_path, capsys):
         assert stat.S_IMODE(caminho.stat().st_mode) == 0o600
     assert main([*base, "--servidor", amb.url, "--token", amb.token, "--dev"]) == 1  # não sobrescreve
     assert "já existe" in capsys.readouterr().err
+
+
+# ================================== tela bloqueada por 30 min: inatividade
+
+def _bloquear(amb, uso_min=3):
+    entrar(amb)
+    amb.passar_minutos(uso_min)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=30)
+    amb.plataforma.ocioso = 0
+    assert amb.nucleo.modo == N.TELA_APAGADA
+    return amb.nucleo.arm.estado("bloqueada_em").astimezone(timezone.utc).isoformat()
+
+
+def test_30_min_bloqueada_encerra_com_a_saida_no_bloqueio(amb):
+    bloqueada_em = _bloquear(amb)
+    amb.passar_minutos(29)
+    assert amb.nucleo.modo == N.TELA_APAGADA and amb.sessoes()[0]["saida"] is None
+    amb.passar_minutos(1)
+    sessao = amb.sessoes()[0]
+    assert (sessao["tipo_encerramento"], sessao["motivo_encerramento"]) == ("inatividade", regras.MOTIVO_INATIVIDADE)
+    assert sessao["saida"] == bloqueada_em == "2026-11-18T11:03:30+00:00"  # 30 min antes de agora
+    assert amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None
+    assert (N.LOGIN, N.POR_INATIVIDADE) in list(amb.nucleo.eventos.queue)
+    assert cadeia.verificar_tudo(amb.con) == []
+
+
+def test_fim_por_inatividade_nao_e_burla_nem_suspeita(amb):
+    _bloquear(amb)
+    amb.passar_minutos(31)
+    assert amb.ocorrencias() == [] and regras.burlas_nao_verificadas(amb.con) == 0
+    assert amb.sessoes()[0]["suspeita"] == 0
+
+
+def test_depois_da_inatividade_so_com_login_novo(amb):
+    _bloquear(amb)
+    amb.passar_minutos(31)
+    assert not amb.nucleo.voltar_da_tela_apagada("1234").ok
+    assert entrar(amb).ok
+    assert [s["origem"] for s in amb.sessoes()] == ["online", "online"]  # sessão nova, não retomada
+
+
+def test_quem_volta_antes_dos_30_min_continua_a_sessao(amb):
+    _bloquear(amb)
+    amb.passar_minutos(29)
+    assert amb.nucleo.voltar_da_tela_apagada("1234").ok
+    amb.passar_minutos(10)
+    assert amb.nucleo.modo == N.SESSAO and amb.sessoes()[0]["saida"] is None  # a contagem recomeça a cada bloqueio
+
+
+def test_pin_digitado_depois_do_prazo_nao_salva_a_sessao(amb):
+    _bloquear(amb)
+    amb.relogio.avancar(minutes=31)  # o ciclo ainda não rodou (rede lenta, por exemplo)
+    r = amb.nucleo.voltar_da_tela_apagada("1234")
+    assert not r.ok and r.mensagem == N.POR_INATIVIDADE and amb.nucleo.modo == N.LOGIN
+
+
+def test_sinais_da_tela_bloqueada_ficam_marcados_na_cadeia(amb):
+    _bloquear(amb)
+    amb.passar_minutos(2)
+    detalhes = [r["detalhe"] for r in amb.con.execute("SELECT detalhe FROM registros_sessao WHERE tipo = 'sinal'")]
+    assert detalhes[:3] == [None] * 3 and set(detalhes[3:]) == {'{"tela": "bloqueada"}'}
+
+
+def test_inatividade_sem_rede_nao_reabre_a_sessao_que_o_servidor_fechou(amb):
+    _bloquear(amb)
+    amb.cair_rede()
+    amb.passar_minutos(31)
+    amb.varrer()  # o servidor já fechou por falta de sinal
+    assert amb.nucleo.modo == N.LOGIN
+    amb.voltar_rede()
+    amb.avancar(seconds=11)
+    assert len(amb.sessoes()) == 1 and amb.sessoes()[0]["motivo_encerramento"] == regras.MOTIVO_SEM_SINAL
+    assert len(amb.nucleo.arm) == 0
+
+
+def test_notebook_que_dormiu_bloqueado_encerra_ao_acordar(amb):
+    entrar(amb)
+    amb.passar_minutos(3)
+    amb.relogio.avancar(hours=2)      # tampa fechada, sem sinal nenhum
+    amb.plataforma.ocioso = 2 * 3600
+    amb.nucleo.ciclo()                # acordou
+    assert amb.nucleo.modo == N.LOGIN  # já passou dos 30 min: login novo
+    assert amb.sessoes()[0]["saida"] <= "2026-11-18T11:05:00+00:00"
+
+
+def test_notebook_nao_consegue_encurtar_o_tempo_de_uso(com_pin):
+    sessao = com_pin.login().json["sessao_id"]
+    com_pin.relogio.avancar(minutes=2)
+    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao}/sinal", {})
+    com_pin.relogio.avancar(minutes=1)
+    agora = com_pin.relogio()
+    r = com_pin.nb("POST", f"/api/notebook/sessoes/{sessao}/encerramento", {
+        "motivo": "inatividade", "hora_evento": (agora - timedelta(hours=5)).isoformat(),
+        "hora_envio": agora.isoformat()})
+    assert r.status_code == 200
+    assert com_pin.sessao(sessao)["saida"] == "2026-11-18T11:02:00+00:00"  # o último sinal em uso
+    assert cadeia.verificar_tudo(com_pin.con) == []
+
+
+def test_painel_mostra_encerrada_por_inatividade(com_pin):
+    from servidor.painel import descrever_encerramento, marcas_da_sessao
+    sessao = com_pin.login().json["sessao_id"]
+    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao}/encerramento", {"motivo": "inatividade"})
+    linha = com_pin.sessao(sessao)
+    assert descrever_encerramento(linha) == "encerrada por inatividade" and marcas_da_sessao(linha, []) == []

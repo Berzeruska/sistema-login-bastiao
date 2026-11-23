@@ -292,6 +292,8 @@ def descrever_encerramento(s) -> str:
         return "em uso"
     if s["tipo_encerramento"] == "normal":
         return "normal"
+    if s["tipo_encerramento"] == "inatividade":
+        return regras.DESCRICAO_MOTIVO[regras.MOTIVO_INATIVIDADE]
     return "sem aviso — " + regras.DESCRICAO_MOTIVO.get(s["motivo_encerramento"], s["motivo_encerramento"] or "")
 
 
@@ -437,7 +439,8 @@ def turmas():
     alunos, liberada_ate = [], None
     if escolhida:
         for a in con.execute("SELECT * FROM alunos WHERE turma_id = ? ORDER BY ativo DESC, nome", (escolhida["id"],)):
-            alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
+            alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora()),
+                           "liberado_ate": regras.liberacao_do_aluno(con, agora(), a) if a["pin_excluido_em"] else None})
         liberada_ate = regras.liberacao_ativa(con, agora(), escolhida["id"])
     return render_template("painel/turmas.html", turmas=regras.listar_turmas(con), alunos=alunos,
                            amarelos=regras.alunos_para_redefinir_pin(con), maximo=regras.MAXIMO_PINS_ERRADOS,
@@ -445,7 +448,7 @@ def turmas():
 
 
 @painel.post("/turmas/liberar")
-@exigir_login()
+@exigir_login("professor", "operador")
 def liberar_turma():
     turma = _turma_por_id(request.form.get("turma"))
     if turma is None:
@@ -471,8 +474,19 @@ def apagar_pin(aluno_id):
     if request.method == "GET" or request.form.get("confirmado") != "sim":
         return render_template("painel/confirmar_apagar_pin.html", aluno=aluno)
     executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
-             sucesso=f"PIN de {aluno['nome']} excluído. Para o aluno criar outro agora, libere o cadastro da turma.")
+             sucesso=f"PIN de {aluno['nome']} excluído. Para ele criar outro, use “Liberar novo PIN” na linha dele.")
     return redirect(url_for("painel.turmas", turma=aluno["turma_id"]))
+
+
+@painel.post("/alunos/<int:aluno_id>/liberar-pin")
+@exigir_login("professor", "operador")
+def liberar_pin_do_aluno(aluno_id):
+    fim, ok = executar(regras.liberar_pin_do_aluno, banco(), agora(), ator_id(), aluno_id)
+    aluno, existe = executar(regras._aluno, banco(), aluno_id) if ok else (None, False)
+    if ok:
+        flash(f"{aluno['nome']} pode criar o PIN novo até {para_tela(para_texto(fim))[-8:-3]}, em “Primeiro acesso”. "
+              "Só este aluno.", "ok")
+    return redirect(url_for("painel.turmas", turma=aluno["turma_id"] if existe else request.form.get("turma")))
 
 
 @painel.post("/alunos/<int:aluno_id>/zerar-tentativas")

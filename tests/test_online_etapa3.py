@@ -82,19 +82,90 @@ def test_operador_exclui_pin_com_confirmacao(oper, operador_id, con, relogio, cf
     assert cadeia.verificar_tudo(con) == []
 
 
+def _excluir(c, quem):
+    aluno_id = c.aluno_id("Bruno Exemplo Lima", "2º B")
+    regras.apagar_pin(c.con, c.relogio(), quem, aluno_id)
+    return aluno_id
+
+
 def test_operador_resolve_o_pin_esquecido_sozinho(com_pin, operador_id):
-    """Decidido em 23/11/2026: exclui o PIN e libera a recriação, sem depender de professor."""
+    """Exclui o PIN e libera SÓ aquele aluno, sem depender de professor e sem abrir a turma."""
     con, relogio = com_pin.con, com_pin.relogio
     relogio.avancar(minutes=31)
-    regras.apagar_pin(con, relogio(), operador_id, com_pin.aluno_id("Bruno Exemplo Lima", "2º B"))
-    regras.liberar_cadastro(con, relogio(), operador_id, "2º B")
+    aluno_id = _excluir(com_pin, operador_id)
+    regras.liberar_pin_do_aluno(con, relogio(), operador_id, aluno_id)
+    assert not regras.turma_liberada(con, relogio(), "2º B")
+    assert com_pin.cadastrar(email="carla.rocha@escola.example").json["erro"] == "cadastro_nao_liberado"  # colega não
     assert com_pin.cadastrar(pin="5678").status_code == 201
     assert com_pin.login(pin="5678").status_code == 201
-    registro = com_pin.auditoria("liberar_cadastro_pin")[-1]
+    registro = com_pin.auditoria("liberar_pin_do_aluno")[-1]
     assert (registro["ator_tipo"], registro["ator_id"]) == ("operador", operador_id)
+    assert "Bruno Exemplo Lima" in registro["alvo"]
     linha = con.execute("SELECT * FROM liberacoes_cadastro ORDER BY id DESC").fetchone()
-    assert (linha["ator_tipo"], linha["professor_id"]) == ("operador", operador_id)
+    assert (linha["ator_tipo"], linha["professor_id"], linha["aluno_id"]) == ("operador", operador_id, aluno_id)
     assert cadeia.verificar_tudo(con) == []
+
+
+def test_professor_tambem_libera_o_aluno(com_pin):
+    aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
+    com_pin.prof("DELETE", f"/api/professor/alunos/{aluno_id}/pin")
+    assert com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/liberar-pin").status_code == 201
+    assert com_pin.cadastrar(pin="5678").status_code == 201
+    assert com_pin.auditoria("liberar_pin_do_aluno")[-1]["ator_tipo"] == "professor"
+
+
+def test_turma_aberta_nao_vale_para_quem_teve_o_pin_excluido(com_pin, operador_id):
+    _excluir(com_pin, operador_id)
+    com_pin.liberar()
+    r = com_pin.cadastrar(pin="5678")
+    assert r.json["erro"] == "cadastro_nao_liberado" and "liberar você" in r.json["mensagem"]
+    assert com_pin.cadastrar(email="carla.rocha@escola.example").status_code == 201  # cadastro inicial, sim
+
+
+def test_so_se_libera_aluno_que_teve_o_pin_excluido(com_pin, operador_id):
+    con, agora = com_pin.con, com_pin.relogio()
+    bruno = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
+    carla = com_pin.aluno_id("Carla Teste Rocha", "2º B")
+    for aluno_id in (bruno, carla):  # um tem PIN; a outra nunca teve
+        assert _codigo(regras.liberar_pin_do_aluno, con, agora, operador_id, aluno_id) == "pin_nao_excluido"
+    regras.apagar_pin(con, agora, operador_id, carla)  # excluir o que não existe não abre esse caminho
+    assert _codigo(regras.liberar_pin_do_aluno, con, agora, operador_id, carla) == "pin_nao_excluido"
+    _excluir(com_pin, operador_id)
+    regras.definir_aluno_ativo(con, agora, SENHA_ADM, bruno, False)
+    assert _codigo(regras.liberar_pin_do_aluno, con, agora, operador_id, bruno) == "aluno_desativado"
+
+
+def test_liberacao_do_aluno_vale_30_min_e_uma_exclusao(com_pin, operador_id):
+    con, relogio = com_pin.con, com_pin.relogio
+    aluno_id = _excluir(com_pin, operador_id)
+    regras.liberar_pin_do_aluno(con, relogio(), operador_id, aluno_id)
+    relogio.avancar(minutes=30)
+    assert com_pin.cadastrar(pin="5678").json["erro"] == "cadastro_nao_liberado"
+    regras.liberar_pin_do_aluno(con, relogio(), operador_id, aluno_id)
+    assert com_pin.cadastrar(pin="5678").status_code == 201
+    assert com_pin.cadastrar(pin="9999").json["erro"] == "cadastro_nao_liberado"  # já usou: a turma está fechada
+    relogio.avancar(minutes=1)
+    _excluir(com_pin, operador_id)  # excluído de novo: a liberação de antes, ainda no prazo, não vale mais
+    assert com_pin.cadastrar(pin="9999").json["erro"] == "cadastro_nao_liberado"
+
+
+def test_conta_adm_nunca_libera(com_pin, operador_id):
+    con, agora = com_pin.con, com_pin.relogio()
+    aluno_id = _excluir(com_pin, None)  # excluir, o adm pode
+    assert _codigo(regras.liberar_cadastro, con, agora, None, "2B") == "use_login_proprio"
+    assert _codigo(regras.liberar_pin_do_aluno, con, agora, None, aluno_id) == "use_login_proprio"
+
+
+def test_operador_exclui_e_libera_pelo_painel(oper, con, relogio, cfg):
+    aluno = _com_pin(con, relogio, cfg)
+    assert "Liberar novo PIN</button>" not in oper.texto("/painel/turmas?turma=1")
+    oper.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {"confirmado": "sim"})
+    texto = oper.texto("/painel/turmas?turma=1")
+    assert texto.count("Liberar novo PIN</button>") == 1 and "PIN excluído" in texto
+    texto = oper.enviar(f"/painel/alunos/{aluno['id']}/liberar-pin", {"turma": "1"}).get_data(as_text=True)
+    assert "pode criar o PIN novo até 08:30" in texto and "pode criar outro até 08:30" in texto
+    assert oper.enviar("/painel/alunos/9999/liberar-pin", {"turma": "1"}).status_code == 200  # não quebra
+    assert oper.enviar(f"/painel/alunos/{aluno['id']}/liberar-pin", csrf=False).status_code == 400
 
 
 def test_operador_libera_a_turma_pelo_painel(oper, con, relogio):
@@ -104,13 +175,13 @@ def test_operador_libera_a_turma_pelo_painel(oper, con, relogio):
 
 
 def test_pin_excluido_so_e_recriado_com_liberacao(com_pin, operador_id):
-    con, relogio = com_pin.con, com_pin.relogio
-    relogio.avancar(minutes=31)  # a liberação do cadastro inicial já acabou
-    regras.apagar_pin(con, relogio(), operador_id, com_pin.aluno_id("Bruno Exemplo Lima", "2º B"))
+    com_pin.relogio.avancar(minutes=31)  # a liberação do cadastro inicial já acabou
+    aluno_id = _excluir(com_pin, operador_id)
     assert com_pin.login().json["erro"] == "pin_nao_cadastrado"
     assert com_pin.cadastrar(pin="5678").json["erro"] == "cadastro_nao_liberado"
-    com_pin.liberar()
+    regras.liberar_pin_do_aluno(com_pin.con, com_pin.relogio(), operador_id, aluno_id)
     assert com_pin.cadastrar(pin="5678").status_code == 201
+    com_pin.liberar()
     assert com_pin.cadastrar(pin="9999").json["erro"] == "pin_ja_cadastrado"  # uma vez só
     assert com_pin.login(pin="5678").status_code == 201
 
@@ -242,7 +313,9 @@ def test_o_que_tira_a_marca_amarela(con, relogio, cfg, maquina, operador_id, com
 def test_excluir_pin_nao_deixa_espera_para_o_pin_novo(com_pin):
     for _ in range(5):
         com_pin.login(pin="0000")
-    com_pin.prof("DELETE", f"/api/professor/alunos/{com_pin.aluno_id('Bruno Exemplo Lima', '2º B')}/pin")
+    aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
+    com_pin.prof("DELETE", f"/api/professor/alunos/{aluno_id}/pin")
+    com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/liberar-pin")
     assert com_pin.cadastrar(pin="5678").status_code == 201
     assert com_pin.login(pin="5678").status_code == 201
 
@@ -462,7 +535,8 @@ def test_nenhum_codigo_do_servidor_altera_a_cadeia():
 def test_turma_que_ja_teve_liberacao_nao_e_excluida(con, relogio):
     regras.criar_turma(con, relogio(), SENHA_ADM, "1º DS")
     aluno = regras.criar_aluno(con, relogio(), SENHA_ADM, "Ana", "ana@escola.example", "1º DS")
-    regras.liberar_cadastro(con, relogio(), None, "1º DS")
+    professor = con.execute("SELECT id FROM professores").fetchone()["id"]
+    regras.liberar_cadastro(con, relogio(), professor, "1º DS")
     regras.alterar_aluno(con, relogio(), SENHA_ADM, aluno, "Ana", "ana@escola.example", "2º B")
     turma_id = regras.buscar_turma(con, "1º DS")["id"]
     assert _codigo(regras.excluir_turma, con, relogio(), SENHA_ADM, turma_id) == "turma_ja_usada"

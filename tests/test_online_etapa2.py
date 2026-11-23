@@ -28,7 +28,7 @@ def _recusa(funcao, *args, **kwargs):
 # =============================================================== banco
 
 def test_banco_antigo_e_recusado(tmp_path):
-    assert VERSAO_ESQUEMA == 7
+    assert VERSAO_ESQUEMA == 8
     caminho = tmp_path / "antigo.sqlite3"
     antigo = sqlite3.connect(caminho)
     antigo.execute("CREATE TABLE alunos (id INTEGER)")
@@ -272,10 +272,10 @@ def test_professor_nao_gerencia_turmas_nem_alunos(prof, con):  # noqa: F811
 
 
 @pytest.mark.parametrize("turma", ["999", "abc", "", "-1", "1 OR 1=1"])
-def test_turma_inexistente_no_endereco_nao_quebra(adm, turma):  # noqa: F811
-    assert adm.cliente.get("/painel/turmas", query_string={"turma": turma}).status_code == 200
-    adm.abrir("/painel/turmas")
-    assert "Turma não encontrada" in adm.enviar("/painel/turmas/liberar", {"turma": turma}).get_data(as_text=True)
+def test_turma_inexistente_no_endereco_nao_quebra(prof, turma):  # noqa: F811
+    assert prof.cliente.get("/painel/turmas", query_string={"turma": turma}).status_code == 200
+    prof.abrir("/painel/turmas")
+    assert "Turma não encontrada" in prof.enviar("/painel/turmas/liberar", {"turma": turma}).get_data(as_text=True)
 
 
 def test_rotas_novas_exigem_csrf(adm, con):  # noqa: F811

@@ -72,6 +72,8 @@ def test_aceite_pin_so_recriado_depois_que_professor_apaga(com_pin):
 
     r = com_pin.prof("DELETE", f"/api/professor/alunos/{aluno_id}/pin")
     assert r.status_code == 200
+    assert com_pin.cadastrar(pin="5555").json["erro"] == "cadastro_nao_liberado"  # falta liberar este aluno
+    com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/liberar-pin")
     assert com_pin.cadastrar(pin="5555").status_code == 201
     assert com_pin.login(pin="1234").json["erro"] == "dados_nao_conferem"
     assert com_pin.login(pin="5555").status_code == 201

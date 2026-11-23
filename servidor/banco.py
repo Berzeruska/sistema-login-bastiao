@@ -14,7 +14,7 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 7
+VERSAO_ESQUEMA = 8
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS alunos (
     -- Hora do último PIN errado. A partir do 5º erro seguido, a próxima
     -- tentativa só é aceita 30 s depois dele.
     ultimo_erro_em TEXT,
+    -- Preenchido por "Excluir PIN"; limpo quando o aluno cria outro. Enquanto
+    -- estiver preenchido, só uma liberação DESTE aluno deixa recriar o PIN.
+    pin_excluido_em TEXT,
     -- 0 = desativado (saiu da escola): não entra, mas o histórico fica. Nunca se apaga aluno.
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
     criado_em TEXT NOT NULL
@@ -102,9 +105,11 @@ CREATE TABLE IF NOT EXISTS fila_processados (
 CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     turma_id INTEGER NOT NULL REFERENCES turmas(id),
-    -- Quem liberou: professor ou operador (professor_id), ou o adm.
-    ator_tipo TEXT NOT NULL DEFAULT 'professor' CHECK (ator_tipo IN ('professor', 'operador', 'adm')),
-    professor_id INTEGER REFERENCES professores(id),
+    -- NULL = a turma inteira (cadastro inicial); preenchido = só este aluno (PIN excluído).
+    aluno_id INTEGER REFERENCES alunos(id),
+    -- Quem liberou, sempre com o login próprio: nunca a conta adm, que é compartilhada.
+    ator_tipo TEXT NOT NULL CHECK (ator_tipo IN ('professor', 'operador')),
+    professor_id INTEGER NOT NULL REFERENCES professores(id),
     inicio TEXT NOT NULL,
     fim TEXT NOT NULL
 );
@@ -135,7 +140,7 @@ CREATE TABLE IF NOT EXISTS sessoes (
     -- sinais atrasados pela fila trazem a hora do evento, que pode ser antiga.
     ultimo_contato TEXT NOT NULL,
     saida TEXT,
-    tipo_encerramento TEXT CHECK (tipo_encerramento IN ('normal', 'sem_aviso')),
+    tipo_encerramento TEXT CHECK (tipo_encerramento IN ('normal', 'sem_aviso', 'inatividade')),
     motivo_encerramento TEXT,
     suspeita INTEGER NOT NULL DEFAULT 0 CHECK (suspeita IN (0, 1)),
     motivo_suspeita TEXT,

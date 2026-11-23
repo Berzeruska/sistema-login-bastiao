@@ -298,6 +298,12 @@ def registrar_rotas(app: Flask) -> None:
         fim = regras.liberar_cadastro(banco(), agora(), prof["id"], turma)
         return jsonify({"turma": turma, "liberado_ate": para_texto(fim)}), 201
 
+    @app.post("/api/professor/alunos/<int:aluno_id>/liberar-pin")
+    def professor_liberar_aluno(aluno_id):
+        prof = professor_autenticado()
+        fim = regras.liberar_pin_do_aluno(banco(), agora(), prof["id"], aluno_id)
+        return jsonify({"liberado_ate": para_texto(fim)}), 201
+
     @app.delete("/api/professor/alunos/<int:aluno_id>/pin")
     def professor_apagar_pin(aluno_id):
         prof = professor_autenticado()
@@ -347,7 +353,8 @@ def registrar_rotas(app: Flask) -> None:
         dados = corpo_opcional()
 
         def executar():
-            regras.registrar_sinal(banco(), agora(), maquina, sessao_id, momento(dados))
+            regras.registrar_sinal(banco(), agora(), maquina, sessao_id, momento(dados),
+                                   bloqueada=dados.get("tela") == "bloqueada")
             return {"ok": True}
         return pela_fila(maquina, dados, executar)
 
@@ -357,7 +364,9 @@ def registrar_rotas(app: Flask) -> None:
         dados = corpo_opcional()
 
         def executar():
-            regras.encerrar_sessao(banco(), agora(), maquina, sessao_id, momento(dados))
+            encerrar = (regras.encerrar_por_inatividade if dados.get("motivo") == "inatividade"
+                        else regras.encerrar_sessao)
+            encerrar(banco(), agora(), maquina, sessao_id, momento(dados))
             return {"ok": True}
         return pela_fila(maquina, dados, executar)
 

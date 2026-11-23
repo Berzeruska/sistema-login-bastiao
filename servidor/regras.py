@@ -36,12 +36,14 @@ CARENCIA_AO_LIGAR = timedelta(minutes=3)
 # Motivos de encerramento (gravados como código, para consulta fácil).
 MOTIVO_NORMAL = "encerrado_no_notebook"
 MOTIVO_SEM_SINAL = "sem_sinal_por_mais_de_3_minutos"
+MOTIVO_INATIVIDADE = "encerrada_por_inatividade"
 MOTIVO_NOVO_LOGIN_MAQUINA = "novo_login_na_mesma_maquina"
 MOTIVO_NOVO_LOGIN_ALUNO = "novo_login_do_aluno_em_outra_maquina"
 
 DESCRICAO_MOTIVO = {
     MOTIVO_NORMAL: "encerrado no notebook",
     MOTIVO_SEM_SINAL: "sem sinal por mais de 3 minutos",
+    MOTIVO_INATIVIDADE: "encerrada por inatividade",
     MOTIVO_NOVO_LOGIN_MAQUINA: "novo login na mesma máquina",
     MOTIVO_NOVO_LOGIN_ALUNO: "novo login do aluno em outra máquina",
 }
@@ -404,30 +406,58 @@ def _recusar_operador(con, professor_id) -> None:
         raise ErroRegra("sem_permissao", "O operador não pode fazer isto. Peça a um professor ou ao adm.", 403)
 
 
+def _exigir_login_proprio(professor_id) -> None:
+    """Liberar PIN é ato de uma pessoa: professor ou operador, com o login dele."""
+    if professor_id is None:
+        raise ErroRegra("use_login_proprio", "A liberação de PIN é feita pelo professor ou pelo operador, com o "
+                                             "login próprio. A conta adm não libera.", 403)
+
+
+def _gravar_liberacao(con, agora, professor_id, turma_id, aluno_id, acao, alvo) -> datetime:
+    fim = agora + DURACAO_LIBERACAO
+    with transacao(con):
+        ator = _ator(con, professor_id)
+        con.execute("INSERT INTO liberacoes_cadastro (turma_id, aluno_id, ator_tipo, professor_id, inicio, fim) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (turma_id, aluno_id, ator[0], professor_id, para_texto(agora), para_texto(fim)))
+        registrar_auditoria(con, agora, *ator, acao, alvo, {"ate": para_texto(fim)})
+    return fim
+
+
 def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
+    """Cadastro INICIAL: a turma inteira, para quem nunca teve PIN."""
+    _exigir_login_proprio(professor_id)
     linha = buscar_turma(con, turma)
     if linha is None or not con.execute("SELECT 1 FROM alunos WHERE turma_id = ? AND ativo = 1",
                                         (linha["id"],)).fetchone():
         raise ErroRegra("turma_nao_encontrada", f"Não há alunos na turma {_limpar(turma)!r}.", 404)
-    fim = agora + DURACAO_LIBERACAO
-    with transacao(con):
-        con.execute(
-            "INSERT INTO liberacoes_cadastro (turma_id, ator_tipo, professor_id, inicio, fim) VALUES (?, ?, ?, ?, ?)",
-            (linha["id"], _ator(con, professor_id)[0], professor_id, para_texto(agora), para_texto(fim)),
-        )
-        registrar_auditoria(con, agora, *_ator(con, professor_id), "liberar_cadastro_pin",
-                            f"turma:{linha['nome']}", {"ate": para_texto(fim)})
-    return fim
+    return _gravar_liberacao(con, agora, professor_id, linha["id"], None, "liberar_cadastro_pin",
+                             f"turma:{linha['nome']}")
+
+
+def liberar_pin_do_aluno(con, agora, professor_id, aluno_id) -> datetime:
+    """Reset de PIN esquecido: só este aluno, que teve o PIN excluído. A turma não abre."""
+    _exigir_login_proprio(professor_id)
+    aluno = _aluno(con, aluno_id)
+    if not aluno["ativo"]:
+        raise ErroRegra("aluno_desativado", f"{aluno['nome']} está desativado.", 409)
+    if not aluno["pin_excluido_em"]:
+        raise ErroRegra("pin_nao_excluido", "Só se libera um aluno depois de excluir o PIN dele. O primeiro PIN é "
+                                            "criado com a turma liberada.", 409)
+    return _gravar_liberacao(con, agora, professor_id, aluno["turma_id"], aluno_id, "liberar_pin_do_aluno",
+                             _alvo_aluno(aluno))
 
 
 def apagar_pin(con, agora, professor_id, aluno_id) -> None:
     """"Excluir PIN" no painel (adm, professor ou operador). Só depois disso o aluno
-    recria o PIN, e com a turma liberada (professor, operador ou adm). Na auditoria a ação
+    recria o PIN, e com a liberação DELE (liberar_pin_do_aluno). Na auditoria a ação
     continua gravada como "apagar_pin" (a chave entra no hash e não muda)."""
     with transacao(con):
         aluno = _aluno(con, aluno_id)
         con.execute("UPDATE alunos SET pin_hash = NULL, tentativas_erradas = 0, ultimo_erro_em = NULL WHERE id = ?",
                     (aluno_id,))
+        if aluno["pin_hash"] is not None:
+            con.execute("UPDATE alunos SET pin_excluido_em = ? WHERE id = ?", (para_texto(agora), aluno_id))
         registrar_auditoria(con, agora, *_ator(con, professor_id), "apagar_pin", _alvo_aluno(aluno),
                             {"tinha_pin": aluno["pin_hash"] is not None})
 
@@ -808,8 +838,18 @@ def _validar_pin(pin) -> str:
 def liberacao_ativa(con, agora, turma_id) -> str | None:
     """Até quando a turma está liberada para cadastro de PIN (ou None)."""
     momento = para_texto(agora)
-    linha = con.execute("SELECT MAX(fim) AS fim FROM liberacoes_cadastro WHERE turma_id = ? AND inicio <= ? "
-                        "AND fim > ?", (turma_id, momento, momento)).fetchone()
+    linha = con.execute("SELECT MAX(fim) AS fim FROM liberacoes_cadastro WHERE turma_id = ? AND aluno_id IS NULL "
+                        "AND inicio <= ? AND fim > ?", (turma_id, momento, momento)).fetchone()
+    return linha["fim"]
+
+
+def liberacao_do_aluno(con, agora, aluno) -> str | None:
+    """Até quando ESTE aluno pode recriar o PIN (ou None). Uma liberação anterior
+    à última exclusão não vale: cada exclusão pede uma liberação nova."""
+    momento = para_texto(agora)
+    linha = con.execute("SELECT MAX(fim) AS fim FROM liberacoes_cadastro WHERE aluno_id = ? AND inicio >= ? "
+                        "AND inicio <= ? AND fim > ?",
+                        (aluno["id"], aluno["pin_excluido_em"] or momento, momento, momento)).fetchone()
     return linha["fim"]
 
 
@@ -822,10 +862,15 @@ def cadastrar_pin(con, agora, cfg: Configuracao, email, turma, pin, confirmacao,
     _validar_pin(pin)
     if pin != confirmacao:
         raise ErroRegra("pin_nao_confere", "Os dois PINs digitados são diferentes.")
-    # A liberação é da turma, por isso vem antes.
-    if not turma_liberada(con, agora, turma):
+    aluno = _buscar_aluno(con, email, turma)
+    if aluno is not None and aluno["pin_excluido_em"]:
+        # PIN esquecido: a turma aberta não basta, precisa da liberação dele.
+        if liberacao_do_aluno(con, agora, aluno) is None:
+            raise ErroRegra("cadastro_nao_liberado", "Seu PIN foi excluído. Peça ao professor ou ao operador para "
+                                                     "liberar você.", 403)
+    elif not turma_liberada(con, agora, turma):
         raise ErroRegra("cadastro_nao_liberado", "O cadastro de PIN desta turma não está liberado.", 403)
-    if _buscar_aluno(con, email, turma) is None:
+    if aluno is None:
         raise recusar_acesso_nao_autorizado(con, agora, maquina, email, turma, etapa="primeiro_acesso")
     # O hash (lento) é calculado fora da transação, para não travar o banco.
     pin_hash = seguranca.gerar_hash_pin(pin, cfg.pepper, cfg.iteracoes_pin)
@@ -835,8 +880,10 @@ def cadastrar_pin(con, agora, cfg: Configuracao, email, turma, pin, confirmacao,
             raise ErroRegra("acesso_nao_autorizado", MENSAGEM_ACESSO_NAO_AUTORIZADO, 403)
         if aluno["pin_hash"] is not None:
             raise ErroRegra("pin_ja_cadastrado",
-                            "Este aluno já tem PIN. Peça ao professor para apagá-lo.", 409)
-        con.execute("UPDATE alunos SET pin_hash = ?, tentativas_erradas = 0 WHERE id = ?",
+                            "Este aluno já tem PIN. Se esqueceu, peça ao professor ou ao operador.", 409)
+        if aluno["pin_excluido_em"] and liberacao_do_aluno(con, agora, aluno) is None:
+            raise ErroRegra("cadastro_nao_liberado", "Seu PIN foi excluído agora. Peça para liberarem você.", 403)
+        con.execute("UPDATE alunos SET pin_hash = ?, tentativas_erradas = 0, pin_excluido_em = NULL WHERE id = ?",
                     (pin_hash, aluno["id"]))
 
 
@@ -1306,7 +1353,8 @@ def _exigir_aberta(sessao) -> None:
                         motivo_encerramento=sessao["motivo_encerramento"])
 
 
-def registrar_sinal(con, agora, maquina, sessao_id, momento: Momento | None = None) -> None:
+def registrar_sinal(con, agora, maquina, sessao_id, momento: Momento | None = None, bloqueada: bool = False) -> None:
+    """`bloqueada`: a tela estava pedindo o PIN (a máquina está viva, mas sem uso)."""
     momento = momento or Momento(agora)
     with transacao(con):
         sessao = _sessao_da_maquina(con, maquina, sessao_id)
@@ -1314,7 +1362,8 @@ def registrar_sinal(con, agora, maquina, sessao_id, momento: Momento | None = No
         horario = max(para_texto(momento.horario), sessao["ultimo_sinal"])  # nunca anda para trás
         con.execute("UPDATE sessoes SET ultimo_sinal = ?, ultimo_contato = ? WHERE id = ?",
                     (horario, para_texto(agora), sessao["id"]))
-        _registro_sessao(con, sessao, "sinal", horario, hora_notebook=momento.hora_evento)
+        _registro_sessao(con, sessao, "sinal", horario, hora_notebook=momento.hora_evento,
+                         detalhe=_json({"tela": "bloqueada"}) if bloqueada else None)
         _conferir_relogio(con, sessao["id"], momento)
 
 
@@ -1325,6 +1374,23 @@ def encerrar_sessao(con, agora, maquina, sessao_id, momento: Momento | None = No
         _exigir_aberta(sessao)
         saida = max(para_texto(momento.horario), sessao["ultimo_sinal"])
         _fechar_sessao(con, sessao, saida, "normal", MOTIVO_NORMAL, momento)
+        _conferir_relogio(con, sessao["id"], momento)
+
+
+def encerrar_por_inatividade(con, agora, maquina, sessao_id, momento: Momento) -> None:
+    """30 min na tela bloqueada. A saída é o momento do BLOQUEIO, não o de agora.
+    Não é burla nem suspeita. Quem voltar faz login novo.
+
+    A saída nunca fica antes do último sinal com a tela em uso: o notebook não
+    consegue "encurtar" o tempo em que a máquina foi usada de fato.
+    """
+    with transacao(con):
+        sessao = _sessao_da_maquina(con, maquina, sessao_id)
+        _exigir_aberta(sessao)
+        em_uso = con.execute("SELECT MAX(horario) AS h FROM registros_sessao WHERE sessao_id = ? AND tipo = 'sinal' "
+                             "AND detalhe IS NULL", (sessao_id,)).fetchone()["h"]
+        saida = max(sessao["entrada"], em_uso or "", min(para_texto(momento.horario), para_texto(agora)))
+        _fechar_sessao(con, sessao, saida, "inatividade", MOTIVO_INATIVIDADE, momento)
         _conferir_relogio(con, sessao["id"], momento)
 
 

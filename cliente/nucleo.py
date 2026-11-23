@@ -48,10 +48,12 @@ AVISO = "aviso"    # mudou o aviso de BURLA DO LOGIN
 TURMAS = "turmas"  # chegou a lista de turmas
 
 SEM_CONEXAO = "Sem conexão com o servidor — chame o responsável"
+POR_INATIVIDADE = "Sessão encerrada por inatividade. Entre de novo."
 ADM_SEM_CONEXAO = "Sem conexão com o servidor: o desbloqueio do adm precisa da internet."
 MAQUINA_RECUSADA = "Este notebook não está autorizado no servidor — chame o responsável"
 
 ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
+LIMITE_TELA_BLOQUEADA = timedelta(minutes=30)
 INTERVALO_TURMAS = timedelta(minutes=30)
 INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
 OCIOSO_CONTA_COMO_USO_S = 30
@@ -239,6 +241,7 @@ class Nucleo:
         if tipo in ("sinal", "encerramento"):
             if sessao_id is None:
                 return None
+            corpo.update({c: dados[c] for c in ("tela", "motivo") if c in dados})
             return "POST", f"/api/notebook/sessoes/{sessao_id}/{tipo}", corpo
         if tipo == "ocorrencia":
             corpo.update(tipo=dados["tipo_ocorrencia"], detalhes=dados.get("detalhes"), sessao_id=sessao_id)
@@ -268,6 +271,9 @@ class Nucleo:
                     if resposta.dados.get("aviso"):
                         self._mostrar_aviso(resposta.dados["aviso"])
                     self.arm.remover(item["seq"])
+                    continue
+                if resposta.erro == "sessao_encerrada" and item["dados"].get("motivo") == "inatividade":
+                    self.arm.remover(item["seq"])  # o servidor já tinha fechado: não se reabre para fechar
                     continue
                 if resposta.erro == "sessao_encerrada" and item["tipo"] in ("sinal", "encerramento"):
                     local = item["dados"]["sessao"]
@@ -385,6 +391,8 @@ class Nucleo:
             sessao = self.sessao_atual()
             if self.modo != TELA_APAGADA or sessao is None:
                 return Resultado(False, "Nada para desbloquear.")
+            if self._encerrar_se_ficou_bloqueada():
+                return Resultado(False, POR_INATIVIDADE)
             chave = sessao["email"]
             espera = self._espera_restante(chave)
             if espera:
@@ -426,6 +434,33 @@ class Nucleo:
         self._limpar_espera(chave)
         self._mudar_modo(SESSAO)
         return Resultado(True)
+
+    def _bloquear(self, agora: datetime) -> None:
+        """Re-lock. Guarda QUANDO bloqueou: se o notebook dormiu, é quando a tela
+        devia ter voltado (2 min depois do último toque), não agora."""
+        ocioso = self.plataforma.segundos_ocioso()
+        atraso = max(0.0, ocioso - self.cfg.minutos_inatividade * 60)
+        sessao = self.sessao_atual() or {}
+        bloqueada_em = agora - timedelta(seconds=int(atraso))
+        if sessao.get("aberta_em"):
+            bloqueada_em = max(bloqueada_em, datetime.fromisoformat(sessao["aberta_em"]))
+        self.arm.gravar_estado(bloqueada_em=bloqueada_em)
+        self._mudar_modo(TELA_APAGADA)
+
+    def _encerrar_se_ficou_bloqueada(self) -> bool:
+        """30 min na tela bloqueada: encerra, com a saída no momento do bloqueio."""
+        bloqueada_em, sessao = self.arm.estado("bloqueada_em"), self.sessao_atual()
+        if (self.modo != TELA_APAGADA or sessao is None or bloqueada_em is None
+                or self.relogio() - bloqueada_em < LIMITE_TELA_BLOQUEADA):
+            return False
+        # Sinais da tela bloqueada que não subiram não interessam mais (e não
+        # devem fazer o servidor retomar a sessão só para encerrá-la).
+        for item in self.arm.itens():
+            if item["dados"].get("sessao") == sessao["local"] and item["dados"].get("tela") == "bloqueada":
+                self.arm.remover(item["seq"])
+        self.arm.adicionar("encerramento", {"sessao": sessao["local"], "motivo": "inatividade"}, bloqueada_em)
+        self._encerrar_local(POR_INATIVIDADE)
+        return True
 
     def outro_aluno(self) -> None:
         """Encerra a sessão atual como normal e volta ao login (revezamento)."""
@@ -521,17 +556,19 @@ class Nucleo:
         """Chamado a cada segundo pela thread de trabalho. Barato quando ocioso."""
         agora = self.relogio()
         with self._trava:
-            sessao = self.sessao_atual()
-            if self.modo in (SESSAO, TELA_APAGADA) and sessao is not None:
-                if self._ultimo_sinal is None or (agora - self._ultimo_sinal).total_seconds() >= self.cfg.intervalo_sinal_s:
-                    self._ultimo_sinal = agora
-                    self._enfileirar("sinal", {"sessao": sessao["local"]})
-
+            # Bloqueio e fim por inatividade vêm antes do sinal: o sinal diz se a tela estava em uso.
             if self.modo == SESSAO and (
                 self.plataforma.tela_bloqueada()
                 or self.plataforma.segundos_ocioso() >= self.cfg.minutos_inatividade * 60
             ):
-                self._mudar_modo(TELA_APAGADA)
+                self._bloquear(agora)
+            self._encerrar_se_ficou_bloqueada()
+            sessao = self.sessao_atual()
+            if self.modo in (SESSAO, TELA_APAGADA) and sessao is not None:
+                if self._ultimo_sinal is None or (agora - self._ultimo_sinal).total_seconds() >= self.cfg.intervalo_sinal_s:
+                    self._ultimo_sinal = agora
+                    self._enfileirar("sinal", {"sessao": sessao["local"],
+                                               **({"tela": "bloqueada"} if self.modo == TELA_APAGADA else {})})
 
             if (self.modo in (LOGIN, TELA_APAGADA) and self._maquina_em_uso()
                     and not self.plataforma.janela_em_primeiro_plano(self.janela)):
