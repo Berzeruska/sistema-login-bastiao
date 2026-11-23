@@ -24,13 +24,78 @@ FONTE_AVISO = ("Segoe UI", 20, "bold")
 FUNDO_AVISO = "#b3261e"
 
 
-def mostrar_erro_de_configuracao(texto: str) -> None:
-    """Caixa de aviso usada quando o notebook não está configurado."""
-    from tkinter import messagebox
-    raiz = tk.Tk()
-    raiz.withdraw()
-    messagebox.showerror("Bastião — configuração", texto)
-    raiz.destroy()
+class TelaDeConfiguracao:
+    """Primeira abertura: endereço do site, número da máquina e token.
+
+    Cobre o notebook como a tela de login (fora do --dev): senão, apagar o
+    arquivo de configuração seria um jeito de passar pela trava. Para ligar o
+    Wi-Fi, use Ctrl+Alt+Del: a tela do Windows tem o ícone de rede.
+    """
+
+    def __init__(self, motivo: str, tentar, dev: bool = False):
+        self.tentar, self.dev, self.configurou = tentar, dev, False
+        self._resultados: "queue.Queue[str]" = queue.Queue()
+        self._ocupado = False
+        self.root = tk.Tk()
+        self.root.title("Bastião — configuração")
+        self.root.configure(bg=FUNDO)
+        configurar_janela(self.root, dev, self.root.destroy)
+        quadro = tk.Frame(self.root, bg=FUNDO)
+        quadro.pack(padx=80, pady=60, anchor="nw")
+        tk.Label(quadro, text="Configurar este notebook", font=FONTE_TITULO, fg=TEXTO, bg=FUNDO).pack(anchor="w")
+        tk.Label(quadro, text=motivo + "\nChame o responsável. Esta tela aparece uma vez só.", font=FONTE,
+                 fg=TEXTO, bg=FUNDO, justify="left").pack(anchor="w", pady=(8, 8))
+        self.servidor = self._campo(quadro, "Endereço do site (https://...)", 40)
+        self.numero = self._campo(quadro, "Número da máquina (escrito atrás do notebook)", 10)
+        self.token = self._campo(quadro, "Token da máquina (do painel)", 50)
+        self.token.bind("<Return>", lambda _e: self._salvar())
+        tk.Button(quadro, text="Salvar", command=self._salvar, font=FONTE_BOTAO, bg=DESTAQUE, fg="#000000",
+                  relief="flat", padx=18, pady=8).pack(anchor="w", pady=16)
+        self.msg = tk.Label(quadro, text="", font=FONTE, fg=ERRO, bg=FUNDO, wraplength=900, justify="left")
+        self.msg.pack(anchor="w")
+        self.servidor.focus_set()
+        self.root.after(250, self._laco)
+
+    def _campo(self, pai, rotulo, largura):
+        tk.Label(pai, text=rotulo, font=FONTE, fg=TEXTO, bg=FUNDO).pack(anchor="w", pady=(12, 2))
+        campo = tk.Entry(pai, font=FONTE, width=largura)
+        campo.pack(anchor="w", ipady=4)
+        return campo
+
+    def _salvar(self):
+        if self._ocupado:
+            return
+        self._ocupado = True
+        self.msg.config(text="Conferindo com o site…")
+        dados = (self.servidor.get(), self.numero.get(), self.token.get())
+
+        def tarefa():
+            try:
+                self._resultados.put(self.tentar(*dados))
+            except Exception as erro:  # noqa: BLE001
+                self._resultados.put(f"Erro inesperado: {erro}")
+
+        threading.Thread(target=tarefa, daemon=True).start()
+
+    def _laco(self):
+        try:
+            mensagem = self._resultados.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            self._ocupado = False
+            if not mensagem:
+                self.configurou = True
+                self.root.destroy()
+                return
+            self.msg.config(text=mensagem)
+        if not self.dev:
+            reforcar_trava(self.root)
+        self.root.after(250, self._laco)
+
+    def rodar(self) -> bool:
+        self.root.mainloop()
+        return self.configurou
 
 
 class App:

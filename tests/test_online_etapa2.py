@@ -314,3 +314,10 @@ def test_api_do_professor_usa_turma(com_pin):
     assert {a["turma"] for a in alunos} == {"2º B"} and BRUNO in {a["email"] for a in alunos}
     assert all("pin_hash" not in a for a in alunos)
     assert com_pin.prof("POST", "/api/professor/liberacoes", {"turma": "9Z"}).json["erro"] == "turma_nao_encontrada"
+
+
+def test_rota_da_maquina_devolve_so_nome_e_numero(cenario):
+    assert cenario.nb("GET", "/api/notebook/maquina", token=cenario.token_nb2).json == {"nome": "NB-ESC-02",
+                                                                                        "numero": "02"}
+    assert cenario.nb("GET", "/api/notebook/maquina").json["numero"] is None
+    assert cenario.cliente.get("/api/notebook/maquina").status_code == 401

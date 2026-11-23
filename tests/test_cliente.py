@@ -1,7 +1,7 @@
-"""Cliente (módulo 2, ajustado em 20/11/2026): fila cifrada, login só com o
+"""Cliente (arquitetura online): fila só na memória, login só com o
 servidor (sem login provisório), sessão que continua numa queda curta,
-retomada, espera de 30 s, tela apagada, desbloqueio do adm só online,
-detecção de adulteração e aviso de BURLA DO LOGIN.
+retomada, espera de 30 s, re-lock com o PIN do mesmo aluno, desbloqueio do adm
+só online, configuração na primeira abertura e aviso de BURLA DO LOGIN.
 
 Os testes usam o servidor de verdade (waitress, HTTP real) num banco
 temporário, e um relógio falso compartilhado pelo servidor e pelo cliente.
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 import waitress
-from cryptography.fernet import Fernet
 
 from cliente import nucleo as N
 from cliente.armazenamento import Armazenamento
@@ -43,7 +42,7 @@ class Ambiente:
         regras.criar_adm(self.con, agora, SENHA_ADM)
         prof_id = regras.criar_professor(self.con, agora, SENHA_ADM, "prof.maria", "Maria", SENHA_PROF)
         regras.importar_alunos(self.con, agora, SENHA_ADM, CSV_EXEMPLO)
-        self.token = regras.registrar_maquina(self.con, agora, SENHA_ADM, "NB-ESC-01")
+        self.token = regras.registrar_maquina(self.con, agora, SENHA_ADM, "NB-ESC-01", "01")
         self.token2 = regras.registrar_maquina(self.con, agora, SENHA_ADM, "NB-ESC-02")
         regras.registrar_versao_cliente(self.con, agora, SENHA_ADM, hash_da_versao(), "testes")
         regras.liberar_cadastro(self.con, agora, prof_id, "2B")
@@ -61,14 +60,11 @@ class Ambiente:
     def relogio_cliente(self):
         return (self.relogio() + self.desvio_relogio_cliente).astimezone()
 
-    def novo_nucleo(self, pasta="cliente", token=None):
-        cfg = ConfiguracaoCliente(servidor=self.url, maquina="NB-ESC-01", token=token or self.token,
-                                  chave_fila=getattr(self, "chave", None) or Fernet.generate_key().decode(),
-                                  pasta_dados=str(self.tmp / pasta))
-        self.chave = cfg.chave_fila
-        servidor = Servidor(cfg.servidor, cfg.token, hash_da_versao(), timeout=3)
-        return N.Nucleo(cfg, servidor, Armazenamento(cfg.pasta_dados, cfg.chave_fila), self.plataforma,
-                        relogio=self.relogio_cliente)
+    def novo_nucleo(self, token=None):
+        """Um cliente recém-aberto: nada do anterior sobrevive, porque nada vai ao disco."""
+        cfg = ConfiguracaoCliente(servidor=self.url, numero="01", token=token or self.token)
+        servidor = Servidor(cfg.servidor, cfg.token, hash_da_versao(), timeout=3, permitir_local=True)
+        return N.Nucleo(cfg, servidor, Armazenamento(), self.plataforma, relogio=self.relogio_cliente)
 
     # ---- rede
     def cair_rede(self):
@@ -115,48 +111,61 @@ def entrar(amb, email="bruno.lima@escola.example", turma="2º B", pin="1234"):
 
 # =================================================================== fila
 
-def test_fila_guarda_em_ordem_e_cifrada(tmp_path):
-    chave = Fernet.generate_key().decode()
-    arm = Armazenamento(tmp_path, chave)
-    assert arm.abrir() == []
+def test_fila_guarda_em_ordem_na_memoria():
     from datetime import datetime, timezone
     agora = datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc)
+    arm = Armazenamento()
     for i in range(3):
-        arm.adicionar("sinal", {"sessao": "L-1", "pin": "4321"}, agora)
+        arm.adicionar("sinal", {"sessao": "L-1"}, agora)
     arm.remover(1)
-    # reabrindo, continua igual
-    outra = Armazenamento(tmp_path, chave)
-    assert outra.abrir() == []
-    assert [i["seq"] for i in outra.itens()] == [2, 3]
-    assert outra.adicionar("sinal", {}, agora)["seq"] == 4
-    bruto = (tmp_path / "fila.bin").read_bytes()
-    assert b"4321" not in bruto and b"sinal" not in bruto
+    assert [i["seq"] for i in arm.itens()] == [2, 3] and arm.primeiro()["seq"] == 2
+    assert arm.adicionar("sinal", {"sessao": "L-2"}, agora)["seq"] == 4  # número não se repete
+    assert arm.remover_da_sessao("L-1") == 2 and len(arm) == 1
+    assert Armazenamento().instancia != arm.instancia
 
 
-def test_fila_mexida_e_detectada(tmp_path):
-    chave = Fernet.generate_key().decode()
-    arm = Armazenamento(tmp_path, chave)
-    arm.abrir()
-    arquivo = tmp_path / "fila.bin"
-    dados = bytearray(arquivo.read_bytes())
-    dados[40] ^= 0x01
-    arquivo.write_bytes(bytes(dados))
-    ocorrencias = Armazenamento(tmp_path, chave).abrir()
-    assert [o["tipo"] for o in ocorrencias] == ["fila_adulterada"]
-    assert list(tmp_path.glob("fila.adulterada-*.bin"))  # a cópia mexida fica guardada
+def test_nada_do_cliente_vai_para_o_disco(amb, tmp_path, monkeypatch):
+    """Um dia de uso inteiro com toda escrita em arquivo proibida."""
+    import builtins
+    import os
+    import threading as t
+    principal, real_open, real_os_open = t.get_ident(), builtins.open, os.open
+
+    def open_vigiado(arquivo, modo="r", *a, **k):
+        if t.get_ident() == principal and any(c in modo for c in "wax+"):
+            raise AssertionError(f"o cliente gravou {arquivo}")
+        return real_open(arquivo, modo, *a, **k)
+
+    def os_open_vigiado(caminho, flags, *a, **k):
+        if t.get_ident() == principal and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT):
+            raise AssertionError(f"o cliente gravou {caminho}")
+        return real_os_open(caminho, flags, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", open_vigiado)
+    monkeypatch.setattr(os, "open", os_open_vigiado)
+    entrar(amb, pin="0000")
+    assert entrar(amb).ok
+    amb.passar_minutos(2)
+    amb.cair_rede()
+    amb.passar_minutos(2)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    amb.plataforma.ocioso = 0
+    amb.voltar_rede()
+    amb.avancar(seconds=11)
+    assert amb.nucleo.voltar_da_tela_apagada("1234").ok
+    amb.nucleo.outro_aluno()
+    amb.nucleo.desbloquear_adm(SENHA_ADM)
+    amb.nucleo.sair_da_manutencao()
+    amb.nucleo.desligamento()
 
 
-def test_fila_apagada_e_detectada(tmp_path):
-    chave = Fernet.generate_key().decode()
-    Armazenamento(tmp_path, chave).abrir()
-    (tmp_path / "fila.bin").unlink()
-    assert [o["tipo"] for o in Armazenamento(tmp_path, chave).abrir()] == ["fila_apagada"]
-
-
-def test_fila_com_chave_errada_conta_como_adulterada(tmp_path):
-    Armazenamento(tmp_path, Fernet.generate_key().decode()).abrir()
-    ocorrencias = Armazenamento(tmp_path, Fernet.generate_key().decode()).abrir()
-    assert ocorrencias[0]["tipo"] == "fila_adulterada"
+def test_cliente_nao_tem_mais_arquivo_de_fila_nem_de_log():
+    pasta = Path(__file__).resolve().parent.parent / "cliente"
+    for arquivo in pasta.glob("*.py"):
+        texto = arquivo.read_text(encoding="utf-8")
+        for proibido in ("Fernet", "fila.bin", "fila.id", "FileHandler", "pasta_dados", "adm_hash"):
+            assert proibido not in texto, (arquivo.name, proibido)
 
 
 # ================================================================ online
@@ -331,7 +340,7 @@ def test_espera_de_um_aluno_nao_atinge_outro(amb):
 
 def test_inatividade_apaga_a_tela_e_pede_o_pin(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 5 * 60
+    amb.plataforma.ocioso = 2 * 60
     amb.avancar(seconds=1)
     assert amb.nucleo.modo == N.TELA_APAGADA
     assert not amb.nucleo.voltar_da_tela_apagada("9999").ok
@@ -421,7 +430,7 @@ def test_sessao_tomada_por_outra_maquina_volta_ao_login(amb):
     amb.cair_rede()
     amb.passar_minutos(1)
     # o mesmo aluno entra em outro notebook
-    outro = Servidor(amb.url, amb.token2, hash_da_versao())
+    outro = Servidor(amb.url, amb.token2, hash_da_versao(), permitir_local=True)
     outro.pedir("POST", "/api/notebook/login", {"turma": "2B", "email": "bruno.lima@escola.example", "pin": "1234"})
     amb.voltar_rede()
     amb.avancar(seconds=11)
@@ -458,17 +467,8 @@ def test_sem_rede_o_adm_nao_desbloqueia(amb):
 def test_notebook_nao_guarda_nada_da_senha_do_adm(amb):
     amb.nucleo.desbloquear_adm(SENHA_ADM)
     amb.passar_minutos(31)
-    guardado = json.dumps(amb.nucleo.arm._dados)
-    assert "pbkdf2" not in guardado and "adm_hash" not in guardado and SENHA_ADM not in guardado
-
-
-def test_hash_do_adm_de_versao_antiga_e_apagado_ao_iniciar(amb):
-    amb.nucleo.arm.gravar_estado(adm_hash="pbkdf2_sha256$600000$aa$bb")
-    novo = amb.novo_nucleo()
-    novo.iniciar()
-    assert novo.arm.estado("adm_hash") is None
-    novo.arm.abrir()  # relê do disco
-    assert "adm_hash" not in json.dumps(novo.arm._dados)
+    guardado = repr(amb.nucleo.arm._estado) + repr(amb.nucleo.arm._itens)
+    assert "pbkdf2" not in guardado and SENHA_ADM not in guardado
 
 
 # ======================================================= lista de turmas
@@ -491,10 +491,6 @@ def test_turma_nova_chega_em_ate_30_min_ou_quando_a_rede_volta(amb):
     amb.voltar_rede()
     amb.avancar(seconds=11)
     assert "2º DS" in amb.nucleo.turmas
-
-
-def test_lista_de_turmas_fica_so_na_memoria(amb):
-    assert "3º A" not in json.dumps(amb.nucleo.arm._dados, ensure_ascii=False)
 
 
 def test_login_sem_turma_ou_sem_email_nem_chega_ao_servidor(amb):
@@ -525,59 +521,74 @@ def test_relogio_do_notebook_errado_e_compensado(amb):
 
 # ======================================================= adulteração
 
-def test_cliente_encerrado_a_forca_vira_ocorrencia(amb):
+def test_cliente_fechado_a_forca_volta_travado_e_o_servidor_fecha_a_sessao(amb):
     entrar(amb)
     amb.passar_minutos(1)
-    # processo morto: nada de desligamento(); um cliente novo abre a mesma pasta
-    amb.nucleo = amb.novo_nucleo()
+    amb.nucleo = amb.novo_nucleo()  # processo morto: nada de desligamento()
     amb.nucleo.iniciar()
-    assert amb.nucleo.modo == N.LOGIN
-    ocorrencia = amb.con.execute("SELECT * FROM ocorrencias WHERE tipo = 'cliente_encerrado_a_forca'").fetchone()
-    assert ocorrencia is not None
-    assert ocorrencia["aluno_id"] == amb.sessoes()[-1]["aluno_id"]  # com o aluno da sessão
+    assert amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None  # ninguém herda a sessão
+    amb.passar_minutos(4)
+    amb.varrer()
+    sessao = amb.sessoes()[-1]
+    assert (sessao["tipo_encerramento"], sessao["saida"]) == ("sem_aviso", "2026-11-18T11:01:00+00:00")
+    assert amb.ocorrencias() == []  # abrir de novo não é ocorrência nenhuma
 
 
-def test_desligamento_normal_nao_gera_ocorrencia(amb):
+def test_desligamento_normal_encerra_a_sessao(amb):
     entrar(amb)
     amb.nucleo.desligamento()
     assert amb.sessoes()[-1]["tipo_encerramento"] == "normal"
-    amb.nucleo = amb.novo_nucleo()
-    amb.nucleo.iniciar()
-    assert "cliente_encerrado_a_forca" not in amb.ocorrencias()
 
 
-def test_desligamento_sem_rede_vai_na_proxima_vez(amb):
+def test_desligamento_sem_rede_e_fechado_pelo_ultimo_sinal(amb):
     entrar(amb)
+    amb.passar_minutos(1)
     amb.cair_rede()
     amb.nucleo.desligamento()
     amb.nucleo = amb.novo_nucleo()
-    amb.nucleo.iniciar()  # religou, com rede
-    assert amb.sessoes()[-1]["tipo_encerramento"] == "normal"
+    amb.relogio.avancar(minutes=4)
+    amb.varrer()
+    sessao = amb.sessoes()[-1]
+    assert (sessao["tipo_encerramento"], sessao["saida"]) == ("sem_aviso", "2026-11-18T11:01:00+00:00")
 
 
-def test_fila_apagada_no_notebook_chega_ao_servidor(amb):
+def test_sinais_descartados_de_uma_sessao_tomada_nao_viram_adulteracao(amb):
     entrar(amb)
     amb.cair_rede()
-    amb.passar_minutos(2)
-    (Path(amb.nucleo.cfg.pasta_dados) / "fila.bin").unlink()  # alguém apaga a fila
-    amb.nucleo = amb.novo_nucleo()
-    amb.nucleo.iniciar()
+    amb.passar_minutos(5)  # 5 sinais na fila
+    outro = Servidor(amb.url, amb.token2, hash_da_versao(), permitir_local=True)
+    outro.pedir("POST", "/api/notebook/login", {"turma": "2B", "email": "bruno.lima@escola.example", "pin": "1234"})
     amb.voltar_rede()
     amb.avancar(seconds=11)
-    assert "fila_apagada" in amb.ocorrencias()
-
-
-def test_fila_trocada_chega_ao_servidor_mesmo_sem_o_marcador(amb):
-    entrar(amb)
-    amb.passar_minutos(1)  # o primeiro sinal leva a instância desta fila ao servidor
-    pasta = Path(amb.nucleo.cfg.pasta_dados)
-    (pasta / "fila.bin").unlink()
-    (pasta / "fila.id").unlink()  # apagou tudo: o cliente não percebe...
-    amb.nucleo = amb.novo_nucleo()
-    amb.nucleo.iniciar()
-    entrar(amb)
+    assert amb.nucleo.modo == N.LOGIN and len(amb.nucleo.arm) == 0
+    assert entrar(amb, email="ana.ficticia@escola.example", pin="4321").ok
     amb.passar_minutos(1)
-    assert "fila_reiniciada" in amb.ocorrencias()  # ...mas o servidor percebe
+    assert amb.ocorrencias() == []
+
+
+def test_rede_que_volta_nao_derruba_a_sessao_do_aluno_em_outra_maquina(amb):
+    """O servidor fechou a sessão por falta de sinal e o aluno foi para outro notebook."""
+    entrar(amb)
+    amb.cair_rede()
+    amb.passar_minutos(5)
+    amb.varrer()
+    outro = Servidor(amb.url, amb.token2, hash_da_versao(), permitir_local=True)
+    r = outro.pedir("POST", "/api/notebook/login",
+                    {"turma": "2B", "email": "bruno.lima@escola.example", "pin": "1234"})
+    amb.voltar_rede()
+    amb.avancar(seconds=11)
+    assert amb.nucleo.modo == N.LOGIN  # este volta ao login...
+    assert [(s["id"], s["origem"], s["saida"]) for s in amb.sessoes()][1:] == [(r.dados["sessao_id"], "online", None)]
+
+
+def test_abrir_o_cliente_varias_vezes_nao_gera_ocorrencia(amb):
+    for _ in range(4):
+        assert entrar(amb).ok
+        amb.passar_minutos(2)
+        amb.nucleo.outro_aluno()
+        amb.nucleo = amb.novo_nucleo()
+        amb.nucleo.iniciar()
+    assert amb.ocorrencias() == []
 
 
 def test_uso_sem_sessao_vira_ocorrencia(amb):
@@ -622,33 +633,11 @@ def test_burla_mostra_aviso_na_tela_do_notebook(amb):
     while not amb.nucleo.eventos.empty():
         eventos.append(amb.nucleo.eventos.get_nowait())
     assert (N.AVISO, regras.AVISO_BURLA_DO_LOGIN) in eventos
-    # o aviso fica até o próximo login verificado, mesmo se o cliente reiniciar
-    amb.nucleo.desligamento()
-    amb.nucleo = amb.novo_nucleo()
-    amb.nucleo.iniciar()
+    # o aviso fica até o próximo login verificado (ou o cliente fechar: só há memória)
+    amb.avancar(minutes=5)
     assert amb.nucleo.aviso_atual()
     amb.plataforma.primeiro_plano = True
     assert entrar(amb).ok
-    assert amb.nucleo.aviso_atual() == ""
-
-
-def test_cliente_encerrado_a_forca_nao_e_burla_nem_mostra_aviso(amb):
-    entrar(amb)
-    amb.passar_minutos(1)
-    amb.nucleo = amb.novo_nucleo()  # processo morto (ou bateria acabou); o cliente volta
-    amb.nucleo.iniciar()
-    assert "cliente_encerrado_a_forca" in amb.ocorrencias()  # fica registrado, como ocorrência comum
-    assert regras.severidade_da_ocorrencia("cliente_encerrado_a_forca") == "normal"
-    assert amb.nucleo.aviso_atual() == ""
-    assert regras.ocorrencias_de_burla(amb.con) == []
-
-
-def test_ocorrencia_comum_nao_mostra_aviso(amb):
-    amb.nucleo.desligamento()
-    (Path(amb.nucleo.cfg.pasta_dados) / "fila.bin").unlink()
-    amb.nucleo = amb.novo_nucleo()
-    amb.nucleo.iniciar()
-    assert "fila_apagada" in amb.ocorrencias()
     assert amb.nucleo.aviso_atual() == ""
 
 
@@ -691,13 +680,19 @@ def test_token_revogado_mantem_a_fila_e_nao_libera(amb):
 class InterfaceFalsa(Interface):
     """Dublê da tela: anota o que o cliente pediu, sem abrir janela nenhuma."""
 
-    def __init__(self, acao=None):
-        self.erros = []
+    def __init__(self, acao=None, digitar=None):
         self.rodou_com = None
         self.acao = acao  # o que o "aluno" faz enquanto a tela está aberta
+        self.digitar = list(digitar or [])  # o que o responsável digita na configuração
+        self.motivos, self.mensagens = [], []
 
-    def mostrar_erro(self, texto):
-        self.erros.append(texto)
+    def configurar(self, motivo, tentar, dev=False):
+        self.motivos.append(motivo)
+        for dados in self.digitar:
+            self.mensagens.append(tentar(*dados))
+            if not self.mensagens[-1]:
+                return True
+        return False
 
     def rodar(self, nucleo, dev=False):
         self.rodou_com = (nucleo, dev)
@@ -705,32 +700,305 @@ class InterfaceFalsa(Interface):
             self.acao(nucleo)
 
 
-def test_sem_configuracao_o_cliente_explica_o_que_fazer(tmp_path, capsys):
+def _main(amb, config, tela, *extra):
     from cliente.principal import main
+    return main(["--config", str(config), *extra], interface=tela)
+
+
+def test_primeira_abertura_pede_a_configuracao_e_segue_para_o_login(amb, tmp_path):
+    config = tmp_path / "pasta" / "cliente.json"
+    tela = InterfaceFalsa(digitar=[(amb.url, "01", amb.token)])
+    assert _main(amb, config, tela, "--dev") == 0
+    assert tela.motivos == ["Este notebook ainda não foi configurado."] and tela.mensagens == [""]
+    assert tela.rodou_com is not None  # configurou e já abriu o login
+    assert json.loads(config.read_text()) == {"servidor": amb.url, "numero": "01", "token": amb.token}  # e só isso
+    assert [p.name for p in config.parent.iterdir()] == ["cliente.json"]
+    # da segunda vez, não pergunta mais
     tela = InterfaceFalsa()
-    assert main(["--config", str(tmp_path / "nao-existe.json")], interface=tela) == 1
-    assert len(tela.erros) == 1
-    assert "configurar" in tela.erros[0] and "--token" in tela.erros[0]
-    assert tela.rodou_com is None  # não chegou a abrir a tela de login
-    assert "configurar" in capsys.readouterr().err  # e também sai no terminal
+    assert _main(amb, config, tela, "--dev") == 0 and tela.motivos == []
+
+
+def test_sem_configurar_nao_chega_ao_login(amb, tmp_path):
+    tela = InterfaceFalsa()
+    assert _main(amb, tmp_path / "nao-existe.json", tela, "--dev") == 1
+    assert tela.rodou_com is None
+
+
+@pytest.mark.parametrize("numero,token,trecho", [
+    ("", None, "número da máquina"), ("  ", None, "número da máquina"), ("1 2", None, "número da máquina"),
+    ("99", None, "Este token é da máquina NB-ESC-01, de número 01, e não 99"),
+    ("01", "", "token da máquina"), ("01", "curto", "token da máquina"), ("01", "x" * 43, "não aceitou este token"),
+])
+def test_configuracao_errada_nao_e_gravada(amb, tmp_path, numero, token, trecho):
+    config = tmp_path / "cliente.json"
+    tela = InterfaceFalsa(digitar=[(amb.url, numero, amb.token if token is None else token)])
+    assert _main(amb, config, tela, "--dev") == 1
+    assert trecho in tela.mensagens[0] and not config.exists()
+
+
+def test_maquina_sem_numero_no_painel_nao_configura(amb, tmp_path):
+    tela = InterfaceFalsa(digitar=[(amb.url, "02", amb.token2)])
+    assert _main(amb, tmp_path / "c.json", tela, "--dev") == 1
+    assert "ainda não tem número no painel" in tela.mensagens[0]
+
+
+def test_site_fora_do_ar_nao_configura(amb, tmp_path):
+    config = tmp_path / "c.json"
+    tela = InterfaceFalsa(digitar=[(FORA_DO_AR, "01", amb.token), (amb.url, "01", amb.token)])
+    assert _main(amb, config, tela, "--dev") == 0  # errou, corrigiu e configurou
+    assert "Não consegui falar com o site" in tela.mensagens[0] and tela.mensagens[1] == ""
+
+
+@pytest.mark.parametrize("conteudo", ["", "{quebrado", "[]", "{}", '{"servidor": "https://x.example"}',
+                                      '{"servidor": "http://x.example", "numero": "01", "token": "' + "t" * 30 + '"}',
+                                      '{"servidor": "https://x.example", "numero": "", "token": "' + "t" * 30 + '"}',
+                                      '{"servidor": 5, "numero": 7, "token": null}'])
+def test_configuracao_mexida_ou_apagada_volta_a_tela_de_configuracao(amb, tmp_path, conteudo):
+    config = tmp_path / "cliente.json"
+    config.write_text(conteudo)
+    tela = InterfaceFalsa()
+    assert _main(amb, config, tela) == 1
+    assert len(tela.motivos) == 1 and tela.rodou_com is None  # nunca segue sem uma configuração válida
+
+
+def test_editar_o_arquivo_nao_muda_o_tempo_de_ociosidade(tmp_path):
+    from cliente.configuracao import carregar
+    config = tmp_path / "cliente.json"
+    config.write_text(json.dumps({"servidor": "https://x.example", "numero": "01", "token": "t" * 30,
+                                  "minutos_inatividade": 9999, "intervalo_sinal_s": 1}))
+    cfg = carregar(config)
+    assert (cfg.minutos_inatividade, cfg.intervalo_sinal_s) == (2, 60)
+
+
+@pytest.mark.parametrize("digitado,esperado", [
+    ("bastiao.exemplo", "https://bastiao.exemplo"), (" https://bastiao.exemplo/ ", "https://bastiao.exemplo"),
+    ("https://bastiao.exemplo:8443", "https://bastiao.exemplo:8443"),
+    ("http://bastiao.exemplo", None), ("http://127.0.0.1:8080", None), ("http://localhost", None),
+    ("ftp://bastiao.exemplo", None), ("https://bastiao.exemplo/painel/", None), ("https://a@bastiao.exemplo", None),
+    ("https://u:s@bastiao.exemplo", None), ("https://bastiao.exemplo?x=1", None), ("https://", None), ("", None),
+    (None, None), ("https://bastiao .exemplo", None), ("https://bastiao.exemplo:porta", None),
+])
+def test_endereco_so_https(digitado, esperado):
+    from cliente.configuracao import ErroConfiguracaoCliente, validar_endereco
+    if esperado:
+        assert validar_endereco(digitado) == esperado
+    else:
+        with pytest.raises(ErroConfiguracaoCliente):
+            validar_endereco(digitado)
+
+
+@pytest.mark.parametrize("url,aceita", [("http://127.0.0.1:8080", True), ("http://localhost:8080", True),
+                                        ("http://[::1]:8080", True), ("http://192.168.0.5", False),
+                                        ("http://127.0.0.1.golpe.example", False), ("http://localhost.example", False)])
+def test_http_so_no_dev_e_so_para_a_propria_maquina(url, aceita):
+    from cliente.configuracao import ErroConfiguracaoCliente, validar_endereco
+    with pytest.raises(ErroConfiguracaoCliente):
+        validar_endereco(url)  # sem --dev, nunca
+    with pytest.raises(ValueError):
+        Servidor(url, "t", "v")
+    if aceita:
+        assert validar_endereco(url, permitir_local=True) == url
+        assert Servidor(url, "t", "v", permitir_local=True)
+    else:
+        with pytest.raises(ErroConfiguracaoCliente):
+            validar_endereco(url, permitir_local=True)
+        with pytest.raises(ValueError):
+            Servidor(url, "t", "v", permitir_local=True)
+
+
+def test_sem_dev_a_configuracao_local_nao_vale(amb, tmp_path):
+    config = tmp_path / "cliente.json"
+    config.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
+    tela = InterfaceFalsa(digitar=[(amb.url, "01", amb.token)])
+    assert _main(amb, config, tela) == 1
+    assert "https://" in tela.motivos[0] and "https://" in tela.mensagens[0]
 
 
 def test_cliente_configurado_abre_a_tela_com_o_nucleo(amb, tmp_path):
-    from cliente.configuracao import gerar
-    from cliente.principal import main
     config = tmp_path / "cliente.json"
-    gerar(config, amb.url, "NB-ESC-01", amb.token, pasta_dados=tmp_path / "dados-main")
+    config.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
 
     def aluno_entra(nucleo):
         nucleo.iniciar()
         assert nucleo.entrar("2B", "bruno.lima@escola.example", "1234").ok
 
     tela = InterfaceFalsa(acao=aluno_entra)
-    assert main(["--config", str(config), "--dev"], interface=tela) == 0
+    assert _main(amb, config, tela, "--dev") == 0
     nucleo, dev = tela.rodou_com
     assert dev is True and nucleo.modo == N.SESSAO
-    assert tela.erros == []
     assert amb.sessoes()[-1]["origem"] == "online"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("cliente")] == ["cliente.json"]
+
+
+# ============================================= re-lock: 2 min, só o PIN
+
+def test_relock_so_depois_de_2_minutos(amb):
+    entrar(amb)
+    amb.plataforma.ocioso = 119
+    amb.avancar(seconds=1)
+    assert amb.nucleo.modo == N.SESSAO  # lendo ou vendo um vídeo curto
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    assert amb.nucleo.modo == N.TELA_APAGADA
+
+
+def test_relock_pede_so_o_pin_do_mesmo_aluno_e_continua_a_mesma_sessao(amb):
+    import inspect
+    assert list(inspect.signature(amb.nucleo.voltar_da_tela_apagada).parameters) == ["pin"]  # nem turma nem e-mail
+    entrar(amb)
+    for _ in range(5):
+        amb.plataforma.ocioso = 120
+        amb.avancar(seconds=1)
+        amb.plataforma.ocioso = 0
+        assert amb.nucleo.modo == N.TELA_APAGADA
+        assert amb.nucleo.voltar_da_tela_apagada("1234").ok and amb.nucleo.modo == N.SESSAO
+    assert len(amb.sessoes()) == 1 and amb.sessoes()[0]["saida"] is None  # uma sessão só, sem login de novo
+
+
+def test_relock_nao_aceita_o_pin_de_outro_aluno(amb):
+    entrar(amb)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    assert not amb.nucleo.voltar_da_tela_apagada("4321").ok  # o PIN da Ana
+    assert amb.nucleo.modo == N.TELA_APAGADA
+
+
+def test_na_tela_bloqueada_nao_da_para_fazer_login_por_cima(amb):
+    entrar(amb)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    assert not entrar(amb, email="ana.ficticia@escola.example", pin="4321").ok
+    assert amb.nucleo.modo == N.TELA_APAGADA
+
+
+def test_outro_aluno_exige_o_login_completo(amb):
+    entrar(amb)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    amb.nucleo.outro_aluno()
+    assert amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None
+    assert amb.sessoes()[0]["tipo_encerramento"] == "normal"
+    assert not amb.nucleo.voltar_da_tela_apagada("1234").ok  # não há mais o que desbloquear só com PIN
+    assert not amb.nucleo.entrar("", "", "4321").ok
+    assert entrar(amb, email="ana.ficticia@escola.example", pin="4321").ok
+
+
+def test_relock_mantem_a_espera_de_30_s_do_pin(amb):
+    entrar(amb)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    for _ in range(5):
+        r = amb.nucleo.voltar_da_tela_apagada("0000")
+    assert r.segundos_espera == 30 and not amb.nucleo.voltar_da_tela_apagada("1234").ok
+    amb.relogio.avancar(seconds=30)
+    assert amb.nucleo.voltar_da_tela_apagada("1234").ok
+
+
+def test_contador_do_windows_que_da_a_volta_nao_impede_o_relock():
+    from cliente.plataforma import segundos_entre_ticks
+    assert segundos_entre_ticks(130_000, 10_000) == 120
+    assert segundos_entre_ticks(60_000, 2**32 - 60_000) == 120          # deu a volta (49,7 dias)
+    assert segundos_entre_ticks(2**31 + 120_000 - 2**32, 2**31) == 120  # entregue negativo (24,8 dias)
+
+
+# ===================================== só vale o que o Bastião responde
+
+class _SiteFalso:
+    """Responde sempre a mesma coisa, como um portal de Wi-Fi ou a hospedagem em manutenção."""
+
+    def __init__(self, status, corpo, cabecalhos=()):
+        self.pedidos = []
+
+        def app(environ, start_response):
+            self.pedidos.append((environ["PATH_INFO"], environ.get("HTTP_AUTHORIZATION")))
+            start_response(f"{status} X", [("Content-Type", "text/html"), *cabecalhos])
+            return [corpo]
+        self.http = waitress.create_server(app, host="127.0.0.1", port=0, threads=2)
+        threading.Thread(target=self.http.run, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.http.effective_port}"
+
+
+@pytest.mark.parametrize("status,corpo", [
+    (200, b"<html>Aceite os termos do Wi-Fi</html>"), (200, b"[]"), (200, b'"ok"'), (200, b""), (200, b"{}"),
+    (201, b'{"ok": true}'), (404, b"<html>nao achei</html>"), (403, b"<html>bloqueado</html>"),
+    (503, b'{"erro": "manutencao"}'),
+])
+def test_resposta_que_nao_e_do_bastiao_nao_libera_o_login(amb, status, corpo):
+    falso = _SiteFalso(status, corpo)
+    amb.nucleo.servidor.url = falso.url
+    r = entrar(amb)
+    assert not r.ok and amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None
+    assert amb.nucleo.desbloquear_adm("x").ok is (corpo == b'{"ok": true}')  # (forjar o site todo exige o certificado)
+    falso.http.close()
+
+
+@pytest.mark.parametrize("status,corpo", [
+    (200, b"<html>portal</html>"), (200, b"{}"), (200, b'{"ok": "true"}'), (200, b'{"ok": 1}'), (404, b"<html>"),
+    (502, b"")])
+def test_resposta_que_nao_e_do_bastiao_nao_tira_da_tela_bloqueada(amb, status, corpo):
+    entrar(amb)
+    amb.plataforma.ocioso = 120
+    amb.avancar(seconds=1)
+    falso = _SiteFalso(status, corpo)
+    amb.nucleo.servidor.url = falso.url
+    assert not amb.nucleo.voltar_da_tela_apagada("1234").ok
+    assert amb.nucleo.modo == N.TELA_APAGADA
+    falso.http.close()
+
+
+def test_pagina_de_erro_da_hospedagem_nao_descarta_registro_da_fila(amb):
+    entrar(amb)
+    for status, corpo in ((404, b"<html>"), (403, b"<html>"), (200, b"<html>"), (500, b"{}")):
+        falso = _SiteFalso(status, corpo)
+        amb.nucleo.servidor.url = falso.url
+        amb.passar_minutos(1)
+        falso.http.close()
+    assert len(amb.nucleo.arm) == 4
+    amb.voltar_rede()
+    amb.avancar(seconds=11)
+    assert len(amb.nucleo.arm) == 0
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_redirecionamento_e_recusado_e_o_token_nao_vai_junto(amb, status):
+    outro = _SiteFalso(201, b'{"sessao_id": 1, "ok": true}')
+    falso = _SiteFalso(status, b"", [("Location", outro.url + "/api/notebook/login")])
+    amb.nucleo.servidor.url = falso.url
+    assert not entrar(amb).ok
+    assert falso.pedidos and outro.pedidos == []
+    falso.http.close()
+    outro.http.close()
+
+
+def test_certificado_invalido_nao_conecta(amb, tmp_path):
+    """Um site falso com certificado próprio não engana o cliente."""
+    import shutil
+    import ssl
+    import subprocess
+    if not shutil.which("openssl"):
+        pytest.skip("sem openssl")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+                    "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", str(tmp_path / "k.pem"),
+                    "-out", str(tmp_path / "c.pem")], check=True, capture_output=True)
+    contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    contexto.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    escuta = socket.create_server(("127.0.0.1", 0))
+    recebidos = []
+
+    def atender():
+        try:
+            with contexto.wrap_socket(escuta.accept()[0], server_side=True) as conexao:
+                recebidos.append(conexao.recv(4096))
+        except OSError:
+            pass
+    fio = threading.Thread(target=atender, daemon=True)
+    fio.start()
+    amb.nucleo.servidor.url = f"https://localhost:{escuta.getsockname()[1]}"
+    r = entrar(amb)
+    fio.join(5)
+    assert not r.ok and r.mensagem == N.SEM_CONEXAO
+    assert not any(recebidos)  # nem o token nem o PIN saíram
+    escuta.close()
 
 
 # ===================================================== nada de janelas
@@ -768,16 +1036,18 @@ def test_logica_do_cliente_carrega_sem_tkinter():
         importlib.import_module(f"cliente.{modulo}")  # com o tkinter bloqueado, não pode falhar
 
 
-def test_configurar_gera_arquivo_protegido(tmp_path):
+def test_comando_configurar_gera_arquivo_protegido(amb, tmp_path, capsys):
     import os
     import stat
     from cliente.principal import main
     caminho = tmp_path / "cliente.json"
-    assert main(["configurar", "--servidor", "http://10.0.0.5:8080", "--maquina", "NB-ESC-07",
-                 "--token", "abc", "--config", str(caminho)]) == 0
-    dados = json.loads(caminho.read_text())
-    assert dados["maquina"] == "NB-ESC-07" and len(dados["chave_fila"]) == 44
+    base = ["configurar", "--numero", "01", "--config", str(caminho)]
+    assert main([*base, "--servidor", amb.url, "--token", amb.token]) == 1  # http sem --dev
+    assert "https://" in capsys.readouterr().err and not caminho.exists()
+    assert main([*base, "--servidor", amb.url, "--token", "x" * 43, "--dev"]) == 1
+    assert main([*base, "--servidor", amb.url, "--token", amb.token, "--dev"]) == 0
+    assert set(json.loads(caminho.read_text())) == {"servidor", "numero", "token"}
     if os.name == "posix":
         assert stat.S_IMODE(caminho.stat().st_mode) == 0o600
-    assert main(["configurar", "--servidor", "http://x", "--maquina", "y", "--token", "z",
-                 "--config", str(caminho)]) == 1  # não sobrescreve
+    assert main([*base, "--servidor", amb.url, "--token", amb.token, "--dev"]) == 1  # não sobrescreve
+    assert "já existe" in capsys.readouterr().err

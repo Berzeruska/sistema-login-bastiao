@@ -350,7 +350,7 @@ def test_limite_tambem_segura_o_desbloqueio_do_adm(amb, monkeypatch):  # noqa: F
 
 
 def test_rede_do_cliente_reconhece_o_429_do_limite(amb):  # noqa: F811
-    servidor = Servidor(amb.url, "token-errado", "v", timeout=3)
+    servidor = Servidor(amb.url, "token-errado", "v", timeout=3, permitir_local=True)
     with pytest.raises(LimiteDePedidos) as erro:
         for _ in range(LIMITES_PADRAO["token_invalido_ip"].pedidos + 1):
             try:

@@ -361,22 +361,21 @@ def _ocorrencias(cenario, tipo=None):
     return cenario.con.execute(sql + " ORDER BY id", parametros).fetchall()
 
 
-def test_buraco_na_fila_vira_ocorrencia(com_pin):
+def test_numeracao_pulada_ou_fila_nova_nao_sao_adulteracao(com_pin):
+    """Desde 23/11/2026 a fila vive só na memória do cliente."""
     sessao_id = _login_ao_vivo(com_pin)
-    _sinal(com_pin, sessao_id, fila=_fila(1))
-    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": _fila(2)})
-    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": _fila(5)})
-    lacunas = _ocorrencias(com_pin, "fila_com_lacuna")
-    assert len(lacunas) == 1
-    assert json.loads(lacunas[0]["detalhes"])["faltam_de"] == 3
-    assert json.loads(lacunas[0]["detalhes"])["faltam_ate"] == 4
+    for fila in (_fila(1), _fila(5), _fila(1, "fila-2"), _fila(6)):
+        assert com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": fila}).status_code == 200
+    assert [o for o in _ocorrencias(com_pin) if o["tipo"].startswith("fila")] == []
+    assert com_pin.con.execute("SELECT COUNT(*) FROM registros_sessao WHERE tipo = 'sinal'").fetchone()[0] == 4
 
 
-def test_fila_trocada_vira_ocorrencia(com_pin):
+@pytest.mark.parametrize("fila", ["x", 5, ["a"], {"instancia": "a"}, {"instancia": "a", "seq": 0},
+                                  {"instancia": "a", "seq": True}, {"seq": 1}])
+def test_item_de_fila_invalido_e_recusado(com_pin, fila):
     sessao_id = _login_ao_vivo(com_pin)
-    _sinal(com_pin, sessao_id, fila=_fila(1))
-    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": _fila(1, "fila-2")})
-    assert len(_ocorrencias(com_pin, "fila_reiniciada")) == 1
+    r = com_pin.nb("POST", f"/api/notebook/sessoes/{sessao_id}/sinal", {"fila": fila})
+    assert r.status_code == 400 and r.json["erro"] == "fila_invalida"
 
 
 # =============================================================== versão

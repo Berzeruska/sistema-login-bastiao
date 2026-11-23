@@ -401,11 +401,9 @@ def test_ocorrencias_com_maquina_horario_e_aluno(prof, con, relogio, cfg, maquin
                  "janela_contornada"):
         regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()),
                                                sessao if tipo == "cliente_encerrado_a_forca" else None)
-    regras.conferir_fila(con, relogio(), maquina, {"instancia": "a", "seq": 1})
-    regras.conferir_fila(con, relogio(), maquina, {"instancia": "b", "seq": 1})
     regras.conferir_versao(con, relogio(), con.execute("SELECT * FROM maquinas").fetchone(), None)
     texto = prof.texto("/painel/ocorrencias")
-    for rotulo in ("Fila do notebook alterada", "Fila do notebook apagada", "Fila do notebook trocada por outra",
+    for rotulo in ("Fila do notebook alterada", "Fila do notebook apagada",
                    "Cliente encerrado sem aviso", "Tela de verificação empurrada para trás",
                    "Tela de verificação minimizada ou escondida",
                    "Máquina ativa sem versão do cliente"):
@@ -698,7 +696,7 @@ def test_demo_tem_de_tudo_e_cadeia_valida(banco_demo):
                        (regras.MOTIVO_NOVO_LOGIN_ALUNO,)).fetchone()[0]
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE tipo_encerramento = 'sem_aviso'").fetchone()[0]
     tipos = {r[0] for r in con.execute("SELECT tipo FROM ocorrencias")}
-    assert {"fila_adulterada", "fila_apagada", "fila_reiniciada", "fila_com_lacuna", "cliente_encerrado_a_forca",
+    assert {"fila_adulterada", "fila_apagada", "cliente_encerrado_a_forca",
             "uso_sem_sessao", "janela_contornada", "versao_desconhecida", "versao_ausente"} <= tipos
     con.close()
 

@@ -8,7 +8,7 @@ import ctypes
 import threading
 from ctypes import wintypes
 
-from .plataforma import Plataforma
+from .plataforma import Plataforma, segundos_entre_ticks
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -48,7 +48,7 @@ class PlataformaWindows(Plataforma):
         info.cbSize = ctypes.sizeof(info)
         if not user32.GetLastInputInfo(ctypes.byref(info)):
             return 0.0
-        return max(0, kernel32.GetTickCount() - info.dwTime) / 1000.0
+        return segundos_entre_ticks(kernel32.GetTickCount(), info.dwTime)
 
     def tela_bloqueada(self) -> bool:
         # Com a tela bloqueada, a área de trabalho de entrada deixa de ser a

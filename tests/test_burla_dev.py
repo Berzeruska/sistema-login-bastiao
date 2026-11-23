@@ -3,6 +3,7 @@
 
 Nenhum teste abre janela (a janela é de mentira)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -64,8 +65,7 @@ def test_bateria_ou_falta_de_energia_nao_e_burla(amb):
     amb.passar_minutos(1)
     amb.nucleo = amb.novo_nucleo()  # desligou de repente; o cliente volta depois
     amb.nucleo.iniciar()
-    assert amb.ocorrencias() == ["cliente_encerrado_a_forca"]  # ocorrência comum
-    assert regras.ocorrencias_de_burla(amb.con) == []
+    assert amb.ocorrencias() == []  # nem ocorrência comum: o servidor só fecha a sessão
     assert regras.burlas_nao_verificadas(amb.con) == 0
     assert amb.nucleo.aviso_atual() == ""
 
@@ -112,11 +112,15 @@ def test_tela_tk_passa_o_dev_para_a_trava():
 
 
 @pytest.mark.parametrize("argumentos,vigia", [(["--dev"], False), ([], True)])
-def test_dev_desliga_a_vigia_de_burla(amb, tmp_path, argumentos, vigia):
-    from cliente.configuracao import gerar
+def test_dev_desliga_a_vigia_de_burla(amb, tmp_path, monkeypatch, argumentos, vigia):
+    from cliente.configuracao import carregar
+    from cliente.rede import Servidor
     from cliente.principal import main as main_cliente
     config = tmp_path / "cliente.json"
-    gerar(config, amb.url, "NB-ESC-01", amb.token, pasta_dados=tmp_path / "dados-dev")
+    config.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
+    if not argumentos:  # sem --dev, http://127.0.0.1 não vale: aceita só neste teste
+        monkeypatch.setattr("cliente.principal.carregar", lambda *a, **k: carregar(config, permitir_local=True))
+        monkeypatch.setattr("cliente.principal.Servidor", lambda *a, **k: Servidor(*a, **{**k, "permitir_local": True}))
     tela = InterfaceFalsa()
     assert main_cliente(["--config", str(config), *argumentos], interface=tela) == 0
     nucleo, dev = tela.rodou_com

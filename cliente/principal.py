@@ -3,17 +3,18 @@
 Este módulo não importa tkinter. A tela chega pela `Interface` (interface.py):
 a real (Tkinter) só é criada quando ninguém passa outra, ou seja, quando o
 cliente é aberto de propósito. Os testes passam um dublê.
+
+Nada de arquivo de log: no disco do notebook fica só a configuração. No --dev,
+as mensagens saem no terminal.
 """
 
 import argparse
 import logging
 import sys
 import threading
-from logging.handlers import RotatingFileHandler
-from pathlib import Path
 
 from .armazenamento import Armazenamento
-from .configuracao import CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, main_configurar
+from .configuracao import CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, main_configurar
 from .integridade import hash_da_versao
 from .interface import Interface, InterfaceTk
 from .nucleo import Nucleo, Trabalhador
@@ -21,13 +22,29 @@ from .plataforma import plataforma_atual
 from .rede import Servidor
 
 
-def montar(cfg) -> Nucleo:
-    servidor = Servidor(cfg.servidor, cfg.token, hash_da_versao(), cfg.timeout_s)
-    armazenamento = Armazenamento(cfg.pasta_dados, cfg.chave_fila)
+def montar(cfg, dev: bool = False) -> Nucleo:
+    servidor = Servidor(cfg.servidor, cfg.token, hash_da_versao(), cfg.timeout_s, permitir_local=dev)
     plataforma = plataforma_atual()
-    nucleo = Nucleo(cfg, servidor, armazenamento, plataforma)
+    nucleo = Nucleo(cfg, servidor, Armazenamento(), plataforma)
     plataforma.ao_desligar(nucleo.desligamento)
     return nucleo
+
+
+def _carregar_ou_configurar(caminho, interface: Interface, dev: bool):
+    """Sem número configurado o notebook não valida ninguém: pede a configuração."""
+    try:
+        return carregar(caminho, permitir_local=dev)
+    except ErroConfiguracaoCliente as erro:
+        motivo = str(erro)
+
+    def tentar(servidor: str, numero: str, token: str) -> str:
+        try:
+            configurar(caminho, servidor, numero, token, hash_da_versao(), permitir_local=dev)
+        except ErroConfiguracaoCliente as erro:
+            return str(erro)
+        return ""
+
+    return carregar(caminho, permitir_local=dev) if interface.configurar(motivo, tentar, dev) else None
 
 
 def main(argv=None, interface: Interface | None = None) -> int:
@@ -36,24 +53,18 @@ def main(argv=None, interface: Interface | None = None) -> int:
         return main_configurar(argv[1:])
     parser = argparse.ArgumentParser(prog="python -m cliente")
     parser.add_argument("--config", default=str(CAMINHO_PADRAO))
-    parser.add_argument("--dev", action="store_true", help="janela comum, que fecha (só para desenvolvimento)")
+    parser.add_argument("--dev", action="store_true", help="janela comum, que fecha, e aceita http://127.0.0.1 (só para desenvolvimento)")
     args = parser.parse_args(argv)
     interface = interface or InterfaceTk()
-    try:
-        cfg = carregar(args.config)
-    except ErroConfiguracaoCliente as erro:
-        print(erro, file=sys.stderr)
-        interface.mostrar_erro(str(erro))
+    if args.dev:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    else:
+        logging.getLogger("bastiao").addHandler(logging.NullHandler())
+    cfg = _carregar_ou_configurar(args.config, interface, args.dev)
+    if cfg is None:
         return 1
 
-    Path(cfg.pasta_dados).mkdir(parents=True, exist_ok=True)
-    manipulador = RotatingFileHandler(Path(cfg.pasta_dados) / "cliente.log", maxBytes=200_000, backupCount=2,
-                                      encoding="utf-8")
-    manipulador.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    logging.getLogger("bastiao").addHandler(manipulador)
-    logging.getLogger("bastiao").setLevel(logging.INFO)
-
-    nucleo = montar(cfg)
+    nucleo = montar(cfg, args.dev)
     nucleo.vigiar_burla = not args.dev  # no --dev não há trava, logo não há burla
     trabalhador = Trabalhador(nucleo)
 
@@ -66,6 +77,4 @@ def main(argv=None, interface: Interface | None = None) -> int:
         interface.rodar(nucleo, dev=args.dev)
     finally:
         trabalhador.parar.set()
-        logging.getLogger("bastiao").removeHandler(manipulador)
-        manipulador.close()
     return 0

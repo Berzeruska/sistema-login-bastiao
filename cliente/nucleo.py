@@ -6,8 +6,12 @@ Regras gerais:
   tela diz "Sem conexão com o servidor — chame o responsável". Não existe
   login provisório.
 - Uma sessão já verificada continua numa queda curta de rede: sinais e
-  encerramento ficam na fila cifrada e sobem, em ordem, quando a rede volta.
-- Rede só com timeout de 3 s, para a tela nunca congelar.
+  encerramento ficam na fila, na memória, e sobem em ordem quando a rede volta.
+- Nada é gravado no disco (ver armazenamento.py).
+- Re-lock: 2 min sem teclado nem mouse, ou tela do Windows bloqueada, e a tela
+  volta pedindo SÓ o PIN do mesmo aluno, conferido no site. "Outro aluno"
+  encerra a sessão e aí pede o login completo.
+- Rede com timeout, e fora da thread da tela, para ela nunca congelar.
 - A tela (tela.py) nunca chama estes métodos na thread dela: usa threads
   em segundo plano, e recebe as mudanças de modo pela fila `eventos`.
 
@@ -16,8 +20,7 @@ Modos: login -> sessao -> tela_apagada -> sessao ...; e manutencao (adm).
 BURLA DO LOGIN = a máquina usada por cima da tela de verificação: a tela
 empurrada para trás ou minimizada COM o notebook em uso (o cliente vivo
 detecta). Não dispara com bateria acabando, falta de energia, desligamento
-normal nem com a tela do Windows bloqueada. "Cliente encerrado à força",
-sozinho, é só uma ocorrência comum (não distingue sabotagem de bateria).
+normal nem com a tela do Windows bloqueada.
 Quando o servidor confirma a burla, o aviso aparece na tela do notebook.
 """
 
@@ -49,7 +52,6 @@ ADM_SEM_CONEXAO = "Sem conexão com o servidor: o desbloqueio do adm precisa da 
 MAQUINA_RECUSADA = "Este notebook não está autorizado no servidor — chame o responsável"
 
 ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
-INTERVALO_BATIMENTO = timedelta(seconds=60)
 INTERVALO_TURMAS = timedelta(minutes=30)
 INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
 OCIOSO_CONTA_COMO_USO_S = 30
@@ -85,7 +87,6 @@ class Nucleo:
         self._proxima_tentativa_rede: datetime | None = None
         self._limite_ate: datetime | None = None  # o servidor pediu para esperar (limite de pedidos)
         self._ultimo_sinal: datetime | None = None
-        self._ultimo_batimento: datetime | None = None
         self._ultimas_turmas: datetime | None = None
         self.turmas: list[str] = []  # só na memória; vem do servidor
         self._ultimo_uso_sem_sessao: datetime | None = None
@@ -97,28 +98,9 @@ class Nucleo:
     # =============================================================== início
 
     def iniciar(self) -> None:
-        with self._trava:
-            for ocorrencia in self.arm.abrir():
-                self._enfileirar_ocorrencia(ocorrencia["tipo"], ocorrencia["detalhes"])
-            # Versões antigas guardavam aqui o hash da senha do adm: apaga.
-            self.arm.apagar_estado("adm_hash")
-            batimento = self.arm.estado("batimento")
-            sessao = self.arm.estado("sessao")
-            if batimento and not self.arm.estado("encerrado_limpo", True):
-                # A última execução não terminou direito: processo morto,
-                # tela de login fechada à força, ou queda de energia.
-                self._enfileirar_ocorrencia(
-                    "cliente_encerrado_a_forca",
-                    {"ultimo_batimento": batimento, "modo": self.arm.estado("modo"),
-                     "aluno": {"turma": sessao.get("turma"), "email": sessao.get("email")} if sessao else None},
-                    sessao["local"] if sessao else None,
-                )
-            # A sessão que ficou aberta não continua: o servidor a fecha por
-            # falta de sinal, e o aluno entra de novo.
-            agora = self.relogio()
-            self.arm.gravar_estado(sessao=None, encerrado_limpo=False, batimento=agora.isoformat(), modo=LOGIN)
-            self._ultimo_batimento = agora
-            self.modo = LOGIN
+        # Sempre começa travado: uma sessão de antes (cliente fechado, queda de
+        # energia) não continua. O servidor a fecha, e o aluno entra de novo.
+        self.modo = LOGIN
         self.ciclo()
 
     # ============================================================ utilidades
@@ -128,7 +110,6 @@ class Nucleo:
 
     def _mudar_modo(self, modo: str, mensagem: str = "") -> None:
         self.modo = modo
-        self.arm.gravar_estado(modo=modo)
         self.eventos.put((modo, mensagem))
 
     def _enfileirar(self, tipo: str, dados: dict) -> dict:
@@ -356,7 +337,7 @@ class Nucleo:
             local, token = f"L-{uuid.uuid4().hex}", secrets.token_urlsafe(32)
 
             # Só o servidor libera. Tenta sempre (sem a espera de 10 s entre
-            # tentativas): o aluno está na frente, e o timeout é de 3 s.
+            # tentativas): o aluno está na frente, e as chamadas têm timeout.
             if self.enviar_fila() != "vazia":
                 return self._sem_servidor()
             try:
@@ -367,6 +348,8 @@ class Nucleo:
                 return self._sem_servidor()
             if not resposta.ok:
                 return self._resultado_de_erro(resposta, chave)
+            if type(resposta.dados.get("sessao_id")) is not int:
+                return self._sem_servidor()  # não é a resposta de um login: não libera
             self._limpar_espera(chave)
             self._guardar_sessao_servidor(local, resposta.dados["sessao_id"], token)
             self._limpar_aviso()
@@ -429,7 +412,7 @@ class Nucleo:
         if resposta.erro == "sessao_encerrada":
             resposta = self._retomar(local, self._agora_iso(), pin)
             if resposta == "ok":
-                resposta = Resposta(200, {})
+                resposta = Resposta(200, {"ok": True})
             elif resposta == "sem_rede":
                 return None
             elif resposta == "recusada" or resposta.erro in ("retomada_recusada", "sessao_nao_encontrada"):
@@ -438,6 +421,8 @@ class Nucleo:
                 return Resultado(False, "Sua sessão foi encerrada no servidor. Entre de novo.")
         if not resposta.ok:
             return self._resultado_de_erro(resposta, chave)
+        if resposta.dados.get("ok") is not True:
+            return None  # não é a confirmação do PIN: continua bloqueado
         self._limpar_espera(chave)
         self._mudar_modo(SESSAO)
         return Resultado(True)
@@ -467,7 +452,7 @@ class Nucleo:
                 return self._sem_servidor()
             except SemRede:
                 return Resultado(False, ADM_SEM_CONEXAO)
-            if not resposta.ok:
+            if not resposta.ok or resposta.dados.get("ok") is not True:
                 return Resultado(False, resposta.dados.get("mensagem") or "Senha incorreta.")
             self._mudar_modo(MANUTENCAO)
             return Resultado(True)
@@ -525,10 +510,10 @@ class Nucleo:
             sessao = self.sessao_atual()
             if sessao is not None:
                 self._enfileirar("encerramento", {"sessao": sessao["local"]})
-            self.arm.gravar_estado(sessao=None, encerrado_limpo=True)
+            self.arm.gravar_estado(sessao=None)
             self.modo = LOGIN
             if self._rede_liberada():
-                self.enviar_fila()  # uma tentativa; o que não subir vai na próxima vez
+                self.enviar_fila()  # uma tentativa; se não subir, o servidor fecha pelo último sinal
 
     # ==================================================================== ciclo
 
@@ -536,10 +521,6 @@ class Nucleo:
         """Chamado a cada segundo pela thread de trabalho. Barato quando ocioso."""
         agora = self.relogio()
         with self._trava:
-            if self._ultimo_batimento is None or agora - self._ultimo_batimento >= INTERVALO_BATIMENTO:
-                self._ultimo_batimento = agora
-                self.arm.gravar_estado(batimento=agora.isoformat())
-
             sessao = self.sessao_atual()
             if self.modo in (SESSAO, TELA_APAGADA) and sessao is not None:
                 if self._ultimo_sinal is None or (agora - self._ultimo_sinal).total_seconds() >= self.cfg.intervalo_sinal_s:

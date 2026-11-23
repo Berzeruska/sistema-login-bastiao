@@ -8,6 +8,13 @@ import os
 from typing import Callable
 
 
+def segundos_entre_ticks(agora_ms: int, ultimo_ms: int) -> float:
+    """O contador do Windows tem 32 bits e dá a volta a cada 49,7 dias (e o
+    ctypes o entrega negativo a partir de 24,8). Sem a máscara, um notebook há
+    muito tempo ligado nunca ficaria "ocioso", e a tela não voltaria."""
+    return ((agora_ms - ultimo_ms) & 0xFFFFFFFF) / 1000.0
+
+
 class Plataforma:
     def segundos_ocioso(self) -> float:
         """Segundos desde o último toque no teclado ou no mouse."""

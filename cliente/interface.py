@@ -6,10 +6,17 @@ com a tela por esta interface. Em uso real, a implementação é a do Tkinter
 usa-se um dublê que só anota o que foi pedido, sem abrir janela nenhuma.
 """
 
+from typing import Callable
+
 
 class Interface:
-    def mostrar_erro(self, texto: str) -> None:
-        """Avisa algo que impede o cliente de abrir (ex.: notebook não configurado)."""
+    def configurar(self, motivo: str, tentar: Callable[[str, str, str], str], dev: bool = False) -> bool:
+        """Primeira abertura: pede endereço do site, número da máquina e token.
+
+        `tentar(servidor, numero, token)` devolve "" quando configurou, ou a
+        mensagem de erro para mostrar. Devolve True quando configurou; False só
+        no --dev, se a janela for fechada.
+        """
         raise NotImplementedError
 
     def rodar(self, nucleo, dev: bool = False) -> None:
@@ -20,9 +27,9 @@ class Interface:
 class InterfaceTk(Interface):
     """A tela real. O tkinter só é importado aqui dentro, na hora de usar."""
 
-    def mostrar_erro(self, texto: str) -> None:
-        from .tela import mostrar_erro_de_configuracao
-        mostrar_erro_de_configuracao(texto)
+    def configurar(self, motivo, tentar, dev=False) -> bool:
+        from .tela import TelaDeConfiguracao
+        return TelaDeConfiguracao(motivo, tentar, dev=dev).rodar()
 
     def rodar(self, nucleo, dev: bool = False) -> None:
         from .tela import App

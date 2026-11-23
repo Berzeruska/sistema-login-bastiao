@@ -1056,36 +1056,21 @@ def maquinas_suspeitas(con) -> list[sqlite3.Row]:
 
 # ------------------------------------------------------------------- fila
 
-def conferir_fila(con, agora, maquina, fila) -> dict | None:
-    """Controle dos itens que chegam pela fila do notebook.
+def conferir_fila(con, maquina, fila) -> dict | None:
+    """Reconhece item reenviado pela fila do notebook ({instancia, seq}).
 
-    Cada item traz {instancia, seq}. Devolve a resposta guardada se o item já
-    foi processado (reenvio depois de uma resposta perdida); senão, None.
-    Uma fila nova (instância diferente) ou um buraco na numeração viram
-    ocorrência: indicam itens apagados no notebook.
+    Devolve a resposta guardada se o item já foi processado (a resposta
+    anterior se perdeu no caminho); senão, None. A fila vive só na memória do
+    cliente: instância nova a cada abertura e números pulados (itens de uma
+    sessão que acabou) são normais, e não indício de adulteração.
     """
     if not fila:
         return None
+    if not isinstance(fila, dict):
+        raise ErroRegra("fila_invalida", "Item de fila sem instância ou sequência válida.")
     instancia, seq = str(fila.get("instancia") or ""), fila.get("seq")
     if not instancia or not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
         raise ErroRegra("fila_invalida", "Item de fila sem instância ou sequência válida.")
-    with transacao(con):
-        atual = con.execute("SELECT fila_instancia, fila_ultimo_seq FROM maquinas WHERE id = ?",
-                            (maquina["id"],)).fetchone()
-        ultimo = atual["fila_ultimo_seq"]
-        if atual["fila_instancia"] != instancia:
-            if atual["fila_instancia"] is not None:
-                _ocorrencia(con, agora, maquina, "fila_reiniciada", Momento(agora),
-                            detalhes={"instancia_anterior": atual["fila_instancia"],
-                                      "ultimo_seq_anterior": ultimo, "instancia_nova": instancia})
-            ultimo = 0
-            con.execute("UPDATE maquinas SET fila_instancia = ?, fila_ultimo_seq = 0 WHERE id = ?",
-                        (instancia, maquina["id"]))
-        if seq > ultimo + 1:
-            _ocorrencia(con, agora, maquina, "fila_com_lacuna", Momento(agora),
-                        detalhes={"instancia": instancia, "faltam_de": ultimo + 1, "faltam_ate": seq - 1})
-        if seq > ultimo:
-            con.execute("UPDATE maquinas SET fila_ultimo_seq = ? WHERE id = ?", (seq, maquina["id"]))
     linha = con.execute(
         "SELECT resposta FROM fila_processados WHERE maquina_id = ? AND instancia = ? AND seq = ?",
         (maquina["id"], instancia, seq),
@@ -1398,6 +1383,12 @@ def retomar_sessao(con, agora, cfg: Configuracao, maquina, token_anterior, token
             con.execute("UPDATE sessoes SET token_hash = ?, ultimo_contato = ? WHERE id = ?",
                         (_hash_token_sessao(token_novo), para_texto(agora), ja["id"]))
         return {"sessao_id": ja["id"], "ja_retomada": True}
+
+    if con.execute("SELECT 1 FROM sessoes WHERE id > ? AND (aluno_id = ? OR maquina_id = ?)",
+                   (anterior["id"], anterior["aluno_id"], maquina["id"])).fetchone():
+        # Depois daquela sessão, o aluno entrou em outra máquina (ou outra pessoa
+        # nesta): retomar, sem PIN, derrubaria uma sessão verificada.
+        raise ErroRegra("retomada_recusada", "Houve outro login depois desta sessão. Faça login de novo.", 409)
 
     aluno = con.execute(SQL_ALUNO + " WHERE a.id = ?", (anterior["aluno_id"],)).fetchone() \
         if anterior["aluno_id"] is not None else None

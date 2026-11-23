@@ -29,7 +29,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 2. Escolhe a turma, digita e-mail e PIN.
 3. O `.exe` envia ao site; o site valida.
 4. **Validou:** a tela some e o note libera. O site grava o log (e-mail, número da máquina, hora).
-5. Durante o uso, o `.exe` avisa o site de tempos em tempos.
+5. Durante o uso, o `.exe` avisa o site de tempos em tempos (60 s). Numa queda curta de rede, os avisos esperam **na memória** e sobem depois; se o `.exe` fechar, o site encerra a sessão pelo último aviso.
 6. **Ocioso por 2 minutos:** a tela volta e pede só o **PIN do mesmo aluno**, validado online, para outra pessoa não herdar a sessão. O botão **"Outro aluno"** encerra a sessão e pede o login completo. (Decidido em 23/11/2026; antes: 30 s e login completo.)
 7. **PIN errado ou sem internet:** continua travado.
 
@@ -46,7 +46,8 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 ## O número da máquina
 
 - Cada notebook tem um número fixo, posto **manualmente, uma vez**, na configuração inicial do `.exe`.
-- É a **única** coisa que fica no PC, junto do endereço do site. **Nenhum dado de aluno, nenhum PIN** fica no notebook.
+- É a **única** coisa que fica no PC, junto do endereço do site e do **token da máquina**. **Nenhum dado de aluno, nenhum PIN**, nenhuma fila e nenhum log ficam no notebook.
+- Ao configurar, o site confirma que o token vale e que o número é o daquela máquina no painel. A tela de configuração também cobre o notebook; se o arquivo for apagado ou estragado, ela volta.
 - Um note sem número configurado não valida; pede a configuração.
 
 ## Segurança (agora na internet)

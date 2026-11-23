@@ -218,10 +218,6 @@ class _Semeador:
         regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=17), m["NB-ESC-07"], "janela_contornada",
                                                Momento(t + timedelta(minutes=17)), None,
                                                {"como": "janela minimizada ou escondida"})
-        # Fila com buraco (itens apagados) e fila trocada por outra, percebidas pelo servidor.
-        regras.conferir_fila(con, t + timedelta(minutes=20), m["NB-ESC-06"], {"instancia": "fila-demo-a", "seq": 1})
-        regras.conferir_fila(con, t + timedelta(minutes=21), m["NB-ESC-06"], {"instancia": "fila-demo-a", "seq": 7})
-        regras.conferir_fila(con, t + timedelta(minutes=25), m["NB-ESC-06"], {"instancia": "fila-demo-b", "seq": 1})
 
 
 def semear_demo(caminho_banco, caminho_config, agora=None, banco_real=None) -> dict:

@@ -75,10 +75,6 @@ CREATE TABLE IF NOT EXISTS maquinas (
     token_hash TEXT NOT NULL UNIQUE,
     numero_fisico TEXT UNIQUE,
     revogada_em TEXT,
-    -- Fila do notebook: cada item enviado tem um número de sequência; um
-    -- buraco na numeração ou uma fila "nova" viram ocorrência.
-    fila_instancia TEXT,
-    fila_ultimo_seq INTEGER NOT NULL DEFAULT 0,
     -- Versão do cliente apresentada: 'ok', 'desconhecida' ou 'ausente'.
     versao_hash TEXT,
     versao_status TEXT,

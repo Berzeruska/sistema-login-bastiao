@@ -1,13 +1,19 @@
-"""Conversa com o servidor. Toda chamada tem timeout (3 s por padrão).
+"""Conversa com o site. Só HTTPS, e toda chamada tem timeout.
 
 Quem chama nunca é a tela: as chamadas rodam em segundo plano (ver nucleo.py).
+
+Só vale como resposta o que o próprio Bastião responde (um objeto JSON). Uma
+página de manutenção da hospedagem ou do portal do Wi-Fi conta como "sem rede":
+não libera a tela e não descarta registro da fila.
 """
 
+import http.client
+import ipaddress
 import json
-import socket
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 class SemRede(Exception):
@@ -37,6 +43,24 @@ def _segundos(dados: dict) -> int:
         return 60
 
 
+def e_local(url: str) -> bool:
+    """O endereço é o desta própria máquina? (só para desenvolvimento e testes)"""
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+class _SemRedirecionar(urllib.request.HTTPRedirectHandler):
+    """Um redirecionamento levaria o token e o PIN a outro endereço: recusa."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 @dataclass
 class Resposta:
     status: int
@@ -52,11 +76,15 @@ class Resposta:
 
 
 class Servidor:
-    def __init__(self, url: str, token: str, versao_hash: str, timeout: float = 3.0):
+    def __init__(self, url: str, token: str, versao_hash: str, timeout: float = 8.0, permitir_local: bool = False):
+        if not url.startswith("https://") and not (permitir_local and url.startswith("http://") and e_local(url)):
+            raise ValueError("o endereço do site precisa ser https://")
         self.url = url.rstrip("/")
         self.token = token
         self.versao_hash = versao_hash
         self.timeout = timeout
+        # O contexto TLS padrão confere o certificado e o nome do site.
+        self._abridor = urllib.request.build_opener(_SemRedirecionar)
 
     def pedir(self, metodo: str, caminho: str, corpo: dict | None = None) -> Resposta:
         pedido = urllib.request.Request(
@@ -66,24 +94,27 @@ class Servidor:
                      "X-Versao-Cliente": self.versao_hash},
         )
         try:
-            with urllib.request.urlopen(pedido, timeout=self.timeout) as resposta:
-                return Resposta(resposta.status, self._ler(resposta))
-        except urllib.error.HTTPError as erro:
-            dados = self._ler(erro)
-            if erro.code >= 500:
-                raise SemRede(f"erro {erro.code} no servidor") from erro
-            if erro.code == 401 and dados.get("erro") in ("token_ausente", "token_invalido", "maquina_revogada"):
-                raise TokenRecusado(dados.get("mensagem", "token recusado")) from erro
-            if erro.code == 429 and dados.get("erro") == "limite_de_pedidos":
-                raise LimiteDePedidos(dados.get("mensagem", ""), _segundos(dados)) from erro
-            return Resposta(erro.code, dados)
-        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as erro:
+            try:
+                with self._abridor.open(pedido, timeout=self.timeout) as resposta:
+                    status, dados = resposta.status, self._ler(resposta)
+            except urllib.error.HTTPError as erro:
+                with erro:
+                    status, dados = erro.code, self._ler(erro)
+        except (OSError, http.client.HTTPException) as erro:  # inclui URLError, timeout e certificado inválido
             raise SemRede(str(erro)) from erro
+        if status >= 500 or 300 <= status < 400 or dados is None:
+            raise SemRede(f"resposta {status} que não é do Bastião")
+        if status == 401 and dados.get("erro") in ("token_ausente", "token_invalido", "maquina_revogada"):
+            raise TokenRecusado(dados.get("mensagem", "token recusado"))
+        if status == 429 and dados.get("erro") == "limite_de_pedidos":
+            raise LimiteDePedidos(dados.get("mensagem", ""), _segundos(dados))
+        return Resposta(status, dados)
 
     @staticmethod
-    def _ler(resposta) -> dict:
+    def _ler(resposta) -> dict | None:
+        """O objeto JSON da resposta, ou None se não for um."""
         try:
-            dados = json.loads(resposta.read() or b"{}")
-            return dados if isinstance(dados, dict) else {}
+            dados = json.loads(resposta.read())
         except ValueError:
-            return {}
+            return None
+        return dados if isinstance(dados, dict) else None

@@ -246,7 +246,7 @@ def pela_fila(maquina, dados: dict, executar, status: int = 200):
     repetir o efeito.
     """
     fila = dados.get("fila")
-    salva = regras.conferir_fila(banco(), agora(), maquina, fila)
+    salva = regras.conferir_fila(banco(), maquina, fila)
     if salva is not None:
         return jsonify({**salva, "duplicado": True}), status
     resposta = executar()
@@ -383,6 +383,12 @@ def registrar_rotas(app: Flask) -> None:
                 resposta["aviso"] = regras.AVISO_BURLA_DO_LOGIN  # mostrado na tela do próprio notebook
             return resposta
         return pela_fila(maquina, dados, executar, 201)
+
+    @app.get("/api/notebook/maquina")
+    def notebook_maquina():
+        # Usada na configuração: o número digitado é mesmo o desta máquina?
+        maquina = maquina_autenticada()
+        return jsonify({"nome": maquina["nome"], "numero": maquina["numero_fisico"]})
 
     @app.get("/api/notebook/turmas")
     def notebook_turmas():
