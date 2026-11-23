@@ -14,6 +14,9 @@
     <ul>{% for a in previa.turma_diferente %}<li>{{ a.nome }} ({{ a.email }}): está em {{ a.turma_atual }}, no arquivo {{ a.turma_arquivo }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
+  {% if previa.desativados %}
+  <div class="msg aviso"><strong>Desativados que estão no arquivo</strong> (continuam desativados): {{ previa.desativados|map(attribute='nome')|join(', ') }}.</div>
+  {% endif %}
   {% if previa.possiveis_duplicados %}
   <div class="msg aviso">
     <strong>Possíveis duplicados</strong> (mesmo nome com e-mails diferentes). A importação não altera nada neles; confira se é a mesma pessoa:

@@ -146,6 +146,8 @@ def cmd_importar_alunos(con, args):
     for a in resultado["turma_diferente"]:
         print(f"AVISO — {a['nome']} ({a['email']}) está em {a['turma_atual']}; no arquivo, {a['turma_arquivo']}. "
               "Não mudou: corrija no painel.")
+    for a in resultado["desativados"]:
+        print(f"AVISO — {a['nome']} ({a['email']}) está desativado e continua assim.")
     if resultado["possiveis_duplicados"]:
         print("\nAVISO — possíveis duplicados (mesmo nome com e-mails diferentes). Nada foi alterado:")
         for grupo in resultado["possiveis_duplicados"]:

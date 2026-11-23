@@ -82,7 +82,28 @@ def test_operador_exclui_pin_com_confirmacao(oper, operador_id, con, relogio, cf
     assert cadeia.verificar_tudo(con) == []
 
 
-def test_pin_excluido_pelo_operador_so_e_recriado_com_liberacao_do_professor(com_pin, operador_id):
+def test_operador_resolve_o_pin_esquecido_sozinho(com_pin, operador_id):
+    """Decidido em 23/11/2026: exclui o PIN e libera a recriação, sem depender de professor."""
+    con, relogio = com_pin.con, com_pin.relogio
+    relogio.avancar(minutes=31)
+    regras.apagar_pin(con, relogio(), operador_id, com_pin.aluno_id("Bruno Exemplo Lima", "2º B"))
+    regras.liberar_cadastro(con, relogio(), operador_id, "2º B")
+    assert com_pin.cadastrar(pin="5678").status_code == 201
+    assert com_pin.login(pin="5678").status_code == 201
+    registro = com_pin.auditoria("liberar_cadastro_pin")[-1]
+    assert (registro["ator_tipo"], registro["ator_id"]) == ("operador", operador_id)
+    linha = con.execute("SELECT * FROM liberacoes_cadastro ORDER BY id DESC").fetchone()
+    assert (linha["ator_tipo"], linha["professor_id"]) == ("operador", operador_id)
+    assert cadeia.verificar_tudo(con) == []
+
+
+def test_operador_libera_a_turma_pelo_painel(oper, con, relogio):
+    assert "Liberar cadastro de PIN por" in oper.texto("/painel/turmas?turma=1")
+    assert "liberado até 08:30" in oper.enviar("/painel/turmas/liberar", {"turma": "1"}).get_data(as_text=True)
+    assert regras.turma_liberada(con, relogio(), "2B")
+
+
+def test_pin_excluido_so_e_recriado_com_liberacao(com_pin, operador_id):
     con, relogio = com_pin.con, com_pin.relogio
     relogio.avancar(minutes=31)  # a liberação do cadastro inicial já acabou
     regras.apagar_pin(con, relogio(), operador_id, com_pin.aluno_id("Bruno Exemplo Lima", "2º B"))
@@ -96,27 +117,24 @@ def test_pin_excluido_pelo_operador_so_e_recriado_com_liberacao_do_professor(com
 
 def test_operador_nao_faz_o_que_e_do_professor_ou_do_adm(oper, con, relogio, cfg):
     aluno = _com_pin(con, relogio, cfg)
-    antes = len(auditoria(con, "liberar_cadastro_pin"))
     oper.abrir("/painel/turmas?turma=1")
-    negadas = ["/painel/turmas/liberar", f"/painel/alunos/{aluno['id']}/zerar-tentativas", "/painel/turmas",
+    negadas = [f"/painel/alunos/{aluno['id']}/zerar-tentativas", "/painel/turmas",
                "/painel/turmas/1/excluir", "/painel/alunos/novo", f"/painel/alunos/{aluno['id']}/editar",
+               f"/painel/alunos/{aluno['id']}/ativo",
                "/painel/professores", "/painel/maquinas", "/painel/versoes", "/painel/importar",
                "/painel/importar/confirmar"]
     for url in negadas:
         assert oper.enviar(url, {"turma": "1", "nome": "X"}).status_code == 403, url
     for url in ("/painel/professores", "/painel/maquinas", "/painel/importar", "/painel/alunos/novo"):
         assert oper.cliente.get(url).status_code == 403, url
-    assert len(auditoria(con, "liberar_cadastro_pin")) == antes
     texto = oper.texto("/painel/turmas?turma=1")
-    for botao in ("Liberar cadastro de PIN por", "Zerar erros", "Nova turma", "Editar"):
+    for botao in ("Zerar erros", "Nova turma", "Editar", "Desativar"):
         assert botao not in texto
 
 
 def test_a_regra_tambem_recusa_o_operador(con, relogio, operador_id):
     """Não depende só da tela: mesmo chamando a regra direto."""
-    assert _codigo(regras.liberar_cadastro, con, relogio(), operador_id, "2B") == "sem_permissao"
     assert _codigo(regras.zerar_tentativas_aluno, con, relogio(), operador_id, 1) == "sem_permissao"
-    assert not regras.turma_liberada(con, relogio(), "2B")
 
 
 def test_operador_nao_usa_a_api_de_professor(cenario, operador_id):
@@ -448,3 +466,96 @@ def test_turma_que_ja_teve_liberacao_nao_e_excluida(con, relogio):
     regras.alterar_aluno(con, relogio(), SENHA_ADM, aluno, "Ana", "ana@escola.example", "2º B")
     turma_id = regras.buscar_turma(con, "1º DS")["id"]
     assert _codigo(regras.excluir_turma, con, relogio(), SENHA_ADM, turma_id) == "turma_ja_usada"
+
+
+# ======================================================== desativar aluno
+
+def _desativar(con, relogio, email=BRUNO, ativo=False):
+    aluno_id = con.execute("SELECT id FROM alunos WHERE email = ?", (email,)).fetchone()["id"]
+    regras.definir_aluno_ativo(con, relogio(), SENHA_ADM, aluno_id, ativo)
+    return aluno_id
+
+
+def test_aluno_desativado_nao_entra_e_o_historico_fica(com_pin):
+    con, relogio = com_pin.con, com_pin.relogio
+    sessao = com_pin.login().json["sessao_id"]
+    com_pin.nb("POST", f"/api/notebook/sessoes/{sessao}/encerramento")
+    aluno_id = _desativar(con, relogio)
+    r = com_pin.login()
+    assert r.status_code == 403 and r.json["erro"] == "acesso_nao_autorizado"
+    assert r.json == com_pin.login(email="ninguem@escola.example").json  # igual a quem não está na lista
+    assert len(regras.acessos_nao_autorizados(con)) == 2  # e a tentativa fica registrada
+    # nada foi apagado: cadastro, PIN, sessão e auditoria continuam
+    aluno = regras._aluno(con, aluno_id)
+    assert (aluno["nome"], aluno["ativo"]) == ("Bruno Exemplo Lima", 0) and aluno["pin_hash"]
+    assert com_pin.sessao(sessao)["aluno_id"] == aluno_id
+    assert "Bruno Exemplo Lima" in com_pin.auditoria("desativar_aluno")[-1]["alvo"]
+    assert cadeia.verificar_tudo(con) == []
+
+
+def test_desativado_nao_cria_pin(cenario):
+    cenario.liberar()
+    _desativar(cenario.con, cenario.relogio)
+    assert cenario.cadastrar().json["erro"] == "acesso_nao_autorizado"
+
+
+def test_desativado_com_sessao_aberta_nao_volta_da_tela_bloqueada(com_pin):
+    sessao = com_pin.login().json["sessao_id"]
+    _desativar(com_pin.con, com_pin.relogio)
+    r = com_pin.nb("POST", f"/api/notebook/sessoes/{sessao}/confirmar-pin", {"pin": "1234"})
+    assert r.status_code == 403 and "desativado" in r.json["mensagem"]
+
+
+@pytest.mark.parametrize("pin", [None, "1234"])
+def test_desativado_nao_retoma_sessao(com_pin, pin):
+    token = "t" * 30
+    com_pin.nb("POST", "/api/notebook/login", {"email": BRUNO, "turma": "2B", "pin": "1234", "token_sessao": token})
+    com_pin.relogio.avancar(minutes=10)
+    regras.encerrar_sessoes_sem_sinal(com_pin.con, com_pin.relogio())
+    _desativar(com_pin.con, com_pin.relogio)
+    corpo = {"token_sessao": token, "token_novo": "n" * 30, **({"pin": pin} if pin else {})}
+    assert com_pin.nb("POST", "/api/notebook/sessoes/retomar", corpo).json["erro"] == "retomada_recusada"
+    assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] == 1
+
+
+def test_reativar_devolve_o_acesso_com_o_mesmo_pin(com_pin):
+    _desativar(com_pin.con, com_pin.relogio)
+    _desativar(com_pin.con, com_pin.relogio, ativo=True)
+    assert com_pin.login().status_code == 201
+    assert com_pin.auditoria("ativar_aluno")
+    antes = len(com_pin.auditoria())
+    _desativar(com_pin.con, com_pin.relogio, ativo=True)  # já ativo: nada a fazer
+    assert len(com_pin.auditoria()) == antes
+
+
+def test_desativado_nao_conta_na_turma_nem_na_marca_amarela(con, relogio, cfg, maquina):  # noqa: F811
+    _com_pin(con, relogio, cfg)
+    _errar_pin(con, relogio, cfg, maquina, 5)
+    antes = regras.listar_turmas(con)[0]["alunos"]
+    _desativar(con, relogio)
+    assert regras.alunos_para_redefinir_pin(con) == []
+    assert regras.listar_turmas(con)[0]["alunos"] == antes - 1
+
+
+def test_importar_nao_reativa_e_avisa(con, relogio):
+    _desativar(con, relogio)
+    texto = f"nome,email,turma\nBruno Exemplo Lima,{BRUNO},2B\n"
+    esperado = [{"nome": "Bruno Exemplo Lima", "email": BRUNO}]
+    assert regras.previa_importacao(con, texto)["desativados"] == esperado
+    assert regras.importar_alunos(con, relogio(), SENHA_ADM, texto=texto)["desativados"] == esperado
+    assert con.execute("SELECT ativo FROM alunos WHERE email = ?", (BRUNO,)).fetchone()[0] == 0
+
+
+def test_painel_desativa_e_reativa_so_o_adm(adm, app, con):  # noqa: F811
+    from tests.conftest import SENHA_PROF
+    aluno_id = con.execute("SELECT id FROM alunos WHERE email = ?", (BRUNO,)).fetchone()["id"]
+    adm.abrir("/painel/turmas?turma=1")
+    texto = adm.enviar(f"/painel/alunos/{aluno_id}/ativo", {"ativo": "0"}).get_data(as_text=True)
+    assert "O histórico dele fica" in texto and "Reativar" in texto and '<tr class="inativo">' in texto
+    adm.enviar(f"/painel/alunos/{aluno_id}/ativo", {"ativo": "1"})
+    assert con.execute("SELECT ativo FROM alunos WHERE id = ?", (aluno_id,)).fetchone()[0] == 1
+    assert adm.enviar("/painel/alunos/9999/ativo", {"ativo": "0"}).status_code == 200  # não quebra
+    professor = Navegador(app)
+    professor.entrar("prof.maria", SENHA_PROF)
+    professor.abrir("/painel/turmas?turma=1")
+    assert professor.enviar(f"/painel/alunos/{aluno_id}/ativo", {"ativo": "0"}).status_code == 403

@@ -78,9 +78,9 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 
 ## Papéis
 
-- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", e exclui PIN quando um aluno precisa refazer. Não libera cadastro, não zera contagem, não gerencia nada.
+- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e **libera a recriação do PIN**, igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
 - **Professor:** libera cadastro, vê o painel, exclui PIN.
-- **Adm:** gerencia turmas, alunos, máquinas e professores.
+- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica.
 
 ## Ordem sugerida
 

@@ -278,7 +278,7 @@ def registrar_rotas(app: Flask) -> None:
     def professor_listar_alunos():
         professor_autenticado()
         turma = request.args.get("turma")
-        sql = """SELECT a.id, a.nome, a.email, t.nome AS turma, a.pin_hash IS NOT NULL AS tem_pin,
+        sql = """SELECT a.id, a.nome, a.email, a.ativo, t.nome AS turma, a.pin_hash IS NOT NULL AS tem_pin,
                         a.tentativas_erradas, a.ultimo_erro_em
                    FROM alunos a JOIN turmas t ON t.id = a.turma_id"""
         parametros = ()
@@ -287,7 +287,7 @@ def registrar_rotas(app: Flask) -> None:
             parametros = (regras.chave_turma(turma),)
         linhas = banco().execute(sql + " ORDER BY t.nome, a.nome", parametros).fetchall()
         return jsonify({"alunos": [
-            {**dict(l), "tem_pin": bool(l["tem_pin"]),
+            {**dict(l), "tem_pin": bool(l["tem_pin"]), "ativo": bool(l["ativo"]),
              "segundos_de_espera": regras._segundos_de_espera(l, agora())} for l in linhas
         ]})
 

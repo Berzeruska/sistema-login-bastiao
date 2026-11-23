@@ -14,7 +14,7 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 6
+VERSAO_ESQUEMA = 7
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS alunos (
     -- Hora do último PIN errado. A partir do 5º erro seguido, a próxima
     -- tentativa só é aceita 30 s depois dele.
     ultimo_erro_em TEXT,
+    -- 0 = desativado (saiu da escola): não entra, mas o histórico fica. Nunca se apaga aluno.
+    ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
     criado_em TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_alunos_turma ON alunos(turma_id);
@@ -53,7 +55,6 @@ CREATE TABLE IF NOT EXISTS professores (
     usuario TEXT NOT NULL UNIQUE,
     nome TEXT NOT NULL,
     senha_hash TEXT NOT NULL,
-    -- 'operador' passa a ser usado na etapa 3 da arquitetura online.
     papel TEXT NOT NULL DEFAULT 'professor' CHECK (papel IN ('professor', 'operador')),
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
     -- 1 = senha inicial (definida pelo adm): o professor troca antes de usar.
@@ -105,8 +106,8 @@ CREATE TABLE IF NOT EXISTS fila_processados (
 CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     turma_id INTEGER NOT NULL REFERENCES turmas(id),
-    -- Quem liberou: um professor (professor_id) ou o adm (ator_tipo = 'adm').
-    ator_tipo TEXT NOT NULL DEFAULT 'professor' CHECK (ator_tipo IN ('professor', 'adm')),
+    -- Quem liberou: professor ou operador (professor_id), ou o adm.
+    ator_tipo TEXT NOT NULL DEFAULT 'professor' CHECK (ator_tipo IN ('professor', 'operador', 'adm')),
     professor_id INTEGER REFERENCES professores(id),
     inicio TEXT NOT NULL,
     fim TEXT NOT NULL

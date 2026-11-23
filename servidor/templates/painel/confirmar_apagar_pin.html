@@ -3,7 +3,7 @@
 {% block conteudo %}
 <div class="cartao confirmar">
   <h1>Excluir o PIN de {{ aluno.nome }}, {{ aluno.turma }}?</h1>
-  <p class="sub">Só deste aluno. Confirme com ele antes. Depois, ele cria um PIN novo em "Primeiro acesso", quando um professor liberar a turma.</p>
+  <p class="sub">Só deste aluno. Confirme com ele antes. Depois, ele cria um PIN novo em "Primeiro acesso", com o cadastro da turma liberado.</p>
   <form class="linha" method="post" action="{{ url_for('painel.apagar_pin', aluno_id=aluno.id) }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="confirmado" value="sim">

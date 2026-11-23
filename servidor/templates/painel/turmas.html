@@ -3,7 +3,7 @@
 {% block conteudo %}
 <h1>Turmas e PINs</h1>
 {% if usuario.tipo == 'operador' %}
-<p class="sub">Escolha a turma para achar o aluno e excluir o PIN dele.</p>
+<p class="sub">Escolha a turma para achar o aluno. PIN esquecido: exclua o PIN e libere o cadastro da turma; o aluno cria outro em "Primeiro acesso".</p>
 {% else %}
 <p class="sub">Escolha a turma para liberar o cadastro de PIN, excluir o PIN de um aluno ou zerar a contagem de erros.</p>
 {% endif %}
@@ -53,7 +53,7 @@
       {% if liberada_ate %}<span class="selo bom">Cadastro de PIN liberado até {{ (liberada_ate|hora)[-8:-3] }}</span>
       {% else %}<span class="selo">Cadastro de PIN fechado</span>{% endif %}
     </div>
-    {% if usuario.tipo != 'operador' %}<button type="submit">Liberar cadastro de PIN por 30 min</button>{% endif %}
+    <button type="submit">Liberar cadastro de PIN por 30 min</button>
   </form>
 </div>
 <div class="rolagem cartao tabela">
@@ -61,11 +61,11 @@
   <thead><tr><th>Aluno</th><th>E-mail</th><th>PIN</th><th>Erros seguidos</th><th></th></tr></thead>
   <tbody>
   {% for item in alunos %}{% set a = item.a %}
-    <tr class="{{ 'amarelo' if a.pin_hash and a.tentativas_erradas >= maximo }}">
-      <td>{{ a.nome }}</td>
+    <tr class="{{ 'inativo' if not a.ativo else ('amarelo' if a.pin_hash and a.tentativas_erradas >= maximo) }}">
+      <td>{{ a.nome }}{% if not a.ativo %} <span class="selo ruim">desativado</span>{% endif %}</td>
       <td class="mono">{{ a.email }}</td>
       <td>{% if a.pin_hash %}<span class="selo bom">cadastrado</span>{% else %}<span class="selo">sem PIN</span>{% endif %}
-        {% if a.pin_hash and a.tentativas_erradas >= maximo %}<span class="selo amarelo">precisa de reset de PIN</span>{% endif %}</td>
+        {% if a.ativo and a.pin_hash and a.tentativas_erradas >= maximo %}<span class="selo amarelo">precisa de reset de PIN</span>{% endif %}</td>
       <td>{{ a.tentativas_erradas }}{% if item.espera %} — aguardando {{ item.espera }} s{% endif %}</td>
       <td class="nowrap">
         {% if a.tentativas_erradas and usuario.tipo != 'operador' %}
@@ -79,6 +79,10 @@
         {% endif %}
         {% if usuario.tipo == 'adm' %}
         <a class="botao pequeno secundario" href="{{ url_for('painel.editar_aluno', aluno_id=a.id) }}">Editar</a>
+        <form class="junto" method="post" action="{{ url_for('painel.aluno_ativo', aluno_id=a.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="ativo" value="{{ 0 if a.ativo else 1 }}">
+          <button class="pequeno {{ 'perigo' if a.ativo else 'secundario' }}" type="submit">{{ 'Desativar' if a.ativo else 'Reativar' }}</button>
+        </form>
         {% endif %}
       </td>
     </tr>

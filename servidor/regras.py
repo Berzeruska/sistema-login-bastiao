@@ -60,6 +60,14 @@ class ErroRegra(Exception):
         self.extras = extras
 
 
+MENSAGEM_ALUNO_DESATIVADO = "Este cadastro foi desativado. Fale com o responsável."
+
+
+def aluno_desativado() -> ErroRegra:
+    """Só para quem já tinha sessão aberta; no login, desativado = não cadastrado."""
+    return ErroRegra("acesso_nao_autorizado", MENSAGEM_ALUNO_DESATIVADO, 403)
+
+
 def dados_nao_conferem() -> ErroRegra:
     """Resposta para PIN errado de um aluno cadastrado."""
     return ErroRegra("dados_nao_conferem", "Dados não conferem.", 401)
@@ -397,9 +405,9 @@ def _recusar_operador(con, professor_id) -> None:
 
 
 def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
-    _recusar_operador(con, professor_id)
     linha = buscar_turma(con, turma)
-    if linha is None or not con.execute("SELECT 1 FROM alunos WHERE turma_id = ?", (linha["id"],)).fetchone():
+    if linha is None or not con.execute("SELECT 1 FROM alunos WHERE turma_id = ? AND ativo = 1",
+                                        (linha["id"],)).fetchone():
         raise ErroRegra("turma_nao_encontrada", f"Não há alunos na turma {_limpar(turma)!r}.", 404)
     fim = agora + DURACAO_LIBERACAO
     with transacao(con):
@@ -414,7 +422,7 @@ def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
 
 def apagar_pin(con, agora, professor_id, aluno_id) -> None:
     """"Excluir PIN" no painel (adm, professor ou operador). Só depois disso o aluno
-    recria o PIN, e com a turma liberada por um professor. Na auditoria a ação
+    recria o PIN, e com a turma liberada (professor, operador ou adm). Na auditoria a ação
     continua gravada como "apagar_pin" (a chave entra no hash e não muda)."""
     with transacao(con):
         aluno = _aluno(con, aluno_id)
@@ -438,7 +446,7 @@ def alunos_para_redefinir_pin(con) -> list[sqlite3.Row]:
     """Marca AMARELA: 5 ou mais PINs errados seguidos. É aviso, não incidente
     (quase sempre, aluno que esqueceu o PIN). Sai sozinha com o PIN certo, com
     "Excluir PIN" ou com a contagem zerada."""
-    return con.execute(SQL_ALUNO + " WHERE a.pin_hash IS NOT NULL AND a.tentativas_erradas >= ? "
+    return con.execute(SQL_ALUNO + " WHERE a.ativo = 1 AND a.pin_hash IS NOT NULL AND a.tentativas_erradas >= ? "
                        "ORDER BY a.ultimo_erro_em DESC, a.nome", (MAXIMO_PINS_ERRADOS,)).fetchall()
 
 
@@ -554,7 +562,7 @@ def buscar_turma(con, nome) -> sqlite3.Row | None:
 
 def listar_turmas(con) -> list[sqlite3.Row]:
     return con.execute("""SELECT t.*, COUNT(a.id) AS alunos, COALESCE(SUM(a.pin_hash IS NOT NULL), 0) AS com_pin
-                            FROM turmas t LEFT JOIN alunos a ON a.turma_id = t.id
+                            FROM turmas t LEFT JOIN alunos a ON a.turma_id = t.id AND a.ativo = 1
                            GROUP BY t.id ORDER BY t.nome""").fetchall()
 
 
@@ -647,6 +655,20 @@ def alterar_aluno(con, agora, senha_adm, aluno_id, nome, email, turma, dominios=
             registrar_auditoria(con, agora, "adm", 1, "alterar_aluno", _alvo_aluno(antes), mudou)
 
 
+def definir_aluno_ativo(con, agora, senha_adm, aluno_id, ativo: bool) -> None:
+    """Desativa quem saiu da escola (ou reativa). Nada é apagado: cadastro, PIN,
+    sessões e auditoria ficam. Desativado é tratado como não cadastrado: não
+    entra, não volta da tela bloqueada e não retoma sessão."""
+    acao = "ativar_aluno" if ativo else "desativar_aluno"
+    exigir_adm(con, agora, senha_adm, acao)
+    with transacao(con):
+        aluno = _aluno(con, aluno_id)
+        if bool(aluno["ativo"]) == bool(ativo):
+            return
+        con.execute("UPDATE alunos SET ativo = ? WHERE id = ?", (int(bool(ativo)), aluno_id))
+        registrar_auditoria(con, agora, "adm", 1, acao, _alvo_aluno(aluno), {"email": aluno["email"]})
+
+
 def ler_csv_de_alunos(texto: str, dominios=None) -> dict:
     """Lê o CSV (nome, email, turma) e devolve {email: (nome, turma)}.
 
@@ -705,7 +727,9 @@ def previa_importacao(con, texto: str, dominios=None) -> dict:
     duplicados = [{"nome": membros[0]["nome"], "alunos": membros} for membros in grupos.values()
                   if len(membros) > 1 and any(m["novo"] for m in membros)]
     return {"novos": novos, "ja_existiam": len(linhas) - len(novos), "turmas_novas": list(turmas_novas.values()),
-            "turma_diferente": turma_diferente, "possiveis_duplicados": duplicados}
+            "turma_diferente": turma_diferente, "possiveis_duplicados": duplicados,
+            "desativados": [{"nome": existentes[e]["nome"], "email": e} for e in linhas
+                            if e in existentes and not existentes[e]["ativo"]]}
 
 
 def importar_alunos(con, agora, senha_adm, arquivo: str | Path | None = None, texto: str | None = None,
@@ -722,12 +746,14 @@ def importar_alunos(con, agora, senha_adm, arquivo: str | Path | None = None, te
         nome_arquivo = nome_arquivo or Path(arquivo).name
     linhas = ler_csv_de_alunos(texto, dominios)
 
-    adicionados, ja_existiam, turmas_criadas, turma_diferente = 0, 0, [], []
+    adicionados, ja_existiam, turmas_criadas, turma_diferente, desativados = 0, 0, [], [], []
     with transacao(con):
         for email, (nome, turma) in linhas.items():
             atual = con.execute(SQL_ALUNO + " WHERE a.email = ?", (email,)).fetchone()
             if atual is not None:
                 ja_existiam += 1
+                if not atual["ativo"]:
+                    desativados.append({"nome": atual["nome"], "email": email})
                 if atual["turma_chave"] != chave_turma(turma):
                     turma_diferente.append({"nome": atual["nome"], "email": email, "turma_atual": atual["turma"],
                                             "turma_arquivo": turma})
@@ -750,6 +776,7 @@ def importar_alunos(con, agora, senha_adm, arquivo: str | Path | None = None, te
         "ja_existiam": ja_existiam,
         "turmas_criadas": turmas_criadas,
         "turma_diferente": turma_diferente,
+        "desativados": desativados,
         "possiveis_duplicados": possiveis_duplicados(con),
     }
 
@@ -767,8 +794,8 @@ def possiveis_duplicados(con) -> list[dict]:
 
 
 def _buscar_aluno(con, email, turma) -> sqlite3.Row | None:
-    """Precisa bater tudo: o e-mail existe E é daquela turma."""
-    return con.execute(SQL_ALUNO + " WHERE a.email = ? AND t.chave = ?",
+    """Precisa bater tudo: o e-mail existe, está ativo E é daquela turma."""
+    return con.execute(SQL_ALUNO + " WHERE a.email = ? AND t.chave = ? AND a.ativo = 1",
                        (chave_email(email), chave_turma(turma))).fetchone()
 
 
@@ -1328,8 +1355,8 @@ def confirmar_pin(con, agora, cfg: Configuracao, maquina, sessao_id, pin) -> Non
         if sessao["aluno_id"] is not None else None
     _validar_pin(pin)
     _exigir_aberta(sessao)
-    if aluno is None:
-        raise dados_nao_conferem()
+    if aluno is None or not aluno["ativo"]:
+        raise aluno_desativado()
 
     def ao_acertar(con):
         con.execute("UPDATE sessoes SET ultimo_contato = ? WHERE id = ?", (para_texto(agora), sessao_id))
@@ -1375,6 +1402,9 @@ def retomar_sessao(con, agora, cfg: Configuracao, maquina, token_anterior, token
     aluno = con.execute(SQL_ALUNO + " WHERE a.id = ?", (anterior["aluno_id"],)).fetchone() \
         if anterior["aluno_id"] is not None else None
 
+    if aluno is None or not aluno["ativo"]:
+        raise ErroRegra("retomada_recusada", MENSAGEM_ALUNO_DESATIVADO, 403)
+
     def criar(con):
         sessao_id = _abrir_sessao(con, agora, momento, maquina, aluno, "retomada", token_novo, anterior=anterior)
         if anterior["suspeita"]:
@@ -1386,8 +1416,6 @@ def retomar_sessao(con, agora, cfg: Configuracao, maquina, token_anterior, token
         with transacao(con):
             return {"sessao_id": criar(con)}
     _validar_pin(pin)
-    if aluno is None:
-        raise dados_nao_conferem()
     return {"sessao_id": _conferir_pin_ao_vivo(con, agora, cfg, maquina, aluno, pin, criar)}
 
 

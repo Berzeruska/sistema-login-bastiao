@@ -436,7 +436,7 @@ def turmas():
     escolhida = _turma_por_id(request.args.get("turma"))
     alunos, liberada_ate = [], None
     if escolhida:
-        for a in con.execute("SELECT * FROM alunos WHERE turma_id = ? ORDER BY nome", (escolhida["id"],)):
+        for a in con.execute("SELECT * FROM alunos WHERE turma_id = ? ORDER BY ativo DESC, nome", (escolhida["id"],)):
             alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
         liberada_ate = regras.liberacao_ativa(con, agora(), escolhida["id"])
     return render_template("painel/turmas.html", turmas=regras.listar_turmas(con), alunos=alunos,
@@ -445,7 +445,7 @@ def turmas():
 
 
 @painel.post("/turmas/liberar")
-@exigir_login("professor", "adm")
+@exigir_login()
 def liberar_turma():
     turma = _turma_por_id(request.form.get("turma"))
     if turma is None:
@@ -471,7 +471,7 @@ def apagar_pin(aluno_id):
     if request.method == "GET" or request.form.get("confirmado") != "sim":
         return render_template("painel/confirmar_apagar_pin.html", aluno=aluno)
     executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
-             sucesso=f"PIN de {aluno['nome']} excluído. O aluno cria outro quando um professor liberar a turma.")
+             sucesso=f"PIN de {aluno['nome']} excluído. Para o aluno criar outro agora, libere o cadastro da turma.")
     return redirect(url_for("painel.turmas", turma=aluno["turma_id"]))
 
 
@@ -518,6 +518,16 @@ def novo_aluno():
         turma = _turma_por_id(request.args.get("turma"))
         dados = {"turma": turma["nome"] if turma else ""}
     return render_template("painel/aluno.html", dados=dados, aluno=None, turmas=regras.listar_turmas(banco()))
+
+
+@painel.post("/alunos/<int:aluno_id>/ativo")
+@exigir_login("adm")
+def aluno_ativo(aluno_id):
+    ativo = request.form.get("ativo") == "1"
+    executar(regras.definir_aluno_ativo, banco(), agora(), ADM_AUTENTICADO, aluno_id, ativo,
+             sucesso="Aluno reativado." if ativo else "Aluno desativado: não entra mais. O histórico dele fica.")
+    aluno, ok = executar(regras._aluno, banco(), aluno_id)
+    return redirect(url_for("painel.turmas", turma=aluno["turma_id"] if ok else None))
 
 
 @painel.route("/alunos/<int:aluno_id>/editar", methods=["GET", "POST"])
@@ -722,6 +732,9 @@ def importar_confirmar():
             flash("Já cadastrados em outra turma (não mudaram; corrija em Turmas e PINs): " + "; ".join(
                 f"{a['nome']} está em {a['turma_atual']}, no arquivo {a['turma_arquivo']}"
                 for a in resultado["turma_diferente"]), "aviso")
+        if resultado["desativados"]:
+            flash("Desativados que estavam no arquivo (continuam desativados): "
+                  + "; ".join(a["nome"] for a in resultado["desativados"]), "aviso")
     return redirect(url_for("painel.turmas"))
 
 

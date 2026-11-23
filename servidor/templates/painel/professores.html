@@ -2,7 +2,7 @@
 {% block titulo %}Professores e operadores{% endblock %}
 {% block conteudo %}
 <h1>Professores e operadores</h1>
-<p class="sub">Cadastre com uma senha inicial: a pessoa troca no primeiro acesso. O operador vê registros e alertas, marca "Verificado" e exclui PIN; o professor também libera o cadastro de PIN.</p>
+<p class="sub">Cadastre com uma senha inicial: a pessoa troca no primeiro acesso. O operador vê registros e alertas, marca "Verificado" exclui PIN e libera o cadastro de PIN; o professor também zera a contagem de erros.</p>
 
 <form class="linha cartao" method="post" action="{{ url_for('painel.professores') }}">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
