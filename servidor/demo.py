@@ -189,6 +189,15 @@ class _Semeador:
                                                            volta.isoformat()))["sessao_id"]
         regras.encerrar_sessao(con, volta + timedelta(minutes=20), m["NB-ESC-06"], retomada)
 
+        # 6) Aluno saiu e deixou o notebook na tela bloqueada: 30 min depois, inatividade.
+        aluno = self.alunos[31]
+        t6 = t + timedelta(minutes=20)
+        sessao = regras.login_aluno(con, t6, self.cfg, m["NB-ESC-07"], *aluno, self.pins[aluno], _token())
+        regras.registrar_sinal(con, t6 + timedelta(minutes=2), m["NB-ESC-07"], sessao)
+        regras.registrar_sinal(con, t6 + timedelta(minutes=33), m["NB-ESC-07"], sessao, bloqueada=True)
+        regras.encerrar_por_inatividade(con, t6 + timedelta(minutes=34), m["NB-ESC-07"], sessao,
+                                        Momento(t6 + timedelta(minutes=4)))
+
         # 7) PINs errados ao vivo (auditoria com a máquina) e a espera de 30 s.
         aluno = self.alunos[40]
         for i in range(5):
@@ -204,20 +213,12 @@ class _Semeador:
     def ocorrencias(self, dia):
         con, m = self.con, self.maquinas
         t = _local(dia, "16:00")
-        sessao_recente = con.execute("SELECT id FROM sessoes WHERE maquina_id = ? ORDER BY id DESC LIMIT 1",
-                                     (m["NB-ESC-02"]["id"],)).fetchone()["id"]
-        regras.registrar_ocorrencia_do_cliente(con, t, m["NB-ESC-02"], "cliente_encerrado_a_forca", Momento(t),
-                                               sessao_recente, {"ultimo_batimento": t.isoformat()})
-        regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=5), m["NB-ESC-03"], "fila_adulterada",
-                                               Momento(t + timedelta(minutes=5)), None,
-                                               {"copia_guardada": "fila.adulterada-1a2b3c4d.bin"})
-        regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=9), m["NB-ESC-04"], "fila_apagada",
-                                               Momento(t + timedelta(minutes=9)))
         regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=14), m["NB-ESC-05"], "uso_sem_sessao",
-                                               Momento(t + timedelta(minutes=14)), None, {"segundos_ocioso": 3})
+                                               Momento(t + timedelta(minutes=14)), None,
+                                               {"segundos_de_uso_continuo": 5})
         regras.registrar_ocorrencia_do_cliente(con, t + timedelta(minutes=17), m["NB-ESC-07"], "janela_contornada",
                                                Momento(t + timedelta(minutes=17)), None,
-                                               {"como": "janela minimizada ou escondida"})
+                                               {"segundos_de_uso_continuo": 6})
 
 
 def semear_demo(caminho_banco, caminho_config, agora=None, banco_real=None) -> dict:

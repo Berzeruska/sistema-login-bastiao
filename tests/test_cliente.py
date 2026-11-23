@@ -19,6 +19,7 @@ import waitress
 
 from cliente import nucleo as N
 from cliente.armazenamento import Armazenamento
+from cliente.burla import FORA, INCERTA, NA_FRENTE
 from cliente.configuracao import ConfiguracaoCliente
 from cliente.integridade import hash_da_versao
 from cliente.interface import Interface
@@ -64,7 +65,8 @@ class Ambiente:
         """Um cliente recém-aberto: nada do anterior sobrevive, porque nada vai ao disco."""
         cfg = ConfiguracaoCliente(servidor=self.url, numero="01", token=token or self.token)
         servidor = Servidor(cfg.servidor, cfg.token, hash_da_versao(), timeout=3, permitir_local=True)
-        return N.Nucleo(cfg, servidor, Armazenamento(), self.plataforma, relogio=self.relogio_cliente)
+        return N.Nucleo(cfg, servidor, Armazenamento(), self.plataforma, relogio=self.relogio_cliente,
+                        monotonico=lambda: self.relogio().timestamp())
 
     # ---- rede
     def cair_rede(self):
@@ -77,6 +79,18 @@ class Ambiente:
         """Avança o relógio (servidor e cliente) e roda um ciclo do cliente."""
         self.relogio.avancar(**kwargs)
         self.nucleo.ciclo()
+
+    def usar(self, segundos, tela=FORA, ocioso=0.2, ciclo=True):
+        """Alguém mexe no notebook por tantos segundos, com a tela nesta situação."""
+        self.plataforma.tela, self.plataforma.ocioso = tela, ocioso
+        for _ in range(segundos):
+            self.relogio.avancar(seconds=1)
+            self.nucleo.vigiar()
+        if ciclo:
+            self.nucleo.ciclo()  # o que foi marcado sobe
+
+    def passar_da_tolerancia(self):
+        self.usar(11, tela=NA_FRENTE)
 
     def passar_minutos(self, minutos):
         for _ in range(minutos):
@@ -591,44 +605,42 @@ def test_abrir_o_cliente_varias_vezes_nao_gera_ocorrencia(amb):
     assert amb.ocorrencias() == []
 
 
-def test_uso_sem_sessao_vira_ocorrencia(amb):
-    amb.plataforma.primeiro_plano = False  # a tela de login não está na frente
-    amb.plataforma.ocioso = 2              # e alguém mexe no notebook
-    amb.avancar(seconds=1)
-    amb.avancar(seconds=1)                 # não repete a cada segundo
-    assert amb.ocorrencias().count("uso_sem_sessao") == 1
+def test_uso_continuo_na_tela_de_login_vira_burla(amb):
+    amb.passar_da_tolerancia()
+    amb.usar(5)
+    assert amb.ocorrencias() == []       # do 1º ao 5º toque são 4 s: ainda não
+    amb.usar(1)
+    assert amb.ocorrencias() == ["uso_sem_sessao"]
+    amb.usar(60)
+    assert amb.ocorrencias() == ["uso_sem_sessao"]  # no máximo um caso a cada 10 min
 
 
-def test_tela_de_bloqueio_empurrada_para_tras_vira_burla_com_o_aluno(amb):
+def test_uso_por_cima_da_tela_bloqueada_vira_burla_com_o_aluno(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 600
+    amb.plataforma.ocioso = 120
     amb.avancar(seconds=1)
     assert amb.nucleo.modo == N.TELA_APAGADA
-    amb.plataforma.primeiro_plano = False  # a tela de bloqueio não está na frente
-    amb.plataforma.ocioso = 2              # e alguém usa o notebook
-    amb.avancar(seconds=1)
+    amb.passar_da_tolerancia()
+    amb.usar(7)
     ocorrencia = amb.con.execute("SELECT * FROM ocorrencias WHERE tipo = 'janela_contornada'").fetchone()
-    assert ocorrencia is not None
     assert ocorrencia["aluno_id"] == amb.sessoes()[-1]["aluno_id"]  # dono da sessão bloqueada
+    assert json.loads(ocorrencia["detalhes"])["segundos_de_uso_continuo"] >= 5
     assert regras.severidade_da_ocorrencia("janela_contornada") == "alta"
 
 
-def test_janela_minimizada_avisada_pela_tela_vira_ocorrencia(amb):
-    assert amb.nucleo.janela_contornada("janela minimizada ou escondida")
-    assert not amb.nucleo.janela_contornada("de novo")  # no máximo uma a cada 10 min
-    amb.avancar(seconds=1)
-    assert amb.ocorrencias().count("janela_contornada") == 1
+def test_com_sessao_aberta_ou_manutencao_usar_o_notebook_e_normal(amb):
     entrar(amb)
-    amb.relogio.avancar(minutes=11)
-    assert not amb.nucleo.janela_contornada("em sessão")  # com sessão aberta a tela fica escondida mesmo
+    amb.usar(60)
+    amb.nucleo.outro_aluno()
+    amb.nucleo.desbloquear_adm(SENHA_ADM)
+    amb.usar(60)
+    assert amb.ocorrencias() == []
 
 
 def test_burla_mostra_aviso_na_tela_do_notebook(amb):
-    amb.plataforma.primeiro_plano = False  # tela de login empurrada para trás
-    amb.plataforma.ocioso = 2              # com a máquina em uso
-    amb.avancar(seconds=1)
+    amb.passar_da_tolerancia()
+    amb.usar(7)
     assert amb.nucleo.aviso_atual() == regras.AVISO_BURLA_DO_LOGIN
-    assert "BURLA DO LOGIN" in amb.nucleo.aviso_atual()
     eventos = []
     while not amb.nucleo.eventos.empty():
         eventos.append(amb.nucleo.eventos.get_nowait())
@@ -636,15 +648,8 @@ def test_burla_mostra_aviso_na_tela_do_notebook(amb):
     # o aviso fica até o próximo login verificado (ou o cliente fechar: só há memória)
     amb.avancar(minutes=5)
     assert amb.nucleo.aviso_atual()
-    amb.plataforma.primeiro_plano = True
     assert entrar(amb).ok
     assert amb.nucleo.aviso_atual() == ""
-
-
-def test_uso_com_a_tela_de_login_na_frente_nao_e_ocorrencia(amb):
-    amb.plataforma.ocioso = 2
-    amb.avancar(seconds=1)
-    assert "uso_sem_sessao" not in amb.ocorrencias()
 
 
 def test_arquivo_do_cliente_alterado_muda_o_hash(tmp_path):
@@ -757,7 +762,7 @@ def test_configuracao_mexida_ou_apagada_volta_a_tela_de_configuracao(amb, tmp_pa
     config = tmp_path / "cliente.json"
     config.write_text(conteudo)
     tela = InterfaceFalsa()
-    assert _main(amb, config, tela) == 1
+    assert _main(amb, config, tela, "--tela") == 1
     assert len(tela.motivos) == 1 and tela.rodou_com is None  # nunca segue sem uma configuração válida
 
 
@@ -810,7 +815,7 @@ def test_sem_dev_a_configuracao_local_nao_vale(amb, tmp_path):
     config = tmp_path / "cliente.json"
     config.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
     tela = InterfaceFalsa(digitar=[(amb.url, "01", amb.token)])
-    assert _main(amb, config, tela) == 1
+    assert _main(amb, config, tela, "--tela") == 1
     assert "https://" in tela.motivos[0] and "https://" in tela.mensagens[0]
 
 

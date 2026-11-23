@@ -21,43 +21,34 @@ RAIZ = Path(__file__).resolve().parent.parent
 
 # ============================= 2. BURLA DO LOGIN só com a máquina em uso
 
-def _empurrar_tela_para_tras(amb, ocioso=2):
-    amb.plataforma.primeiro_plano = False
-    amb.plataforma.ocioso = ocioso
-
-
-def test_tela_empurrada_para_tras_com_a_maquina_em_uso_e_burla(amb):
-    _empurrar_tela_para_tras(amb)
-    amb.avancar(seconds=1)
+def test_maquina_usada_por_cima_da_tela_e_burla(amb):
+    amb.passar_da_tolerancia()
+    amb.usar(7)
     assert amb.ocorrencias() == ["uso_sem_sessao"]
     assert len(regras.ocorrencias_de_burla(amb.con)) == 1
 
 
 def test_maquina_parada_nao_e_burla(amb):
-    _empurrar_tela_para_tras(amb, ocioso=120)  # ninguém mexe: não está em uso
-    amb.avancar(seconds=1)
-    assert not amb.nucleo.janela_contornada("minimizada")
-    amb.avancar(seconds=1)
+    amb.passar_da_tolerancia()
+    amb.usar(120, ocioso=120)  # a tela está atrás, mas ninguém mexe
     assert amb.ocorrencias() == []
 
 
 def test_tela_do_windows_bloqueada_nao_e_burla(amb):
-    _empurrar_tela_para_tras(amb)
-    amb.plataforma.bloqueada = True  # a tela do Windows (Win+L) fica na frente
-    amb.avancar(seconds=1)
-    assert not amb.nucleo.janela_contornada("o Windows escondeu a janela")
-    amb.avancar(seconds=1)
+    amb.passar_da_tolerancia()
+    amb.plataforma.bloqueada = True  # Win+L, Ctrl+Alt+Del ou aviso de administrador
+    amb.usar(60)
     assert amb.ocorrencias() == []
 
 
 def test_desligamento_normal_nao_e_burla(amb):
     entrar(amb)
     amb.nucleo.outro_aluno()
-    amb.nucleo.desligamento()  # o Windows desligando esconde as janelas
-    _empurrar_tela_para_tras(amb)
-    assert not amb.nucleo.janela_contornada("janela escondida no desligamento")
-    amb.nucleo.ciclo()
-    assert "uso_sem_sessao" not in amb.ocorrencias() and "janela_contornada" not in amb.ocorrencias()
+    amb.passar_da_tolerancia()
+    amb.nucleo.desligamento_comecou()  # o Windows desligando esconde as janelas
+    amb.nucleo.desligamento()
+    amb.usar(20)
+    assert amb.ocorrencias() == []
 
 
 def test_bateria_ou_falta_de_energia_nao_e_burla(amb):
@@ -111,27 +102,25 @@ def test_tela_tk_passa_o_dev_para_a_trava():
     assert '"-fullscreen"' not in fonte and '"-topmost", True)\n            janela.protocol' in fonte
 
 
-@pytest.mark.parametrize("argumentos,vigia", [(["--dev"], False), ([], True)])
+@pytest.mark.parametrize("argumentos,vigia", [(["--dev"], False), (["--tela"], True)])
 def test_dev_desliga_a_vigia_de_burla(amb, tmp_path, monkeypatch, argumentos, vigia):
     from cliente.configuracao import carregar
     from cliente.rede import Servidor
     from cliente.principal import main as main_cliente
     config = tmp_path / "cliente.json"
     config.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
-    if not argumentos:  # sem --dev, http://127.0.0.1 não vale: aceita só neste teste
+    if argumentos == ["--tela"]:  # sem --dev, http://127.0.0.1 não vale: aceita só neste teste
         monkeypatch.setattr("cliente.principal.carregar", lambda *a, **k: carregar(config, permitir_local=True))
         monkeypatch.setattr("cliente.principal.Servidor", lambda *a, **k: Servidor(*a, **{**k, "permitir_local": True}))
     tela = InterfaceFalsa()
     assert main_cliente(["--config", str(config), *argumentos], interface=tela) == 0
     nucleo, dev = tela.rodou_com
-    assert (dev, nucleo.vigiar_burla) == (bool(argumentos), vigia)
+    assert (dev, nucleo.vigiar_burla) == (argumentos == ["--dev"], vigia)
 
 
 def test_sem_vigia_janela_fora_da_frente_nao_e_burla(amb):
     amb.nucleo.vigiar_burla = False  # como no --dev
-    _empurrar_tela_para_tras(amb)
-    amb.avancar(seconds=1)
-    assert not amb.nucleo.janela_contornada("janela comum do --dev")
+    amb.usar(60)
     assert amb.ocorrencias() == []
 
 

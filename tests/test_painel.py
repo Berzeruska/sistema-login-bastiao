@@ -697,8 +697,9 @@ def test_demo_tem_de_tudo_e_cadeia_valida(banco_demo):
                        (regras.MOTIVO_NOVO_LOGIN_ALUNO,)).fetchone()[0]
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE tipo_encerramento = 'sem_aviso'").fetchone()[0]
     tipos = {r[0] for r in con.execute("SELECT tipo FROM ocorrencias")}
-    assert {"fila_adulterada", "fila_apagada", "cliente_encerrado_a_forca",
-            "uso_sem_sessao", "janela_contornada", "versao_desconhecida", "versao_ausente"} <= tipos
+    # só o que o cliente de hoje gera (os tipos antigos continuam aceitos, mas não acontecem mais)
+    assert tipos == {"uso_sem_sessao", "janela_contornada", "versao_desconhecida", "versao_ausente"}
+    assert con.execute("SELECT COUNT(*) FROM sessoes WHERE tipo_encerramento = 'inatividade'").fetchone()[0]
     con.close()
 
 

@@ -7,6 +7,8 @@
 import os
 from typing import Callable
 
+from .burla import NA_FRENTE
+
 
 def segundos_entre_ticks(agora_ms: int, ultimo_ms: int) -> float:
     """O contador do Windows tem 32 bits e dá a volta a cada 49,7 dias (e o
@@ -24,16 +26,18 @@ class Plataforma:
         """True quando o Windows está na tela de bloqueio (Win+L, tampa fechada...)."""
         raise NotImplementedError
 
-    def janela_em_primeiro_plano(self, janela) -> bool:
-        """True se a janela do cliente é a que está na frente."""
+    def situacao_da_tela(self) -> str:
+        """NA_FRENTE, FORA ou INCERTA (ver burla.classificar_tela)."""
         raise NotImplementedError
 
-    def ao_desligar(self, funcao: Callable[[], None]) -> None:
-        """Chama `funcao` quando o Windows for desligar ou o usuário sair."""
+    def ao_desligar(self, comecou: Callable[[], None], confirmou: Callable[[], None],
+                    cancelou: Callable[[], None]) -> None:
+        """O Windows PERGUNTA se pode desligar (comecou) e depois diz se vai
+        mesmo (confirmou) ou se alguém desistiu (cancelou)."""
         raise NotImplementedError
 
     def configurar_inicio_automatico(self, comando: str) -> None:
-        """Faz o cliente abrir sozinho quando o aluno entra no Windows."""
+        """Faz o cliente abrir sozinho quando este usuário entra no Windows (sem administrador)."""
         raise NotImplementedError
 
 
@@ -41,8 +45,8 @@ class PlataformaFalsa(Plataforma):
     def __init__(self):
         self.ocioso = 0.0
         self.bloqueada = False
-        self.primeiro_plano = True
-        self._ao_desligar: list[Callable[[], None]] = []
+        self.tela = NA_FRENTE
+        self._ao_desligar: list[tuple] = []
         self.inicio_automatico: str | None = None
 
     def segundos_ocioso(self) -> float:
@@ -51,19 +55,20 @@ class PlataformaFalsa(Plataforma):
     def tela_bloqueada(self) -> bool:
         return self.bloqueada
 
-    def janela_em_primeiro_plano(self, janela) -> bool:
-        return self.primeiro_plano
+    def situacao_da_tela(self) -> str:
+        return self.tela
 
-    def ao_desligar(self, funcao) -> None:
-        self._ao_desligar.append(funcao)
+    def ao_desligar(self, comecou, confirmou, cancelou) -> None:
+        self._ao_desligar.append((comecou, confirmou, cancelou))
 
     def configurar_inicio_automatico(self, comando: str) -> None:
         self.inicio_automatico = comando
 
     # usado pelos testes
-    def simular_desligamento(self) -> None:
-        for funcao in self._ao_desligar:
-            funcao()
+    def simular_desligamento(self, cancelar: bool = False) -> None:
+        for comecou, confirmou, cancelou in self._ao_desligar:
+            comecou()
+            (cancelou if cancelar else confirmou)()
 
 
 def plataforma_atual() -> Plataforma:

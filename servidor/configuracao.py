@@ -36,6 +36,11 @@ MINIMO_ITERACOES_PIN = 20_000
 # "o IP de origem é este". Padrão: um proxy na própria máquina.
 PROXY_CONFIAVEL_PADRAO = "127.0.0.1"
 
+# BURLA DO LOGIN: segundos de uso contínuo por cima da tela para marcar, e a
+# tolerância (s) depois que a tela abre ou volta. Os notebooks recebem do site.
+VIGIA_PADRAO = {"segundos": 5, "tolerancia": 10}
+VIGIA_FAIXA = {"segundos": (3, 60), "tolerancia": (5, 120)}
+
 # Domínios aceitos no e-mail do aluno (exatos: subdomínio não entra junto).
 DOMINIOS_PADRAO = ("escola.pr.gov.br",)
 
@@ -59,10 +64,14 @@ class Configuracao:
     proxy_confiavel: str = PROXY_CONFIAVEL_PADRAO
     proxies: int = 1  # quantos proxies confiáveis em sequência
     dominios_email: tuple = None  # ("escola.pr.gov.br", ...); None = DOMINIOS_PADRAO
+    vigia: dict = None  # {"segundos": 5, "tolerancia": 10}; None = VIGIA_PADRAO
     limites: dict = None  # {"maquina": Limite(30, 60), ...}; None = LIMITES_PADRAO
 
     def turnos_validos(self) -> dict:
         return self.turnos or TURNOS_PADRAO
+
+    def vigia_valida(self) -> dict:
+        return {**VIGIA_PADRAO, **(self.vigia or {})}
 
     def dominios_validos(self) -> tuple:
         return self.dominios_email or DOMINIOS_PADRAO
@@ -171,6 +180,18 @@ def _validar_dominios(dominios) -> tuple:
     return tuple(limpos)
 
 
+def _validar_vigia(vigia) -> dict | None:
+    if vigia is None:
+        return None
+    if not isinstance(vigia, dict) or not set(vigia) <= set(VIGIA_FAIXA):
+        raise ErroConfiguracao('vigia inválida: use {"segundos": 5, "tolerancia": 10}')
+    for nome, valor in vigia.items():
+        minimo, maximo = VIGIA_FAIXA[nome]
+        if type(valor) is not int or not minimo <= valor <= maximo:
+            raise ErroConfiguracao(f"vigia.{nome} inválido: use um número de {minimo} a {maximo}")
+    return vigia
+
+
 def _validar_limites(limites) -> dict | None:
     """No arquivo: {"maquina": [30, 60]} = 30 pedidos a cada 60 segundos."""
     if limites is None:
@@ -206,6 +227,7 @@ def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
             proxy_confiavel=_validar_proxy(dados.get("proxy_confiavel", PROXY_CONFIAVEL_PADRAO)),
             proxies=_validar_proxies(dados.get("proxies", 1)),
             dominios_email=_validar_dominios(dados.get("dominios_email", list(DOMINIOS_PADRAO))),
+            vigia=_validar_vigia(dados.get("vigia")),
             limites=_validar_limites(dados.get("limites")),
         )
     except (ValueError, KeyError, TypeError) as erro:

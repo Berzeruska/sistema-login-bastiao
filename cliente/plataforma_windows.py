@@ -8,6 +8,7 @@ import ctypes
 import threading
 from ctypes import wintypes
 
+from .burla import INCERTA, classificar_tela
 from .plataforma import Plataforma, segundos_entre_ticks
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -37,6 +38,81 @@ user32.DefWindowProcW.restype = LRESULT
 user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
 
+# Todo handle é declarado: sem o tipo, o ctypes o trata como inteiro de 32 bits,
+# e num Windows de 64 bits ele chega cortado (ou a chamada nem acontece).
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterClassW.restype = wintypes.ATOM
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                   wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.TranslateMessage.argtypes = user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.DispatchMessageW.restype = LRESULT
+user32.OpenInputDesktop.restype = wintypes.HANDLE
+user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.DWORD)]
+user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CreateMutexW.restype = wintypes.HANDLE
+kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+
+ERROR_ALREADY_EXISTS = 183
+SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION = 0x00100000, 0x1000
+WAIT_TIMEOUT = 0x102
+
+
+def _pid_da_janela(janela) -> int | None:
+    if not janela:
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(janela, ctypes.byref(pid))
+    return pid.value or None
+
+
+def criar_mutex(nome: str):
+    """O mutex some sozinho quando o processo morre. None = outro processo já o tem."""
+    ctypes.set_last_error(0)
+    mutex = kernel32.CreateMutexW(None, False, "Local\\" + nome)
+    if not mutex:
+        return None
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(mutex)
+        return None
+    return mutex
+
+
+class ProcessoAdotado:
+    """Acompanha um processo que não foi aberto por este. O handle fica aberto
+    desde o início: o número (pid) pode ser reaproveitado, o handle não."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self._handle = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+
+    def codigo(self) -> int | None:
+        if not self._handle:
+            return 1
+        if kernel32.WaitForSingleObject(self._handle, 0) == WAIT_TIMEOUT:
+            return None
+        codigo = wintypes.DWORD()
+        return codigo.value if kernel32.GetExitCodeProcess(self._handle, ctypes.byref(codigo)) else 1
+
+
 class PlataformaWindows(Plataforma):
     def __init__(self):
         self._funcoes = []
@@ -64,29 +140,36 @@ class PlataformaWindows(Plataforma):
         finally:
             user32.CloseDesktop(desktop)
 
-    def janela_em_primeiro_plano(self, janela) -> bool:
-        try:
-            alvo = int(janela.wm_frame(), 16)
-        except Exception:  # noqa: BLE001
-            return True
-        return user32.GetForegroundWindow() == alvo
+    def situacao_da_tela(self) -> str:
+        frente = user32.GetForegroundWindow()
+        if not frente or not user32.IsWindowVisible(frente) or user32.IsIconic(frente):
+            return INCERTA
+        ret = wintypes.RECT()
+        ponto = None
+        if user32.GetWindowRect(frente, ctypes.byref(ret)) and ret.right > ret.left and ret.bottom > ret.top:
+            ponto = user32.WindowFromPoint(wintypes.POINT((ret.left + ret.right) // 2, (ret.top + ret.bottom) // 2))
+        return classificar_tela(kernel32.GetCurrentProcessId(), _pid_da_janela(frente), _pid_da_janela(ponto))
 
-    def ao_desligar(self, funcao) -> None:
-        self._funcoes.append(funcao)
+    def ao_desligar(self, comecou, confirmou, cancelou) -> None:
+        self._funcoes.append((comecou, confirmou, cancelou))
         if self._janela_oculta is None:
             threading.Thread(target=self._laco_de_mensagens, name="desligamento", daemon=True).start()
+
+    def _avisar(self, qual: int) -> None:
+        for funcoes in self._funcoes:
+            try:
+                funcoes[qual]()
+            except Exception:  # noqa: BLE001 — desligando: não travar
+                pass
 
     def _laco_de_mensagens(self) -> None:
         # Janela invisível só para receber o aviso de desligamento/saída.
         def procedimento(hwnd, mensagem, wparam, lparam):
             if mensagem == WM_QUERYENDSESSION:
-                for funcao in self._funcoes:
-                    try:
-                        funcao()
-                    except Exception:  # noqa: BLE001 — desligando: não travar
-                        pass
+                self._avisar(0)
                 return 1
             if mensagem == WM_ENDSESSION:
+                self._avisar(1 if wparam else 2)  # 0 = alguém cancelou o desligamento
                 return 0
             return user32.DefWindowProcW(hwnd, mensagem, wparam, lparam)
 
@@ -105,7 +188,7 @@ class PlataformaWindows(Plataforma):
 
     def configurar_inicio_automatico(self, comando: str) -> None:
         import winreg
-        # HKLM vale para todos os usuários; exige administrador (o TI instala).
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run",
-                            0, winreg.KEY_SET_VALUE) as chave:
+        # HKCU: vale para este usuário do Windows e não exige administrador.
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
+                                0, winreg.KEY_SET_VALUE) as chave:
             winreg.SetValueEx(chave, "BastiaoCliente", 0, winreg.REG_SZ, comando)

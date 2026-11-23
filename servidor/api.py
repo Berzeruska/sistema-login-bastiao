@@ -403,7 +403,7 @@ def registrar_rotas(app: Flask) -> None:
     def notebook_turmas():
         # Só os nomes das turmas, para a lista da tela de login. Nenhum aluno.
         maquina_autenticada()
-        return jsonify({"turmas": [t["nome"] for t in regras.listar_turmas(banco())]})
+        return jsonify({"turmas": [t["nome"] for t in regras.listar_turmas(banco())], "vigia": cfg().vigia_valida()})
 
     # ---- adm
 

@@ -101,7 +101,7 @@ def test_liberacao_de_pin_e_por_turma(cenario):
 
 def test_lista_de_turmas_so_com_token_e_sem_dado_de_aluno(cenario):
     r = cenario.nb("GET", "/api/notebook/turmas")
-    assert r.json == {"turmas": ["2º B", "3º A"]}
+    assert r.json["turmas"] == ["2º B", "3º A"] and set(r.json) == {"turmas", "vigia"}
     assert cenario.cliente.get("/api/notebook/turmas").status_code == 401
     assert cenario.prof("GET", "/api/notebook/turmas").status_code == 401  # token de professor não serve
 

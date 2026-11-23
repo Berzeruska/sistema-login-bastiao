@@ -17,10 +17,8 @@ Regras gerais:
 
 Modos: login -> sessao -> tela_apagada -> sessao ...; e manutencao (adm).
 
-BURLA DO LOGIN = a máquina usada por cima da tela de verificação: a tela
-empurrada para trás ou minimizada COM o notebook em uso (o cliente vivo
-detecta). Não dispara com bateria acabando, falta de energia, desligamento
-normal nem com a tela do Windows bloqueada.
+BURLA DO LOGIN: a conta está em burla.py. `vigiar()` roda numa thread própria,
+que nunca espera a rede: sem internet a detecção continua, e o caso sobe depois.
 Quando o servidor confirma a burla, o aviso aparece na tela do notebook.
 """
 
@@ -30,11 +28,13 @@ import queue
 import re
 import secrets
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .armazenamento import Armazenamento
+from .burla import FAIXA_LIMITE_S, FAIXA_TOLERANCIA_S, LIMITE_S, TOLERANCIA_S, DetectorDeUso, na_faixa
 from .configuracao import ConfiguracaoCliente
 from .normalizacao import chave_email
 from .plataforma import Plataforma
@@ -56,7 +56,7 @@ ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
 LIMITE_TELA_BLOQUEADA = timedelta(minutes=30)
 INTERVALO_TURMAS = timedelta(minutes=30)
 INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
-OCIOSO_CONTA_COMO_USO_S = 30
+VALIDADE_DO_DESLIGAMENTO_S = 60
 
 _PIN = re.compile(r"[0-9]{4}")
 
@@ -74,13 +74,13 @@ def agora_local() -> datetime:
 
 class Nucleo:
     def __init__(self, cfg: ConfiguracaoCliente, servidor: Servidor, armazenamento: Armazenamento,
-                 plataforma: Plataforma, relogio=agora_local):
+                 plataforma: Plataforma, relogio=agora_local, monotonico=time.monotonic):
         self.cfg = cfg
         self.servidor = servidor
         self.arm = armazenamento
         self.plataforma = plataforma
         self.relogio = relogio
-        self.janela = None  # a tela informa, para a checagem de "uso sem sessão"
+        self.monotonico = monotonico
         self.eventos: "queue.Queue[tuple[str, str]]" = queue.Queue()
         self.modo = LOGIN
         self.online: bool | None = None
@@ -95,7 +95,10 @@ class Nucleo:
         # False no modo --dev: janela comum, que perde a frente o tempo todo
         # sem que isso seja burla. E durante o desligamento, nada é burla.
         self.vigiar_burla = True
-        self._desligando = False
+        self._desligando_desde: float | None = None
+        self.detector = DetectorDeUso()
+        self._modo_vigiado: str | None = None
+        self.saida_autorizada = False  # o adm mandou fechar o Bastião
 
     # =============================================================== início
 
@@ -492,6 +495,12 @@ class Nucleo:
             self._mudar_modo(MANUTENCAO)
             return Resultado(True)
 
+    def autorizar_saida(self) -> bool:
+        """"Fechar o Bastião": só na manutenção, isto é, depois da senha do adm."""
+        with self._trava:
+            self.saida_autorizada = self.modo == MANUTENCAO
+            return self.saida_autorizada
+
     def sair_da_manutencao(self) -> None:
         with self._trava:
             if self.modo == MANUTENCAO:
@@ -505,6 +514,10 @@ class Nucleo:
             return
         self._ultimas_turmas = self.relogio()
         turmas = resposta.dados.get("turmas") if resposta.ok else None
+        vigia = resposta.dados.get("vigia") if resposta.ok else None
+        if isinstance(vigia, dict):  # o site ajusta, dentro de uma faixa segura
+            self.detector.limite_s = na_faixa(vigia.get("segundos"), FAIXA_LIMITE_S, LIMITE_S)
+            self.detector.tolerancia_s = na_faixa(vigia.get("tolerancia"), FAIXA_TOLERANCIA_S, TOLERANCIA_S)
         if isinstance(turmas, list) and turmas != self.turmas:
             self.turmas = [str(t) for t in turmas]
             self.eventos.put((TURMAS, ""))
@@ -521,26 +534,43 @@ class Nucleo:
         self._enfileirar_ocorrencia(tipo, detalhes, sessao["local"] if sessao and self.modo == TELA_APAGADA else None)
         return True
 
-    def _maquina_em_uso(self) -> bool:
-        """Alguém mexe no notebook agora? (Não conta: vigia desligada no
-        --dev, desligamento em andamento, tela do Windows bloqueada.)"""
-        return (self.vigiar_burla and not self._desligando and not self.plataforma.tela_bloqueada()
-                and self.plataforma.segundos_ocioso() < OCIOSO_CONTA_COMO_USO_S)
-
-    def janela_contornada(self, como: str) -> bool:
-        """A tela avisa que foi minimizada/escondida quando devia cobrir tudo.
-        Só é burla com a máquina em uso (ex.: o Windows esconde as janelas
-        ao desligar ou hibernar, e isso não conta)."""
-        with self._trava:
-            if self.modo not in (LOGIN, TELA_APAGADA) or not self._maquina_em_uso():
-                return False
-            return self._registrar_contorno("janela_contornada", {"como": como})
+    def vigiar(self) -> bool:
+        """Chamado uma vez por segundo por uma thread só dele. Não usa a rede nem
+        a trava do ciclo, que pode estar esperando um timeout."""
+        agora, modo = self.monotonico(), self.modo
+        if modo != self._modo_vigiado:  # a tela acabou de abrir ou de voltar
+            self._modo_vigiado = modo
+            self.detector.abriu(agora)
+        if (not self.vigiar_burla or modo not in (LOGIN, TELA_APAGADA) or self.desligando()
+                or self.plataforma.tela_bloqueada()):
+            self.detector.abriu(agora)  # ao sair desta situação, a tolerância recomeça
+            return False
+        duracao = self.detector.observar(agora, self.plataforma.situacao_da_tela(), self.plataforma.segundos_ocioso())
+        if duracao is None or self.modo != modo:
+            return False
+        # Na tela de login não há sessão; na de bloqueio, a sessão é de quem saiu.
+        tipo = "uso_sem_sessao" if modo == LOGIN else "janela_contornada"
+        return self._registrar_contorno(tipo, {"segundos_de_uso_continuo": int(duracao)})
 
     # ============================================================= desligamento
 
+    def desligando(self) -> bool:
+        """Um desligamento que não se conclui (nem é cancelado) deixa de valer."""
+        return (self._desligando_desde is not None
+                and self.monotonico() - self._desligando_desde < VALIDADE_DO_DESLIGAMENTO_S)
+
+    def desligamento_comecou(self) -> None:
+        """O Windows perguntou se pode desligar. Ainda pode ser cancelado: a
+        sessão continua; só não é burla o Windows esconder as janelas."""
+        self._desligando_desde = self.monotonico()
+
+    def desligamento_cancelado(self) -> None:
+        """Alguém desistiu de desligar: volta tudo ao normal, inclusive a vigilância."""
+        self._desligando_desde = None
+
     def desligamento(self) -> None:
-        """Windows desligando ou aluno saindo: grava o encerramento normal."""
-        self._desligando = True  # a partir daqui, janela escondida não é burla
+        """Windows desligando de fato, ou aluno saindo: grava o encerramento normal."""
+        self._desligando_desde = self.monotonico()
         with self._trava:
             sessao = self.sessao_atual()
             if sessao is not None:
@@ -570,17 +600,6 @@ class Nucleo:
                     self._enfileirar("sinal", {"sessao": sessao["local"],
                                                **({"tela": "bloqueada"} if self.modo == TELA_APAGADA else {})})
 
-            if (self.modo in (LOGIN, TELA_APAGADA) and self._maquina_em_uso()
-                    and not self.plataforma.janela_em_primeiro_plano(self.janela)):
-                # Alguém usa o notebook, mas a tela de verificação foi
-                # empurrada para trás: BURLA DO LOGIN. Na tela de login, não
-                # há sessão; na de bloqueio, a sessão é de quem saiu.
-                if self.modo == LOGIN:
-                    self._registrar_contorno("uso_sem_sessao", {"segundos_ocioso": self.plataforma.segundos_ocioso()})
-                else:
-                    self._registrar_contorno("janela_contornada",
-                                             {"como": "tela de bloqueio fora da frente com o notebook em uso"})
-
         if self._rede_liberada():
             if len(self.arm):
                 self.enviar_fila()
@@ -606,3 +625,19 @@ class Trabalhador(threading.Thread):
                 self.nucleo.ciclo()
             except Exception:  # noqa: BLE001 — nunca derrubar o cliente
                 log.exception("erro no ciclo")
+
+
+class Sentinela(threading.Thread):
+    """Roda `nucleo.vigiar()` uma vez por segundo, sem nunca esperar a rede."""
+
+    def __init__(self, nucleo: Nucleo, intervalo_s: float = 1.0):
+        super().__init__(name="bastiao-sentinela", daemon=True)
+        self.nucleo, self.intervalo_s = nucleo, intervalo_s
+        self.parar = threading.Event()
+
+    def run(self) -> None:
+        while not self.parar.wait(self.intervalo_s):
+            try:
+                self.nucleo.vigiar()
+            except Exception:  # noqa: BLE001 — nunca derrubar o cliente
+                log.exception("erro na vigilância")

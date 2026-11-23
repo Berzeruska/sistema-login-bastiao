@@ -41,7 +41,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 - **5 PINs errados seguidos → bloqueio de 30 segundos + marca AMARELA no painel** ("precisa de reset de PIN"). É aviso, não incidente: a maioria é aluno que esqueceu o PIN.
 - **BURLA DO LOGIN (preto):** só quando a máquina é **usada de verdade sem sessão válida** — alguém contornou e operou o desktop.
   - A tela **voltar sozinha** depois de fechada **NÃO é burla**; é o comportamento normal e **nunca** gera preto.
-  - Heurística sem admin: o agente observa se a tela de bloqueio mantém o primeiro plano. Só marca preto se a tela perder o primeiro plano, sem sessão válida, por **mais que alguns segundos** (configurável). A corrida do relançamento (sub-segundo) nunca cruza esse limite.
+  - Heurística sem admin: o agente olha uma vez por segundo. Só marca preto se, sem sessão válida, houver **outra janela à vista por cima da tela** E **teclado ou mouse em uso** nela, de forma contínua, por **5 segundos** (configurável: `vigia.segundos`). Outro programa com o foco, mas escondido atrás da tela, não conta. Cada abertura ou volta da tela tem **10 s de tolerância** (`vigia.tolerancia`); a corrida do relançamento nunca cruza esse limite. Leitura incerta zera a contagem.
   - Na dúvida, **não marca**. O log preto precisa ser confiável.
   - Limite honesto: sem admin, detectar "desktop em uso" é aproximado; alguns contornos podem ficar só como suspeita, não preto. O flagrante perfeito depende de sinal do sistema (logon do Windows), que pede admin — fora deste modelo.
 - Cada caso preto tem o check **"Verificado"** (um clique, sem texto), que o tira da faixa vermelha e grava quem verificou.

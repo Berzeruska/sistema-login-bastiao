@@ -5,13 +5,15 @@ por uma fila lida a cada 250 ms pela própria thread do Tk. Assim a janela
 nunca congela, nem com o servidor lento.
 """
 
+import logging
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk
 
 from . import nucleo as N
 from .trava import aplicar_trava, configurar_janela, deve_cobrir, deve_reforcar, reforcar_trava
+
+log = logging.getLogger("bastiao.tela")
 
 FUNDO = "#14365c"
 TEXTO = "#ffffff"
@@ -22,6 +24,46 @@ FONTE_TITULO = ("Segoe UI", 28, "bold")
 FONTE_BOTAO = ("Segoe UI", 16, "bold")
 FONTE_AVISO = ("Segoe UI", 20, "bold")
 FUNDO_AVISO = "#b3261e"
+
+
+class ListaDeTurmas:
+    """Lista fechada, sempre à vista: só dá para escolher, não digitar.
+
+    Não é uma lista suspensa de propósito: a que abre por cima é outra janela, e
+    a trava, que volta para a frente a cada 250 ms, a esconderia.
+    """
+
+    def __init__(self, pai, turmas):
+        tk.Label(pai, text="Turma", font=FONTE, fg=TEXTO, bg=FUNDO).pack(anchor="w", pady=(12, 2))
+        quadro = tk.Frame(pai, bg=FUNDO)
+        quadro.pack(anchor="w")
+        # exportselection=False: escolher texto em outro campo não desmarca a turma.
+        self._lista = tk.Listbox(quadro, font=FONTE, width=20, height=5, exportselection=False)
+        barra = tk.Scrollbar(quadro, command=self._lista.yview)
+        self._lista.config(yscrollcommand=barra.set)
+        self._lista.pack(side="left")
+        barra.pack(side="left", fill="y")
+        self._turmas: list[str] = []
+        self.atualizar(turmas)
+
+    def atualizar(self, turmas) -> None:
+        escolhida = self.get()
+        self._turmas = list(turmas)
+        self._lista.delete(0, "end")
+        for turma in self._turmas:
+            self._lista.insert("end", turma)
+        if escolhida in self._turmas:
+            self._lista.selection_set(self._turmas.index(escolhida))
+
+    def get(self) -> str:
+        marcada = self._lista.curselection()
+        return self._turmas[int(marcada[0])] if marcada and int(marcada[0]) < len(self._turmas) else ""
+
+    def limpar(self) -> None:
+        self._lista.selection_clear(0, "end")
+
+    def focus_set(self) -> None:
+        self._lista.focus_set()
 
 
 class TelaDeConfiguracao:
@@ -109,7 +151,6 @@ class App:
         configurar_janela(self.root, dev, self._fechar_dev)
         if not dev:
             self.root.bind("<Unmap>", self._ao_esconder)
-        nucleo.janela = self.root
         self._resultados: "queue.Queue" = queue.Queue()
         self._ocupado = False
         self._manutencao = None
@@ -137,18 +178,9 @@ class App:
         campo.pack(anchor="w", ipady=4)
         return campo
 
-    def _lista_de_turmas(self, pai):
-        """Lista fechada: só dá para escolher, não digitar. Vem do servidor."""
-        self._rotulo(pai, "Turma").pack(anchor="w", pady=(12, 2))
-        lista = ttk.Combobox(pai, font=FONTE, width=20, state="readonly", values=self.nucleo.turmas)
-        lista.pack(anchor="w", ipady=4)
-        return lista
-
     def _atualizar_turmas(self):
         for lista in (self.login_turma, self.pa_turma):
-            lista.config(values=self.nucleo.turmas)
-            if lista.get() not in self.nucleo.turmas:
-                lista.set("")
+            lista.atualizar(self.nucleo.turmas)
 
     def _botao(self, pai, texto, comando, cor=DESTAQUE, **pack):
         botao = tk.Button(pai, text=texto, command=comando, font=FONTE_BOTAO, bg=cor, fg="#000000",
@@ -167,7 +199,7 @@ class App:
 
     def _montar_login(self):
         q = self._quadro("Identifique-se para usar o notebook", com_aviso=True)
-        self.login_turma = self._lista_de_turmas(q)
+        self.login_turma = ListaDeTurmas(q, self.nucleo.turmas)
         self.login_email = self._campo(q, "E-mail escolar")
         self.login_pin = self._campo(q, "PIN (4 dígitos)", oculto=True, largura=8)
         self.login_pin.bind("<Return>", lambda _e: self._entrar())
@@ -182,7 +214,7 @@ class App:
     def _montar_primeiro_acesso(self):
         q = self._quadro("Primeiro acesso: criar o seu PIN")
         self._rotulo(q, "Só funciona com o professor presente e a turma liberada.").pack(anchor="w")
-        self.pa_turma = self._lista_de_turmas(q)
+        self.pa_turma = ListaDeTurmas(q, self.nucleo.turmas)
         self.pa_email = self._campo(q, "E-mail escolar")
         self.pa_pin = self._campo(q, "Escolha um PIN de 4 dígitos", oculto=True, largura=8)
         self.pa_conf = self._campo(q, "Digite o PIN de novo", oculto=True, largura=8)
@@ -245,9 +277,9 @@ class App:
         """Alguém minimizou/escondeu a tela que devia cobrir o notebook."""
         if evento.widget is not self.root or not deve_cobrir(self.nucleo.modo):
             return  # (os quadros internos também disparam Unmap ao trocar de tela)
+        # Só volta para a frente. Ser escondida, sozinho, não é burla: se a máquina
+        # for usada assim por mais que alguns segundos, a sentinela percebe.
         self.root.after(0, self._voltar_para_frente)
-        threading.Thread(target=self.nucleo.janela_contornada, args=("janela minimizada ou escondida",),
-                         daemon=True).start()
 
     def _voltar_para_frente(self):
         if deve_reforcar(self.nucleo.modo, self.dev):
@@ -281,9 +313,9 @@ class App:
             self.ap_msg.config(text=mensagem)
             self._mostrar("apagada")
         else:
-            self.login_turma.set("")
+            self.login_turma.limpar()
             self.login_email.delete(0, "end")
-            self.pa_turma.set("")
+            self.pa_turma.limpar()
             self.pa_email.delete(0, "end")
             self.login_msg.config(text=mensagem)
             self._mostrar("login")
@@ -298,7 +330,13 @@ class App:
         tk.Button(janela, text="Voltar ao login", font=FONTE_BOTAO,
                   command=lambda: self._em_segundo_plano(self.nucleo.sair_da_manutencao, depois=None)
                   ).pack(padx=16, pady=(4, 12))
+        tk.Button(janela, text="Fechar o Bastião neste notebook", font=FONTE,
+                  command=self._fechar_autorizado).pack(padx=16, pady=(0, 12))
         self._manutencao = janela
+
+    def _fechar_autorizado(self):
+        if self.nucleo.autorizar_saida():
+            self.root.destroy()
 
     # ---------------------------------------------------------------- ações
 
@@ -364,6 +402,14 @@ class App:
     # ---------------------------------------------------------------- laço
 
     def _laco(self):
+        try:
+            self._um_passo()
+        except Exception:  # noqa: BLE001 — um erro aqui não pode parar a trava
+            log.exception("erro no laço da tela")
+        finally:
+            self.root.after(250, self._laco)
+
+    def _um_passo(self):
         while True:
             try:
                 depois, resultado = self._resultados.get_nowait()
@@ -380,8 +426,9 @@ class App:
                 break
             self._aplicar_modo(modo, mensagem)
         if deve_reforcar(self.nucleo.modo, self.dev):
+            if self.root.state() in ("withdrawn", "iconic"):  # devia cobrir e está escondida: mostra
+                self.root.deiconify()
             reforcar_trava(self.root)
-        self.root.after(250, self._laco)
 
     def rodar(self):
         self.root.mainloop()

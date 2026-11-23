@@ -5,8 +5,8 @@ botão de fechar, ela impede o uso normal sem um PIN verificado, mas não
 resiste a quem tem permissão de administrador no Windows (Gerenciador de
 Tarefas, outro usuário...). A trava completa depende da configuração do TI:
 usuário padrão restrito e, onde for possível, modo quiosque (ver
-docs/INSTALACAO.md). O que a cortina não impede, ela denuncia: usar a
-máquina por cima da tela vira BURLA DO LOGIN.
+docs/INSTALACAO.md). Fechada, volta sozinha (vigia.py). O que a cortina não
+impede, ela denuncia: usar a máquina por cima dela vira BURLA DO LOGIN (burla.py).
 
 No modo --dev a trava NUNCA liga: a tela abre como janela comum, que fecha,
 sem tela cheia, sem ficar por cima e sem voltar para a frente a cada 250 ms.
@@ -32,7 +32,11 @@ def reforcar_trava(janela) -> None:
     for nome, valor in ATRIBUTOS_DA_TRAVA:
         janela.attributes(nome, valor)
     janela.lift()
-    if janela.focus_get() is None:  # o foco foi para outro programa: puxa de volta
+    try:
+        sem_foco = janela.focus_get() is None
+    except KeyError:  # o Tk não sabe nomear algumas janelas internas dele: o foco é nosso
+        sem_foco = False
+    if sem_foco:  # o foco foi para outro programa: puxa de volta
         janela.focus_force()
 
 
