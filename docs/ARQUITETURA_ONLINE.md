@@ -21,8 +21,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 ## PIN
 
 - Criado uma única vez, no primeiro acesso, e guardado como hash no site.
-- Só se recria depois que o **operador** clica em **"Excluir PIN"** no painel, com confirmação que nomeia o aluno. Toda exclusão vai para a auditoria.
-
+- Só se recria depois que o **operador** (ou o professor, ou o adm) clica em **"Excluir PIN"** no painel, com confirmação que nomeia o aluno. Toda exclusão vai para a auditoria.
 - **Liberação:** o cadastro **inicial** é liberado por **turma** (30 min). O **reset** de PIN esquecido é liberado por **aluno**: só quem teve o PIN excluído, sem abrir a turma (e a turma aberta não vale para ele). Quem libera é o professor ou o operador, **com o login próprio**; a conta adm, compartilhada, nunca libera.
 
 ## Fluxo do aluno
@@ -72,7 +71,11 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 ## A trava, com honestidade
 
-Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real ao ADS** é a **entrega física** dos notes pela operadora, só para as turmas de ADS; o software registra quem usou e denuncia o contorno.
+Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real ao ADS** é a **entrega física** dos notes pela operadora, só para as turmas de ADS; o software registra quem usou e denuncia o contorno que consegue ver.
+
+- **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon**: não sobra nada rodando para avisar. A defesa nesse caso é a **entrega física pela operadora**.
+- **A trava cobre só a tela principal.** Segundo monitor e projetor ficam de fora, por ora.
+- A lista completa está em `ESPECIFICACAO.md`, "Limites conhecidos".
 
 ## O que sai e o que entra
 
@@ -83,8 +86,8 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 ## Papéis
 
 - **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e **libera o PIN** (turma e aluno), igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
-- **Professor:** libera cadastro, vê o painel, exclui PIN.
-- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica.
+- **Professor:** libera PIN (turma e aluno), vê o painel, exclui PIN, marca "Verificado", zera a contagem de erros.
+- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica. O adm exclui PIN, mas **não libera**.
 
 ## Ordem sugerida
 

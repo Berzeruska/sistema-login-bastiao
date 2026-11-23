@@ -2,65 +2,81 @@
 
 ## O que é
 
-Registro de quem usa cada notebook compartilhado da escola (Windows). O aluno digita sala + nome + PIN de 4 dígitos, sempre conferidos no servidor contra a lista de alunos cadastrados (nenhuma lista de nomes é mostrada). Só as turmas de Desenvolvimento de Sistemas (DS) usam os notebooks: cadastrado = pode; não cadastrado = recusado ("acesso não autorizado"). O sistema grava entrada, saída e um sinal a cada 60 s; os notebooks guardam tudo numa fila local e enviam a um servidor central; professor e adm consultam um painel.
+Registro de quem usa cada notebook compartilhado da escola (Windows). O site (backend, banco e painel) fica hospedado na internet, em HTTPS; em cada notebook roda um `.exe`, sem administrador, que trava a tela. O aluno escolhe a turma, digita o e-mail escolar e um PIN de 4 dígitos, sempre conferidos no site. Cadastrado = pode; não cadastrado = recusado. O site grava entrada, sinal a cada 60 s e saída; operador, professor e adm consultam o painel.
 
-Projeto aprovado pelo TI do Núcleo Regional de Educação.
+Projeto aprovado pelo TI do Núcleo Regional de Educação (18/11/2026); hospedagem online autorizada pelo TI em 23/11/2026. **Nenhum dado real antes da autorização por escrito da escola.**
 
-**Fonte da verdade:** `docs/ARQUITETURA_ONLINE.md` (v2, 23/11/2026), que **substitui o modelo de rede local**. Onde `docs/ESPECIFICACAO.md`, `docs/INSTALACAO.md` ou as decisões abaixo falarem de rede interna, sala + nome digitados, fila em disco, adm sem rede ou bloqueio de senha por 15 min, vale a arquitetura online (esses documentos são reescritos na etapa 6). Para o resto, vale `docs/ESPECIFICACAO.md`. Se algo neste arquivo ou num pedido a contradisser, pare e pergunte antes de programar.
+**Fonte da verdade:** `docs/ARQUITETURA_ONLINE.md`; o detalhe de cada regra está em `docs/ESPECIFICACAO.md`, e como instalar, em `docs/INSTALACAO.md`. Se algo neste arquivo ou num pedido as contradisser, pare e pergunte antes de programar. O "Registro de decisões", no fim, é histórico: as entradas antigas foram superadas pelas mais novas.
 
 ## Decisões fixas
 
-- Python 3.11+.
-- Cliente: Tkinter. Servidor: Flask + SQLite (módulo `sqlite3` da biblioteca padrão, sem ORM). Painel: templates Jinja do próprio Flask, sem framework de front-end.
-- PIN e senhas: só hash com sal (PBKDF2 via `hashlib.pbkdf2_hmac`); comparação com `hmac.compare_digest`. Nunca texto puro, nem em log.
-- Sessões, eventos e auditoria em **cadeia de hash**: cada registro guarda o hash do anterior; existe uma função que verifica a cadeia inteira e aponta onde quebrou.
+**Base**
+- Python 3.11+. Cliente: Tkinter, só com a biblioteca padrão. Servidor: Flask + SQLite (módulo `sqlite3`, sem ORM), **um processo** (waitress) atrás de um proxy HTTPS. Painel: Jinja, sem JavaScript.
+- Desenvolvimento em Ubuntu. O que só existe no Windows fica em `plataforma_windows.py`, atrás da interface `Plataforma`, com versão falsa para testes. Fora do Windows a trava não liga sem `--dev`.
+- **Testes nunca abrem janela** (o `conftest.py` proíbe o tkinter).
 - Hora de referência: a do servidor. No banco, UTC; na tela, America/Sao_Paulo.
-- Cada notebook tem token próprio; a API recusa envio sem token válido.
-- A partir do 5º PIN errado seguido no mesmo aluno, cada nova tentativa só é aceita 30 segundos depois do último erro (sem bloqueio). O acerto e o professor zeram a contagem. Cada tentativa errada vai para a auditoria com o nome da máquina de onde veio.
-- Nenhum PIN nem hash de PIN fica guardado no notebook.
-- **Login só online. Não há login provisório:** toda sessão é verificada na entrada. Sem conexão com o servidor no login (ou na volta da tela apagada), o notebook NÃO libera: a tela mostra "Sem conexão com o servidor — chame o responsável" e continua travada. Uma sessão já verificada continua numa queda curta de rede: sinais e encerramento ficam na fila e sobem quando a rede volta (a carência de 3 min no servidor cobre). Só a ENTRADA exige o servidor.
-- **Aluno fora da lista:** "acesso não autorizado". Não é sessão suspeita: é recusa limpa, registrada na auditoria com sala e nome digitados, máquina e hora, e listada no painel. Incluir outra turma depois é só cadastrá-la.
-- **A tela de login trava o notebook:** tela cheia, sempre por cima, sem botão de fechar, cobrindo a área de trabalho; o notebook não é usável sem um PIN verificado. Mas a tela sozinha é **cortina, não porta**: a trava só é completa com a configuração do TI (usuário padrão restrito e, onde possível, quiosque). Ver `docs/INSTALACAO.md`, seção 7.1.
-- **BURLA DO LOGIN** (antes "USO INDEVIDO"): só quando a máquina é usada por cima da tela de verificação. Dispara quando o cliente vivo detecta a tela empurrada para trás ou minimizada **com a máquina em uso**. Não dispara: bateria, falta de energia, desligamento normal, tela do Windows bloqueada, modo `--dev`. "Cliente encerrado à força", sozinho, NÃO é burla (não distingue sabotagem de bateria): é um encerramento sem aviso comum, não vermelho. Severidade alta, faixa vermelha no topo de todas as páginas e quadro próprio em Ocorrências; a faixa e cada caso trazem: "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook.". No próximo contato, o notebook mostra o aviso na própria tela.
-- **Check "verificado"** em cada caso de BURLA DO LOGIN: um clique, sem campo de texto; grava quem verificou e quando na auditoria. A faixa conta só os casos não verificados.
-- **Nomes na exibição, chaves na cadeia:** os tipos gravados (`uso_sem_sessao`, `janela_contornada`, `cliente_encerrado_a_forca`) entram no hash e não mudam; renomear é só trocar o rótulo no painel.
-- **`--dev` nunca liga a trava:** janela comum, que fecha, sem tela cheia, sem ficar por cima, sem voltar à frente a cada 250 ms, e sem vigia de burla.
-- **Servidor e painel do adm na máquina da operadora, só rede interna.** Instalação por `instalador/instalar-servidor.sh` (Linux Mint): configuração, banco, waitress, serviço que inicia com o sistema, firewall só para a rede local. O programa também recusa pedidos de endereços que não sejam de rede interna.
-- **Apagar PIN:** um aluno por vez, nunca uma turma inteira; sem pedir senha (quem apaga já está logado no painel); antes, uma confirmação simples que nomeia o aluno ("Apagar o PIN de Fulano, 2º DS?").
-- **Fase atual: sem trava pesada no software** (quiosque e Shell Launcher são configuração do TI, fora do programa). Compensação: o painel marca "uso sem registro" quando o Windows registra logon numa máquina e não há sessão do software no mesmo período.
-- O login roda **só em notebooks Windows**. Chromebooks e tablets entram apenas no controle de empréstimo (módulo 5). Os PCs Linux do laboratório ficam fora.
-- Cada notebook tem um **número físico** (escrito na parte de trás). Ele é um campo da máquina, que só o adm altera, com registro na auditoria. Será preenchido manualmente na implantação; até lá, fica opcional.
-- Fora do escopo: registro de sites, bloqueio de teclas ou atalhos, câmera, captura de tela, conteúdo de arquivos.
-- O desenvolvimento é feito em Ubuntu. A parte que só existe no Windows (leitura do Event Log) fica atrás de uma interface, com uma versão falsa para testes no Linux.
 
-## Módulos, em ordem
+**Segurança**
+- PIN e senhas: só hash com sal (PBKDF2); PIN com pepper fora do banco. Comparação com `hmac.compare_digest`. Nunca texto puro, nem em log.
+- Sessões, ocorrências, eventos e auditoria em **cadeia de hash**. **Nomes na exibição, chaves na cadeia:** os tipos gravados (`uso_sem_sessao`, `janela_contornada`, `apagar_pin`...) entram no hash e não mudam; renomear é só trocar o rótulo.
+- **Nada apaga registro.** Retenção mínima de 1 mês; a limpeza final é um processo deliberado, à parte. A única limpeza automática é a do CSV de importação não confirmado (1 h). Um teste cobra decisão para qualquer `DELETE` novo.
+- HTTPS obrigatório dos dois lados. `modo_local` (HTTP) só em 127.0.0.1, para demo e testes.
+- Limite de tentativas por máquina e por aluno; por IP, só login do painel e token inválido (a escola pode sair por um único IP). **Senha de professor, operador e adm não bloqueia a conta**: espera crescente. Bloqueio por contagem é só para o PIN: do 5º erro em diante, 30 segundos entre tentativas.
+- Cada notebook tem token próprio. No disco dele, só `cliente.json` (site, número, token): **nenhum dado de aluno**, fila ou log. Nada que confira a senha do adm fica no notebook.
 
-1. **Servidor base:** banco, cadeia de hash, importação da lista de alunos (CSV), API de cadastro de PIN, login, sinal e encerramento; autenticação de professor e adm. ✔ concluído
-2. **Cliente Tkinter:** tela de login em tela cheia, fila local cifrada (Fernet), sinal a cada 60 s. ✔ concluído (parte só-Windows ainda não testada num Windows)
-   - O aluno **digita** sala e nome (campos de texto, sem lista); o servidor normaliza e confere.
-   - Pendência (a), resolvida: sessão fechada por falta de sinal é retomada sozinha com o token de sessão (sessão nova "retomada"); com a tela apagada, só depois do PIN.
-   - Pendência (b), resolvida: desbloqueio do adm sem rede contra o hash guardado no notebook, com registro pela fila.
-   - 20/11/2026: login provisório removido (login só online); tela apagada sem rede continua bloqueada.
-3. **Painel web:** sessões com filtros, gestão de professores e PINs, troca de senha. ✔ concluído
-   - Mostrar ao adm: sessões suspeitas, sessões com relógio a revisar, ocorrências de adulteração e máquinas suspeitas (versão do cliente desconhecida ou ausente).
-   - Cadastro de professores simples como cadastrar um produto num PDV: formulário curto (nome, usuário, senha inicial), lista com busca e botão de ativar/desativar.
-   - Sessões encerradas por "novo login do aluno em outra máquina" (indício de PIN compartilhado) devem ser fáceis de consultar.
-4. **Coletor de eventos do Windows** + detecção de uso sem registro. ← próximo
-   - **Logon ativo sem sessão do Bastião = BURLA DO LOGIN.** O caminho Ctrl+Alt+Del → encerrar o cliente → usar a área de trabalho só é flagrado com segurança cruzando o logon/logoff do Windows (4624/4634) com as sessões: logon ativo sem sessão do Bastião no mesmo período vira BURLA DO LOGIN (o cliente, morto, não consegue avisar).
-   - **Eventos 41 e 6008** (desligamento inesperado) separam queda de energia/bateria de encerramento proposital do cliente: "cliente encerrado à força" com 41/6008 no mesmo horário = queda de energia; sem eles, com o Windows ainda ligado = indício de encerramento proposital.
-   - A tela "Uso sem registro" do painel já existe, vazia, à espera destes dados.
-   - Pendência (g): a tabela `eventos` e `regras.registrar_evento` já existem (com cadeia de hash); falta a rota da API que os notebooks usarão para enviar os eventos.
-5. **Tela de distribuição:** ver `docs/MODULO_DISTRIBUICAO.md` (aguarda definição; não implementar antes). Empréstimo só por contagem (quantos / sala / professor), operado por pessoa leiga; sem números de notebook.
-6. **Build:** .exe com PyInstaller via GitHub Actions (`windows-latest`).
+**Login e sessão**
+- O aluno escolhe a turma e digita e-mail e PIN. **Login só online: não há login provisório.** Sem internet, continua travado.
+- Só cadastrados: e-mail ou turma fora da lista = "acesso não autorizado", recusa limpa e registrada.
+- **Re-lock:** 2 min parado pede **só o PIN do mesmo aluno**; "Outro aluno" encerra e pede tudo. **30 min na tela bloqueada** encerra por inatividade, com a saída no momento do bloqueio.
+- Sessão e cadeia guardam e-mail, turma e número da máquina do momento.
+- Aluno sai da escola = **desativado**, nunca apagado.
+
+**PIN**
+- Liberação por **turma** para o cadastro inicial; por **aluno** para quem teve o PIN excluído. Só professor e operador liberam, com login próprio; **a conta adm nunca libera**.
+- "Excluir PIN": um aluno por vez, com confirmação que nomeia o aluno ("Excluir o PIN de Fulano, 2º DS?"); sem pedir senha.
+- **Marca amarela** = 5 erros seguidos. Aviso, não incidente; não some com o tempo.
+
+**Trava e BURLA DO LOGIN**
+- **Impedimento forte e registro, não tranca absoluta: cortina, não porta.** Sem administrador.
+- Tela e vigia se reabrem; relançar **nunca** gera ocorrência.
+- **BURLA DO LOGIN** (caso em preto, faixa do topo em vermelho): outra janela à vista por cima da tela + teclado/mouse em uso, 5 s contínuos, com 10 s de tolerância ao abrir. Na dúvida, não marca. Instrução: "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook.". Check **"Verificado"**: um clique, na auditoria.
+- `--dev`: janela comum, sem trava e sem vigilância.
+
+**Limites conhecidos (nunca prometer mais do que isto)**
+- **Matar os dois processos juntos ("Finalizar árvore") passa sem registro até o próximo logon.** A defesa nesse caso é a **entrega física pela operadora**.
+- A trava cobre **só a tela principal**: segundo monitor e projetor ficam de fora, por ora.
+- Fechar a tela sem parar, desativar a inicialização automática, trocar o site no `cliente.json`, outro usuário do Windows: fora do alcance. Lista completa em `docs/ESPECIFICACAO.md`.
+- Reforço recomendado ao TI, não exigido: **usuário padrão**, Gerenciador de Tarefas bloqueado, quiosque.
+- `.exe` sem assinatura: o TI libera no antivírus/SmartScreen antes do piloto (`docs/INSTALACAO.md`, seção 6).
+
+**Fora do escopo:** registro de sites, bloqueio de teclas, câmera, captura de tela, conteúdo de arquivos. Chromebooks e tablets só no empréstimo (módulo 5); PCs Linux, fora.
+
+## Módulos e etapas
+
+Arquitetura online, em 7 etapas:
+
+1. Backend HTTPS e limite de tentativas ✔
+2. Turmas, e-mail, cadastro e demo ✔
+3. Painel: operador, Excluir PIN, marca amarela ✔
+4. Cliente online puro ✔
+5. Trava que relança e BURLA só com uso contínuo ✔
+6. Documentos ✔
+7. `.exe` (PyInstaller via GitHub Actions) e hospedagem ← próxima. **Pedir autorização antes do push.** A decidir: hospedagem; repositório público ou privado; download do `.exe`.
+
+Depois, só com pedido:
+
+4. **Coletor de eventos do Windows** (exige administrador; só se o ambiente permitir). Logon ativo sem sessão do Bastião viraria BURLA DO LOGIN, e o logon ativo sem sessão do Bastião é o que flagraria o caminho Ctrl+Alt+Del → encerrar os processos → usar a área de trabalho. Os eventos 41 e 6008 separam queda de energia de encerramento proposital. A tabela `eventos` e `regras.registrar_evento` já existem; falta a rota da API.
+5. **Tela de distribuição:** `docs/MODULO_DISTRIBUICAO.md` (aguarda definição; não implementar antes). Empréstimo só por contagem, operado por pessoa leiga.
 
 ## Como trabalhar
 
-- Um módulo por vez. Não comece o próximo sem pedido.
-- Testes com pytest para toda regra da especificação que o módulo cobre.
+- Uma etapa por vez. Não comece a próxima sem pedido.
+- Testes com pytest para toda regra da especificação que a etapa cobre.
 - Código, comentários e mensagens em português; nomes de variáveis e funções em português, sem acento.
 - Explique de forma didática e curta o que fez e por quê, sem travar o trabalho.
-- Commit local ao fim de cada módulo, com mensagem descritiva. Nunca faça push sem pedido.
+- Commit local ao fim de cada etapa, com mensagem descritiva. Nunca faça push sem pedido.
 - Não invente requisito. O que a especificação não decide, pergunte ou registre em "Pendências".
+- Mudou uma regra? Mude a especificação junto: `tests/test_online_etapa6.py` confere os valores citados nos documentos.
 
 ## Resumo obrigatório ao final de cada tarefa
 
@@ -96,3 +112,4 @@ Use exatamente este formato:
 - 2026-11-23 (etapa 4): no disco do notebook só o `cliente.json` (site, número, token); fila e estado na memória; sem arquivo de log; sem `cryptography`. Configuração na 1ª abertura, confirmada em `GET /api/notebook/maquina`; a tela cobre o notebook. Só `https://` (`http` só em 127.0.0.1 com `--dev`), certificado conferido, redirecionamento recusado, timeout de 8 s. Só vale como resposta um JSON do Bastião: página de erro ou de portal conta como sem rede (não libera e não descarta registro). **Re-lock: 2 min, só o PIN do mesmo aluno, online; "Outro aluno" encerra e pede o login completo.** O tempo não é editável no notebook. Como a fila é da memória, saem as ocorrências `fila_*` e `cliente_encerrado_a_forca` (as chaves continuam aceitas, por causa da cadeia) e o servidor não acusa mais fila nova nem número pulado. Retomada recusada se houve login posterior do aluno ou na máquina.
 - 2026-11-23 (liberação e inatividade): liberação por **turma** só para o cadastro inicial; por **aluno** (`liberar_pin_do_aluno`) para quem teve o PIN excluído (`alunos.pin_excluido_em`), 30 min, uma por exclusão. Só professor e operador liberam, com login próprio; a conta adm não libera (continua podendo excluir PIN). **30 min na tela bloqueada** encerram a sessão (`tipo_encerramento` "inatividade"), com a saída no momento do bloqueio; os sinais da tela bloqueada ficam marcados na cadeia, e a saída nunca é anterior ao último sinal em uso. Esquema 8.
 - 2026-11-23 (etapa 5): **vigia** (`cliente/vigia.py`): dois processos do mesmo programa que se reabrem (tela e vigia), sem administrador; início automático em HKCU. Relançar nunca gera ocorrência. Só param com "Fechar o Bastião" (manutenção, depois da senha do adm online; código de saída 77) ou com o Windows desligando; desligamento cancelado ou não concluído em 60 s volta ao normal, e a sessão só é encerrada quando ele é confirmado. Fora do Windows a trava não liga sem `--dev`. **BURLA DO LOGIN** (`cliente/burla.py`): outra janela à vista por cima da tela + teclado/mouse em uso, contínuo por 5 s, com 10 s de tolerância ao abrir ou voltar; configurável no site (`vigia`, entregue em `/api/notebook/turmas`, com faixa segura no cliente). A detecção roda numa thread que não espera a rede. Janela minimizada ou escondida, sozinha, não marca mais. A turma é uma lista fixa na tela (lista suspensa seria escondida pela trava).
+- 2026-11-23 (etapa 6): `ESPECIFICACAO.md`, `INSTALACAO.md` e este arquivo reescritos para a arquitetura online. A especificação v2 substitui a v1 e ainda precisa ser apresentada ao TI e à direção. Limites sem administrador explícitos nos quatro documentos.

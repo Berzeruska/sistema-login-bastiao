@@ -1,12 +1,11 @@
 """Como a tela de identificação cobre o notebook.
 
 A tela é uma CORTINA, não uma porta: em tela cheia, sempre por cima, sem
-botão de fechar, ela impede o uso normal sem um PIN verificado, mas não
-resiste a quem tem permissão de administrador no Windows (Gerenciador de
-Tarefas, outro usuário...). A trava completa depende da configuração do TI:
-usuário padrão restrito e, onde for possível, modo quiosque (ver
-docs/INSTALACAO.md). Fechada, volta sozinha (vigia.py). O que a cortina não
-impede, ela denuncia: usar a máquina por cima dela vira BURLA DO LOGIN (burla.py).
+botão de fechar, ela impede o uso normal sem um PIN verificado. Fechada, volta
+sozinha (vigia.py); usar a máquina por cima dela vira BURLA DO LOGIN (burla.py).
+Mas não é tranca absoluta: quem fecha a tela e a vigia juntas passa, e nada
+fica registrado até o próximo logon. Ver "Limites conhecidos" em
+docs/ESPECIFICACAO.md e como o TI pode reforçar em docs/INSTALACAO.md, 7.1.
 
 No modo --dev a trava NUNCA liga: a tela abre como janela comum, que fecha,
 sem tela cheia, sem ficar por cima e sem voltar para a frente a cada 250 ms.

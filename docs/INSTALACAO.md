@@ -1,43 +1,32 @@
-# Instalação do servidor — guia para o TI
+# Instalação — guia para o TI e o adm
 
-> **Guia em transição (23/11/2026).** O servidor deixou de ser instalado na rede da escola: agora é hospedado num site, em HTTPS (`docs/ARQUITETURA_ONLINE.md`). As seções abaixo ainda descrevem o modelo antigo e serão reescritas na etapa 6. **Não instale por elas:** por `http://IP:8080`, o servidor novo recusa todo pedido ("https_obrigatorio").
->
-> O que já vale: o Bastião escuta só em `127.0.0.1` e um proxy na frente dele (Caddy, nginx ou o da hospedagem) cuida do HTTPS. No `config/servidor.json`, `proxy_confiavel` é o IP desse proxy e `limites` ajusta o limite de tentativas. Rode **um** processo só: o limite fica na memória dele.
+São duas partes: **hospedar o site** (uma vez) e **baixar o `.exe` em cada notebook**. Não há mais servidor na rede da escola.
+
+> **Antes de qualquer dado real:** autorização por escrito da escola/TI para hospedar dados de alunos, em boa parte menores, e aviso aos alunos. Até lá, use só a demonstração (seção 9).
+
+**Ainda a definir (etapa 7):** qual hospedagem, e se o repositório é público ou privado. O `.exe` ainda não foi gerado. O que depende disso está marcado com **[etapa 7]**.
 
 ## 1. O que é preciso
 
-- A máquina da operadora (Linux Mint) ligada durante as aulas, com **IP fixo** na rede interna e 1 GB livre.
-- Python 3.11 ou superior (ver 2.1).
-- A porta do sistema liberada no firewall, só para a rede interna (sugestão: TCP 8080).
-- O CSV com a lista de alunos (colunas `nome` e `sala`) e o nome e o usuário de cada professor.
+| Item | Requisito |
+| --- | --- |
+| Hospedagem | Linux com Python 3.11 ou superior, **disco persistente** (o banco é um arquivo SQLite) e 1 GB livre |
+| Endereço | Um nome (domínio) com **HTTPS** |
+| Processo | **Um só.** O limite de tentativas fica na memória dele; dois processos dobrariam o limite |
+| Notebooks | Windows, com internet. Não precisa de administrador para usar, mas o TI precisa **liberar o `.exe`** (seção 6) |
+| Lista de alunos | CSV com as colunas `nome`, `email` e `turma` |
 
-## 2. Instalação no Linux Mint
+Hospedagem que apaga o disco a cada atualização não serve: o banco se perderia.
 
-### 2.1 Python
+## 2. Hospedar o site
 
-Descubra a versão do Mint em *Menu → Informações do sistema* (ou `cat /etc/linuxmint/info`).
+Os exemplos são para um servidor Linux (Ubuntu ou Debian) próprio. **[etapa 7]** ajusta para a hospedagem escolhida.
 
-- **Mint 22.x** (base Ubuntu 24.04) já vem com Python 3.12. Instale só o que falta:
-
-  ```
-  sudo apt update
-  sudo apt install python3-venv python3-pip
-  ```
-
-- **Mint 21.x** (base Ubuntu 22.04) vem com Python 3.10, que **não serve**. Instale o 3.11 ao lado (o do sistema continua lá):
-
-  ```
-  sudo apt update
-  sudo apt install python3.11 python3.11-venv
-  ```
-
-  Nos passos abaixo, use `python3.11` no lugar de `python3`.
-
-### 2.2 Usuário e pasta do sistema
-
-O servidor roda numa conta própria, sem login e sem senha, e não na conta de quem usa o PC:
+### 2.1 Programa
 
 ```
+sudo apt update
+sudo apt install python3 python3-venv
 sudo adduser --system --group --home /opt/bastiao bastiao
 sudo cp -r <pasta do programa>/. /opt/bastiao/
 sudo chown -R bastiao:bastiao /opt/bastiao
@@ -46,62 +35,57 @@ sudo -u bastiao python3 -m venv .venv
 sudo -u bastiao .venv/bin/pip install -r requirements.txt
 ```
 
-Nos passos seguintes, `python` quer dizer `sudo -u bastiao .venv/bin/python`, rodado dentro de `/opt/bastiao`.
+Daqui em diante, `python` quer dizer `sudo -u bastiao .venv/bin/python`, rodado dentro de `/opt/bastiao`.
 
-### 2.3 Gerar a configuração (uma vez só)
+### 2.2 Configuração (uma vez só)
 
 ```
 python -m servidor instalar
 ```
 
-O comando:
+Cria o `config/servidor.json`, com o **pepper dos PINs** e a chave dos logins, e calibra o PIN para esta máquina. Não sobrescreve um arquivo existente, porque isso invalidaria todos os PINs. **Faça já a cópia dele (seção 4).**
 
-- cria `config/servidor.json` com o **pepper dos PINs** e a chave que assina os logins dos professores;
-- mede o PC e escolhe quantas iterações o PIN usa (alvo: até ~100 ms por conferência);
-- grava o caminho **absoluto** do arquivo de âncoras (padrão: `/opt/bastiao/ancoras/ancoras.jsonl`). Para usar outro lugar: `python -m servidor instalar --arquivo-ancora /srv/ancoras/ancoras.jsonl`.
+| Campo do `servidor.json` | Para quê | Padrão |
+| --- | --- | --- |
+| `modo_local` | `true` = HTTP, só nesta máquina (demonstração). **Em produção, `false`** | `false` |
+| `proxy_confiavel` | IP do proxy que cuida do HTTPS. Use `"*"` só se ninguém mais alcançar a porta do Bastião | `127.0.0.1` |
+| `proxies` | Quantos proxies em sequência | 1 |
+| `dominios_email` | Domínios aceitos no e-mail do aluno (exatos) | `["escola.pr.gov.br"]` |
+| `vigia` | BURLA DO LOGIN: `segundos` de uso contínuo (3 a 60) e `tolerancia` ao abrir (5 a 120) | 5 e 10 |
+| `limites` | Tentativas `[pedidos, segundos]`: `maquina`, `aluno`, `painel_ip`, `token_invalido_ip` | 30, 20, 60 e 120 por minuto |
+| `turnos` | Turnos do filtro de sessões | manhã, tarde e noite |
+| `arquivo_ancora` | Onde gravar as âncoras (caminho absoluto) | `ancoras/ancoras.jsonl` |
 
-Ele não sobrescreve um `servidor.json` que já existe, porque isso invalidaria todos os PINs.
+Depois de mudar o arquivo, reinicie o serviço.
 
-> **Faça agora a cópia do `config/servidor.json`** (ver seção 3).
+### 2.3 HTTPS
 
-### 2.4 Criar o adm, os professores, os alunos e as máquinas
+O Bastião escuta **só em `127.0.0.1:8080`** e recusa todo pedido que não tenha chegado por HTTPS. Quem cuida do certificado é um proxy na frente dele.
 
-```
-python -m servidor criar-adm
-python -m servidor criar-professor --usuario prof.maria --nome "Maria Souza"
-python -m servidor importar-alunos lista_alunos.csv
-python -m servidor registrar-maquina --nome NB-ESC-07 --numero-fisico 07
-python -m servidor registrar-versao-cliente --pasta cliente --descricao "piloto"
-```
-
-- A senha do adm precisa ter pelo menos 12 caracteres; a dos professores, pelo menos 8.
-- **A lista de alunos é só a das turmas de Desenvolvimento de Sistemas (DS)**, as únicas que usam os notebooks. Quem não está na lista recebe "acesso não autorizado", e a recusa fica registrada no painel (Ocorrências → Acessos não autorizados). Para incluir outra turma depois, basta importá-la.
-- `importar-alunos` aceita vírgula ou ponto e vírgula. Pode ser rodado de novo com a lista atualizada: só acrescenta quem é novo e avisa sobre possíveis duplicados.
-- `registrar-maquina` mostra o **token** do notebook **uma única vez**. Anote-o para configurar o cliente (seção 7). Se ele se perder ou vazar: `python -m servidor revogar-maquina --nome NB-ESC-07` e depois `python -m servidor reemitir-token --nome NB-ESC-07`.
-- `registrar-versao-cliente` registra a "impressão digital" (hash) da versão oficial do cliente. Um notebook que se apresentar com outro hash, ou sem nenhum, fica marcado como suspeito. Repita o comando a cada versão nova do cliente. Quando o cliente virar um `.exe` (módulo 6), use `--hash` com o valor publicado junto do instalador.
-
-### 2.5 Firewall e IP fixo
-
-- **IP fixo:** *Menu → Configurações de rede → (sua conexão) → engrenagem → IPv4 → Manual*. Informe o IP combinado, a máscara, o gateway e o DNS da escola.
-- **Firewall:** o Mint usa o `ufw` (a tela *Configuração do firewall* é o mesmo programa). Libere a porta só para a rede da escola; troque a faixa pela real:
-
-  ```
-  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
-  sudo ufw enable
-  sudo ufw status
-  ```
-
-- **Energia:** em *Menu → Gerenciamento de energia*, deixe "Suspender quando inativo" em **Nunca**. Com o servidor suspenso ou desligado, **ninguém entra** nos notebooks: não há login provisório, e a tela mostra "Sem conexão com o servidor — chame o responsável". Quem já estava numa sessão continua.
-
-### 2.6 Pôr o servidor no ar
-
-Teste rodando à mão:
+**Caddy** (obtém e renova o certificado sozinho), em `/etc/caddy/Caddyfile`:
 
 ```
-python -m servidor rodar --host 0.0.0.0 --porta 8080
+bastiao.exemplo {
+    reverse_proxy 127.0.0.1:8080
+}
 ```
 
-Para ele subir sozinho quando o PC liga, crie o serviço do systemd em `/etc/systemd/system/bastiao.service`:
+**nginx:** dentro do `server` com o certificado:
+
+```
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Use `$remote_addr`, e não `$proxy_add_x_forwarded_for`. No firewall, abra só 80, 443 e o acesso de administração; **nunca a 8080**.
+
+### 2.4 Serviço
+
+`/etc/systemd/system/bastiao.service`:
 
 ```
 [Unit]
@@ -112,7 +96,8 @@ Wants=network-online.target
 [Service]
 User=bastiao
 WorkingDirectory=/opt/bastiao
-ExecStart=/opt/bastiao/.venv/bin/python -m servidor rodar --host 0.0.0.0 --porta 8080
+ExecStart=/opt/bastiao/.venv/bin/python -m servidor rodar
+UMask=0077
 Restart=on-failure
 
 [Install]
@@ -122,154 +107,148 @@ WantedBy=multi-user.target
 ```
 sudo systemctl daemon-reload
 sudo systemctl enable --now bastiao
-systemctl status bastiao
 ```
 
-O painel é servido por este mesmo programa, na mesma porta: veja a seção 2.7.
+Confira: `https://bastiao.exemplo/painel/` abre o login; `http://127.0.0.1:8080/painel/`, direto no servidor, responde "https_obrigatorio".
 
-Nos primeiros 3 minutos depois de ligar, o servidor não encerra sessões por falta de sinal. Isso dá tempo aos notebooks de se reconectarem e esvaziarem a fila.
+## 3. Cadastros
 
-### 2.7 Painel
+```
+python -m servidor criar-adm
+```
 
-No navegador de qualquer computador da rede da escola: **`http://IP-DA-MAQUINA-DA-OPERADORA:8080/painel/`** (na própria máquina da operadora, `http://127.0.0.1:8080/painel/`).
+O resto é feito no painel, pelo adm (usuário `adm`):
 
-- **Adm:** usuário `adm` e a senha do adm.
-- **Professores:** o usuário criado pelo adm e a senha inicial. No primeiro acesso, o painel exige trocar a senha antes de qualquer outra coisa; assim o adm não conhece a senha definitiva.
-- O login dura 8 horas. Desativar um professor, ou trocar a senha, derruba as sessões abertas dele na hora.
-- **BURLA DO LOGIN:** a máquina usada por cima da tela de verificação. Aparece numa faixa vermelha no alto de todas as páginas, com a instrução "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook.", e num quadro próprio no topo de *Ocorrências*. Em cada caso, depois de verificar, clique em **Verificado**: quem marcou e quando ficam na auditoria, e o caso sai da faixa (que conta só os não verificados). Veja a seção 7.1.
-- **Apagar PIN:** em *Turmas e PINs*, um aluno por vez. O painel pergunta "Apagar o PIN de Fulano, 2º DS?" antes de apagar; não pede senha.
-- **Turnos do filtro de sessões:** ficam no `config/servidor.json`, campo `turnos`. O padrão é manhã 07:00–12:10, tarde 12:10–18:00, noite 18:00–23:00 (hora de Brasília). Para mudar, edite o arquivo e reinicie o serviço (`sudo systemctl restart bastiao`).
+1. **Professores e operadores:** nome, usuário, senha inicial (mínimo 10) e papel. Cada um troca a senha no primeiro acesso.
+2. **Turmas e alunos:** *Importar alunos* (CSV) ou um a um, em *Turmas e PINs*. Confira na prévia as turmas que serão criadas.
+3. **Máquinas:** nome **e número** (o que está escrito atrás do notebook). O **token** aparece uma única vez; sem número no painel, o notebook não é configurado.
+4. **Versão oficial do cliente:** seção 6.
 
-Para conhecer o painel antes de ter dados reais, use um banco de **demonstração**, com dados fictícios e separado do real:
+Os mesmos cadastros por comando: `python -m servidor criar-professor` (com `--papel operador`), `python -m servidor importar-alunos`, `python -m servidor registrar-maquina`.
+
+## 4. Backup
+
+### 4.1 O `config/servidor.json`, separado do banco
+
+- **Se ele se perder, nenhum PIN confere** e todos refazem o cadastro.
+- **Se vazar junto com o banco,** quem tiver os dois consegue testar os PINs.
+
+Copie-o para **dois lugares fora do servidor**, nunca no mesmo destino do backup do banco. Só muda quando você o edita.
+
+### 4.2 Banco e âncora, todo dia
+
+```
+#!/bin/sh
+# /opt/bastiao/backup_diario.sh
+set -e
+cd /opt/bastiao
+PY=/opt/bastiao/.venv/bin/python
+$PY -m servidor gravar-ancora
+$PY -m servidor copiar-banco --destino /mnt/backup/bastiao/banco/
+```
+
+Agende no cron da conta `bastiao`. Depois, leve para **fora do servidor**: a cópia do banco, para um destino protegido (são dados de alunos); e o `ancoras/ancoras.jsonl`, para **outro** destino.
+
+- `copiar-banco` é seguro com o site no ar e nunca sobrescreve uma cópia anterior.
+- **Guarde as cópias por mais de 1 mês** (a retenção mínima). Nenhum comando do Bastião apaga registro; apagar cópias antigas é decisão da escola.
+- A âncora anota o último hash de cada cadeia. Sem ela, quem tivesse acesso total ao banco poderia reescrever o fim da cadeia.
+
+## 5. Conferir e restaurar
+
+```
+python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl
+```
+
+**Restaurar:** reinstale o programa, **não** rode o `instalar`; devolva o `config/servidor.json`, ponha a cópia do banco em `dados/bastiao.sqlite3` (dono `bastiao`) e rode o `verificar-cadeia`.
+
+**Atualizar:** faça o backup, pare o serviço, troque o programa (preservando `config/`, `dados/` e `ancoras/`) e ligue. Um banco de outra versão de esquema é recusado, e não alterado.
+
+## 6. Antes do piloto: liberar o `.exe` no antivírus e no SmartScreen
+
+> **Aviso ao TI — fazer ANTES do piloto.** O `.exe` **não tem assinatura digital** e se comporta de um jeito que antivírus costuma estranhar: dois processos que se reabrem, janela que cobre a tela e abertura automática no logon. É o funcionamento esperado da trava. Sem a liberação, ele pode ser bloqueado, posto em quarentena ou apagado.
+
+1. **Confira o arquivo.** O SHA-256 do `.exe` tem de ser igual ao publicado junto com ele **[etapa 7]**:
+
+   ```
+   certutil -hashfile Bastiao.exe SHA256
+   ```
+
+2. **Antivírus (Microsoft Defender ou outro):** libere **por esse hash**. Evite liberar uma pasta inteira, que abriria caminho para outros programas. **Não desative o antivírus.**
+3. **SmartScreen:** libere pela política da rede. Num notebook isolado: *Propriedades → Desbloquear* no arquivo, e "Mais informações → Executar assim mesmo" na primeira abertura.
+4. **AppLocker, WDAC ou Smart App Control,** se existirem: inclua a regra para o mesmo hash. O Smart App Control (Windows 11) pode não aceitar exceção por programa; confirme nos notebooks.
+5. **Teste:** abra, feche a tela (ela deve voltar), reinicie o notebook e confira, um dia depois, se o arquivo continua lá.
+6. **Repita a cada versão:** o hash muda. Registre o novo no site, para os notebooks não ficarem suspeitos:
+
+   ```
+   python -m servidor registrar-versao-cliente --hash <sha256 do .exe> --descricao "v1 piloto"
+   ```
+
+Assinar o `.exe` com um certificado de código resolveria a maior parte disto; é decisão da escola/TI.
+
+## 7. Notebooks
+
+1. Baixe o `.exe` **[etapa 7]** e ponha numa pasta fixa, por exemplo `%LOCALAPPDATA%\Bastiao\`. Não use Downloads: é desse lugar que ele abrirá em cada logon.
+2. Abra. Na primeira vez, ele pede o **endereço do site** (`https://...`), o **número da máquina** e o **token**. O site confirma que o número é o daquele token.
+3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows. Havendo mais de um usuário, abra uma vez em cada.
+
+No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e token. Nenhum dado de aluno, fila ou log.
+
+- **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
+- **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar o `.exe`.
+- **Token perdido ou notebook extraviado:** no painel, *Máquinas → Revogar*, depois *Reemitir*. Apague o `cliente.json` e configure de novo.
+
+### 7.1 A trava: cortina, não porta
+
+Sem administrador, o Bastião é um **impedimento forte e um registro, não uma tranca absoluta**. A lista completa está na especificação, em "Limites conhecidos". Os principais:
+
+- **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon.** Nada aparece no painel. **A defesa nesse caso é a entrega física pela operadora**, só para as turmas autorizadas, com anotação de quem recebeu.
+- **Só a tela principal é coberta:** segundo monitor e projetor ficam de fora, por ora. No piloto, prefira notebooks sem tela externa.
+- A inicialização automática pode ser desativada pelo usuário do Windows.
+- Fechar a tela, sozinho, não aparece no painel: relançar é normal e nunca é burla.
+
+**O que o TI pode fazer para reforçar** (recomendado, não exigido): contas de aluno como **usuário padrão**; Gerenciador de Tarefas bloqueado por política; **quiosque** (Shell Launcher) onde a edição do Windows permitir.
+
+**BURLA DO LOGIN** aparece quando a máquina é usada por cima da tela por mais de 5 segundos contínuos. A instrução do painel é: "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook."
+
+**Modo `--dev`:** janela comum, sem trava, para ver a tela no desenvolvimento. Nunca nos notebooks dos alunos. Fora do Windows a trava não liga.
+
+## 8. Dia a dia no painel
+
+| Situação | Quem | Onde |
+| --- | --- | --- |
+| Turma nova criando PIN | Professor ou operador | *Turmas e PINs → Liberar cadastro de PIN* (30 min) |
+| Aluno esqueceu o PIN | Professor ou operador | *Excluir PIN* → *Liberar novo PIN* (só aquele aluno). O adm só exclui |
+| Faixa amarela | Professor ou operador | Falar com o aluno; se preciso, excluir o PIN |
+| Faixa vermelha (BURLA) | Qualquer um | Ir à sala, checar o notebook e marcar **Verificado** |
+| Aluno mudou de turma ou saiu | Adm | *Editar* ou *Desativar* |
+| Professor saiu | Adm | *Professores e operadores → Desativar* |
+
+| Comando | Para quê |
+| --- | --- |
+| `python -m servidor trocar-senha-adm` | Trocar a senha do adm |
+| `python -m servidor revogar-maquina --nome NB-ESC-07` | Invalidar um token |
+| `python -m servidor reemitir-token --nome NB-ESC-07` | Token novo para máquina revogada |
+| `python -m servidor alterar-numero-fisico --maquina NB-ESC-07 --numero 07` | Corrigir o número |
+| `python -m servidor listar-pin-compartilhado` | Indícios de PIN compartilhado |
+| `python -m servidor medir-pin` | Tempo de uma conferência de PIN |
+
+## 9. Demonstração (dados fictícios)
 
 ```
 python -m servidor --banco demo/demo.sqlite3 --config demo/servidor.json semear-demo
 python -m servidor --banco demo/demo.sqlite3 --config demo/servidor.json rodar
 ```
 
-O comando mostra as senhas de demonstração. Ele se recusa a rodar no banco real e em qualquer banco que já tenha dados, e o painel mostra a faixa "BANCO DE DEMONSTRAÇÃO". Para refazer, apague a pasta `demo/`.
+Abra `http://127.0.0.1:8080/painel/` na mesma máquina. O comando mostra as senhas. Ele se recusa a rodar no banco real ou num banco com dados; para refazer, apague a pasta `demo/`.
 
-## 3. Backup do `config/servidor.json` — SEPARADO do banco
+## 10. Conferir no piloto (nada disto foi testado num Windows real)
 
-O `config/servidor.json` guarda o **pepper**, o segredo que entra no cálculo de todos os PINs.
-
-- **Se ele se perder, nenhum PIN confere.** Todos os alunos precisam refazer o cadastro com o professor.
-- **Se ele vazar junto com o banco,** quem tiver os dois consegue testar os PINs (só existem 10 mil combinações).
-
-Por isso:
-
-1. Logo depois do `instalar`, copie o arquivo para **dois lugares fora do servidor**. Por exemplo, um pendrive guardado na secretaria e o cofre de senhas do TI.
-2. **Não** coloque esse arquivo na mesma pasta ou no mesmo destino do backup diário do banco. A proteção do pepper depende de os dois estarem separados.
-3. O arquivo não muda depois da instalação. Basta copiá-lo uma vez (e de novo se o servidor for reinstalado).
-4. A pasta `config` deve ser legível só pela conta `bastiao`. O `instalar` já cria o arquivo com permissão 600. Confira com `ls -l /opt/bastiao/config`.
-
-## 4. Backup diário do banco e âncora da cadeia
-
-Os registros são encadeados por hash: alterar ou apagar uma linha quebra a cadeia, e o `verificar-cadeia` acusa. Quem tem acesso total ao banco, porém, poderia reescrever o fim da cadeia inteira. A **âncora** fecha essa brecha. Ela anota o último hash de cada cadeia num arquivo que fica **fora do servidor**. Se depois algo anotado sumir ou mudar, a verificação acusa.
-
-Todo dia, nesta ordem:
-
-1. **Gravar a âncora:** `python -m servidor gravar-ancora`. Ele se recusa a gravar se a cadeia já estiver quebrada; nesse caso, rode `python -m servidor verificar-cadeia` e veja onde.
-2. **Copiar o banco:** `python -m servidor copiar-banco --destino <pasta>`. A cópia usa o backup do próprio SQLite: é segura com o servidor no ar, é conferida ao final e nunca sobrescreve uma cópia anterior (o nome leva data e hora).
-3. **Copiar o arquivo de âncoras para fora do servidor**, de preferência para um destino **diferente** do backup do banco (outro PC do TI, outra pasta de rede). Assim, quem mexer num não mexe no outro.
-
-Script `/opt/bastiao/backup_diario.sh`:
-
-```
-#!/bin/sh
-set -e
-cd /opt/bastiao
-PY=/opt/bastiao/.venv/bin/python
-
-$PY -m servidor gravar-ancora
-$PY -m servidor copiar-banco --destino /mnt/backup/bastiao/banco
-scp ancoras/ancoras.jsonl ti@outro-pc:/srv/bastiao-ancoras/
-```
-
-```
-sudo chown bastiao:bastiao /opt/bastiao/backup_diario.sh
-sudo chmod 750 /opt/bastiao/backup_diario.sh
-sudo crontab -u bastiao -e
-```
-
-Linha do cron (dias de aula, 12h30; escolha um horário em que o PC esteja ligado):
-
-```
-30 12 * * 1-5 /opt/bastiao/backup_diario.sh >> /opt/bastiao/backup.log 2>&1
-```
-
-Troque `/mnt/backup/...` e `ti@outro-pc` pelos destinos reais da escola. Para o `scp` funcionar sem senha, crie uma chave SSH para a conta `bastiao` e autorize-a no outro PC.
-
-## 5. Verificação
-
-Para conferir a integridade a qualquer momento:
-
-```
-python -m servidor verificar-cadeia
-```
-
-A saída diz se a cadeia está íntegra e com qual âncora foi comparada. Se houver problema, ela lista cada registro (tabela e número) e o que aconteceu. O primeiro de cada tabela é onde a cadeia quebrou. Para conferir com a cópia externa das âncoras: `python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl`.
-
-## 6. Tarefas do dia a dia
-
-| Situação | Comando |
-| --- | --- |
-| Trocar a senha do adm | `python -m servidor trocar-senha-adm` |
-| Notebook perdido, roubado ou com token vazado | `python -m servidor revogar-maquina --nome NB-ESC-07` |
-| Devolver o notebook ao uso, com token novo | `python -m servidor reemitir-token --nome NB-ESC-07` |
-| Corrigir o número escrito atrás do notebook | `python -m servidor alterar-numero-fisico --maquina NB-ESC-07 --numero 07` |
-| Registrar uma versão nova do cliente | `python -m servidor registrar-versao-cliente --pasta cliente` |
-| Ver indícios de PIN compartilhado | `python -m servidor listar-pin-compartilhado` |
-| Fazer uma cópia do banco agora | `python -m servidor copiar-banco --destino /mnt/backup/bastiao/banco` |
-| Conferir quanto demora um PIN neste PC | `python -m servidor medir-pin` |
-
-Senhas erradas: 5 seguidas bloqueiam aquele professor (ou o adm) por 15 minutos. O bloqueio passa sozinho, e toda tentativa fica na auditoria. PIN de aluno: a partir do 5º erro seguido, cada tentativa só é aceita 30 segundos depois da anterior; o professor pode zerar a contagem.
-
-## 7. Notebooks (até o instalador do módulo 6)
-
-Enquanto o `.exe` não existe, cada notebook de teste é configurado uma vez, com o token gerado no passo 2.4:
-
-```
-python -m cliente configurar --servidor http://IP-DA-MAQUINA-DA-OPERADORA:8080 --maquina NB-ESC-07 --token TOKEN-DA-MAQUINA
-python -m cliente
-```
-
-A configuração fica em `C:\ProgramData\Bastiao\cliente.json` (Windows). Sem ela, o cliente abre explicando este passo.
-
-### 7.1 A trava: a tela é cortina, não porta
-
-A tela de identificação abre em tela cheia, fica sempre por cima, não tem botão de fechar (o X e o Alt+F4 não fazem nada) e volta para a frente sozinha se for tirada de lá. Sem um PIN conferido no servidor, o notebook não é usável **pelo caminho normal**.
-
-Mas a tela sozinha é **cortina, não porta**: um programa não consegue se proteger de quem tem permissão de administrador no Windows (Gerenciador de Tarefas, encerrar processo, outra conta). **A trava só é completa com a configuração do TI:**
-
-1. **Usuário padrão restrito** nos notebooks: a conta de uso diário dos alunos **não** é administradora. Sem isso, qualquer aluno encerra o cliente.
-2. **Quiosque, onde for possível:** o Shell Launcher (troca a área de trabalho pelo cliente) só existe no Windows Enterprise, Education e IoT Enterprise. Nas máquinas Pro, o TI define a alternativa (políticas de grupo que bloqueiam o Gerenciador de Tarefas e a troca de usuário, por exemplo).
-3. O cliente inicia sozinho no logon dessa conta.
-
-O que a cortina não impede, ela denuncia. Vira **BURLA DO LOGIN** (severidade alta, em vermelho no topo do painel) quando a máquina é usada por cima da tela de verificação, e o cliente, ainda rodando, percebe:
-
-- a tela de verificação empurrada para trás com a máquina em uso;
-- a tela de verificação minimizada ou escondida com a máquina em uso.
-
-**Não** é burla: bateria acabando, falta de energia, desligamento normal, a tela do Windows bloqueada (Win+L), a máquina parada. "Cliente encerrado sem aviso" aparece como ocorrência comum (não vermelha), porque sozinho não diferencia sabotagem de bateria ou energia.
-
-Instrução no painel: "BURLA DO LOGIN — verifique a sala, investigue quem burlou e cheque o notebook." No próximo contato com o servidor, o próprio notebook mostra o aviso na tela de login, até o próximo login conferido.
-
-**Ainda não flagrado:** Ctrl+Alt+Del → encerrar o cliente → usar a área de trabalho. Com o cliente morto, ninguém avisa. Isso só é flagrado com segurança no módulo 4, cruzando o logon do Windows ativo sem sessão do Bastião. Até lá, a defesa é o usuário padrão restrito (item 1), que não deixa o aluno encerrar o cliente.
-
-**Modo `--dev`** (`python -m cliente --dev`, só para inspecionar a tela): janela comum, que fecha, sem tela cheia e sem ficar por cima; não gera burla. Nunca use nos notebooks dos alunos.
-
-## 8. Restaurar depois de um problema
-
-1. Reinstale o programa (seção 2). **Não** rode o `instalar`: copie de volta o `config/servidor.json` guardado (seção 3).
-2. Copie o backup mais recente do banco para `/opt/bastiao/dados/bastiao.sqlite3` e acerte o dono (`sudo chown bastiao:bastiao ...`).
-3. Rode `python -m servidor verificar-cadeia --ancora <cópia externa das âncoras>`. Registros feitos depois da última âncora não aparecem no backup, e isso é esperado. Problema na cadeia não é.
-
-## 9. Se o servidor for Windows
-
-O programa é o mesmo. As diferenças:
-
-- Python: instalador do python.org, marcando "Add python.exe to PATH". Pasta: `C:\Bastiao`; `python` quer dizer `.venv\Scripts\python`.
-- Início automático: Agendador de Tarefas → Criar Tarefa → Disparador "Ao iniciar o sistema" → programa `C:\Bastiao\.venv\Scripts\python.exe`, argumentos `-m servidor rodar --host 0.0.0.0 --porta 8080`, "Iniciar em" `C:\Bastiao`.
-- Backup diário: um `.bat` agendado com os mesmos três passos da seção 4 (`gravar-ancora`, `copiar-banco --destino \\SERVIDOR-BACKUP\bastiao\banco`, `copy` do arquivo de âncoras para outro PC).
-- Permissões da pasta `config`: ajuste para que só a conta que roda o servidor leia.
+- [ ] Antivírus e SmartScreen liberados; o `.exe` continua lá no dia seguinte.
+- [ ] A tela cobre tudo; a lista de turmas funciona com mouse e teclado.
+- [ ] Fechar a tela: volta em instantes, e nada aparece no painel.
+- [ ] 2 minutos parado: pede o PIN. 30 minutos: encerrada por inatividade.
+- [ ] Reiniciar: abre sozinho no logon.
+- [ ] Desligar e cancelar: a trava continua. Desligar: sessão encerrada como normal.
+- [ ] Usar outra janela por cima por mais de 5 segundos: caso preto. Aviso do Windows que aparece e some: nada.
+- [ ] Ctrl+Alt+Del permite ligar o Wi-Fi com a tela travada.
+- [ ] Com um segundo usuário do Windows: lê a configuração e abre.

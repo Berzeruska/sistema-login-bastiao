@@ -162,12 +162,11 @@ def test_importacao_considera_o_mesmo_email_o_mesmo_aluno(con, relogio, tmp_path
     assert (r["adicionados"], r["ja_existiam"]) == (0, 1)
 
 
-def test_especificacao_e_claude_md_dizem_que_o_aluno_digita():
+def test_documentos_dizem_turma_email_e_pin():
     raiz = os.path.dirname(os.path.dirname(__file__))
     for arquivo in ("docs/ESPECIFICACAO.md", "CLAUDE.md"):
         texto = open(os.path.join(raiz, arquivo), encoding="utf-8").read()
-        assert "escolhe nome e sala na lista" not in texto
-        assert "digita" in texto
+        assert "escolhe a turma" in texto and "e-mail escolar" in texto
 
 
 # -------------------------------------------- 4. limite de senhas erradas

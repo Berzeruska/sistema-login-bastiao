@@ -128,12 +128,10 @@ def test_copia_passa_na_verificacao_da_cadeia(com_pin, caminho_banco, tmp_path):
     assert main(["--banco", str(destino), "verificar-cadeia", "--ancora", str(tmp_path / "nada.jsonl")]) == 0
 
 
-def test_instalacao_usa_copiar_banco_e_cobre_linux_mint():
+def test_instalacao_usa_copiar_banco():
     texto = (RAIZ / "docs" / "INSTALACAO.md").read_text(encoding="utf-8")
     assert "copiar-banco" in texto
-    assert ".backup(" not in texto  # a linha longa de Python saiu
-    assert "Linux Mint" in texto
-    assert "python3-venv" in texto and "ufw" in texto
+    assert ".backup(" not in texto and "cp dados/" not in texto  # nada de copiar o arquivo na mão
 
 
 # ===================================================== 3a. horários vindos da fila
