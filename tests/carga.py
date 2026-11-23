@@ -41,7 +41,7 @@ def preparar(pasta: Path, notebooks: int, iteracoes_pin: int):
     csv = pasta / "alunos.csv"
     linhas = ["nome,email,turma"] + [f"Aluno Carga {i:02d},aluno{i:02d}@escola.example,{i % 6 + 1}º {'ABC'[i % 3]}" for i in range(notebooks)]
     csv.write_text("\n".join(linhas), encoding="utf-8")
-    regras.importar_alunos(con, agora, SENHA_ADM, csv)
+    regras.importar_alunos(con, agora, SENHA_ADM, csv, dominios=("escola.example",))
 
     alunos, tokens = [], []
     with transacao(con):

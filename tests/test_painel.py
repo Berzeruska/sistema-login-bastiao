@@ -221,7 +221,7 @@ def test_adm_exige_12_caracteres(adm):
 # =============================================== 3–4. turmas e PINs
 
 def _com_pin(con, relogio, cfg, email="bruno.lima@escola.example", turma="2B", pin="1234"):
-    prof_id = con.execute("SELECT id FROM professores").fetchone()["id"]
+    prof_id = con.execute("SELECT id FROM professores WHERE papel = 'professor' ORDER BY id").fetchone()["id"]
     regras.liberar_cadastro(con, relogio(), prof_id, turma)
     regras.cadastrar_pin(con, relogio(), cfg, email, turma, pin, pin)
     return con.execute("SELECT * FROM alunos WHERE email = ?", (email,)).fetchone()
@@ -245,7 +245,7 @@ def test_professor_apaga_o_pin(prof, con, relogio, cfg):
     aluno = _com_pin(con, relogio, cfg)
     prof.abrir(f"/painel/alunos/{aluno['id']}/apagar-pin")
     resposta = prof.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {"confirmado": "sim"})
-    assert "PIN de Bruno Exemplo Lima apagado" in resposta.get_data(as_text=True)
+    assert "PIN de Bruno Exemplo Lima excluído" in resposta.get_data(as_text=True)
     assert _pin_de(con, aluno["id"]) is None
     assert auditoria(con, "apagar_pin")[-1]["ator_tipo"] == "professor"
 
@@ -255,12 +255,12 @@ def test_apagar_pin_pede_confirmacao_com_o_nome_do_aluno_sem_senha(adm, con, rel
     turma = adm.texto("/painel/turmas?turma=1")
     assert f'href="/painel/alunos/{aluno["id"]}/apagar-pin"' in turma  # o botão só leva à pergunta
     pergunta = adm.texto(f"/painel/alunos/{aluno['id']}/apagar-pin")
-    assert "Apagar o PIN de Bruno Exemplo Lima, 2º B?" in pergunta
+    assert "Excluir o PIN de Bruno Exemplo Lima, 2º B?" in pergunta
     assert 'type="password"' not in pergunta and 'name="senha"' not in pergunta  # sem senha
     assert _pin_de(con, aluno["id"]) is not None  # abrir a pergunta não apaga nada
     # Um POST sem a confirmação (ex.: formulário antigo) só mostra a pergunta de novo.
     texto = adm.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {}).get_data(as_text=True)
-    assert "Apagar o PIN de Bruno Exemplo Lima, 2º B?" in texto
+    assert "Excluir o PIN de Bruno Exemplo Lima, 2º B?" in texto
     assert _pin_de(con, aluno["id"]) is not None
     adm.enviar(f"/painel/alunos/{aluno['id']}/apagar-pin", {"confirmado": "sim"})
     assert _pin_de(con, aluno["id"]) is None
@@ -685,7 +685,8 @@ def test_demo_tem_de_tudo_e_cadeia_valida(banco_demo):
     con = conectar(pasta / "demo.sqlite3")
     assert cadeia.verificar_tudo(con) == []
     assert {t["nome"] for t in regras.listar_turmas(con)} == {"1º DS", "2º DS", "3º DS"}  # só as turmas de Desenvolvimento de Sistemas
-    assert con.execute("SELECT COUNT(*) FROM professores").fetchone()[0] == 4
+    assert con.execute("SELECT COUNT(*) FROM professores").fetchone()[0] == 5  # 4 professores e 1 operador
+    assert len(regras.alunos_para_redefinir_pin(con)) >= 1  # a marca amarela aparece na demo
     assert con.execute("SELECT COUNT(*) FROM maquinas").fetchone()[0] == 10
     assert con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] > 50
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE origem = 'provisoria' OR aluno_id IS NULL OR email IS NULL"

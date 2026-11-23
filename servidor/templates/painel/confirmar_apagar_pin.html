@@ -1,13 +1,13 @@
 {% extends "painel/base.html" %}
-{% block titulo %}Apagar PIN{% endblock %}
+{% block titulo %}Excluir PIN{% endblock %}
 {% block conteudo %}
 <div class="cartao confirmar">
-  <h1>Apagar o PIN de {{ aluno.nome }}, {{ aluno.turma }}?</h1>
-  <p class="sub">Só deste aluno. Ele cria um PIN novo no próximo primeiro acesso, com a turma liberada.</p>
+  <h1>Excluir o PIN de {{ aluno.nome }}, {{ aluno.turma }}?</h1>
+  <p class="sub">Só deste aluno. Confirme com ele antes. Depois, ele cria um PIN novo em "Primeiro acesso", quando um professor liberar a turma.</p>
   <form class="linha" method="post" action="{{ url_for('painel.apagar_pin', aluno_id=aluno.id) }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="confirmado" value="sim">
-    <button class="perigo" type="submit">Sim, apagar o PIN</button>
+    <button class="perigo" type="submit">Sim, excluir o PIN</button>
     <a class="botao secundario" href="{{ url_for('painel.turmas', turma=aluno.turma_id) }}">Cancelar</a>
   </form>
 </div>

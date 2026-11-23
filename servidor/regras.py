@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import cadeia, seguranca
 from .banco import de_texto, gravar_valor, obter_valor, para_texto, transacao
-from .configuracao import Configuracao
+from .configuracao import DOMINIOS_PADRAO, Configuracao
 
 TAMANHO_MINIMO_SENHA_PROFESSOR = 10  # sem bloqueio por erros, a senha é a defesa
 TAMANHO_MINIMO_SENHA_ADM = 12
@@ -125,6 +125,15 @@ _EMAIL_VALIDO = re.compile(r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+")
 def chave_email(texto) -> str:
     """'  Ana.Souza@Escola.BR ' -> 'ana.souza@escola.br'."""
     return (texto if isinstance(texto, str) else "").strip().lower()
+
+
+def dominio_aceito(email: str, dominios=None) -> bool:
+    """`dominios` vem do servidor.json; sem ele, vale o padrão (nunca "qualquer um")."""
+    return email.rpartition("@")[2] in (dominios or DOMINIOS_PADRAO)
+
+
+def _lista_de_dominios(dominios) -> str:
+    return " ou ".join("@" + d for d in (dominios or DOMINIOS_PADRAO))
 
 
 def email_valido(email: str) -> bool:
@@ -237,10 +246,16 @@ def trocar_senha_adm(con, agora, senha_atual: str, senha_nova: str) -> None:
         registrar_auditoria(con, agora, "adm", 1, "trocar_senha_adm")
 
 
-# --------------------------------------------------------------- professores
+# ---------------------------------------------------- professores e operadores
 
-def criar_professor(con, agora, senha_adm, usuario, nome, senha) -> int:
-    exigir_adm(con, agora, senha_adm, "criar_professor")
+PAPEIS = ("professor", "operador")  # o adm fica fora: é único, em tabela própria
+
+
+def criar_professor(con, agora, senha_adm, usuario, nome, senha, papel: str = "professor") -> int:
+    """Cria um professor ou um operador (o leigo da sala dos PCs)."""
+    if papel not in PAPEIS:
+        raise ErroRegra("papel_invalido", "Escolha professor ou operador.")
+    exigir_adm(con, agora, senha_adm, f"criar_{papel}")
     usuario = (usuario or "").strip()
     nome = _limpar(nome)
     if not usuario or not nome:
@@ -250,17 +265,17 @@ def criar_professor(con, agora, senha_adm, usuario, nome, senha) -> int:
     if len(senha) < TAMANHO_MINIMO_SENHA_PROFESSOR:
         raise ErroRegra(
             "senha_curta",
-            f"A senha do professor precisa ter pelo menos {TAMANHO_MINIMO_SENHA_PROFESSOR} caracteres.",
+            f"A senha do {papel} precisa ter pelo menos {TAMANHO_MINIMO_SENHA_PROFESSOR} caracteres.",
         )
     senha_hash = seguranca.gerar_hash(senha)
     with transacao(con):
         if con.execute("SELECT 1 FROM professores WHERE usuario = ?", (usuario,)).fetchone():
             raise ErroRegra("usuario_ja_existe", f"Já existe o usuário {usuario}.", 409)
         cursor = con.execute(
-            "INSERT INTO professores (usuario, nome, senha_hash, criado_em) VALUES (?, ?, ?, ?)",
-            (usuario, nome, senha_hash, para_texto(agora)),
+            "INSERT INTO professores (usuario, nome, senha_hash, papel, criado_em) VALUES (?, ?, ?, ?, ?)",
+            (usuario, nome, senha_hash, papel, para_texto(agora)),
         )
-        registrar_auditoria(con, agora, "adm", 1, "criar_professor", f"professor:{usuario}", {"nome": nome})
+        registrar_auditoria(con, agora, "adm", 1, f"criar_{papel}", f"{papel}:{usuario}", {"nome": nome})
     return cursor.lastrowid
 
 
@@ -276,7 +291,7 @@ def trocar_senha_professor(con, agora, professor_id, senha_atual: str, senha_nov
     prof = con.execute("SELECT * FROM professores WHERE id = ?", (professor_id,)).fetchone()
     if prof is None or not prof["ativo"]:
         raise ErroRegra("professor_inativo", "Este login foi desativado pelo adm.", 403)
-    if not _conferir_senha(con, agora, prof, senha_atual, "professor", "trocar_senha"):
+    if not _conferir_senha(con, agora, prof, senha_atual, prof["papel"], "trocar_senha"):
         raise ErroRegra("senha_atual_incorreta", "A senha atual não confere.", 401)
     _conferir_senha_nova(senha_nova, senha_atual, TAMANHO_MINIMO_SENHA_PROFESSOR)
     if senha_nova.casefold() == prof["usuario"].casefold():
@@ -284,7 +299,7 @@ def trocar_senha_professor(con, agora, professor_id, senha_atual: str, senha_nov
     senha_hash = seguranca.gerar_hash(senha_nova)
     with transacao(con):
         con.execute("UPDATE professores SET senha_hash = ?, trocar_senha = 0 WHERE id = ?", (senha_hash, professor_id))
-        registrar_auditoria(con, agora, "professor", professor_id, "trocar_senha",
+        registrar_auditoria(con, agora, prof["papel"], professor_id, "trocar_senha",
                             detalhes={"primeiro_acesso": bool(prof["trocar_senha"])})
 
 
@@ -298,7 +313,8 @@ def redefinir_senha_professor(con, agora, senha_adm, professor_id, senha_inicial
     senha_hash = seguranca.gerar_hash(senha_inicial)
     with transacao(con):
         con.execute("UPDATE professores SET senha_hash = ?, trocar_senha = 1 WHERE id = ?", (senha_hash, professor_id))
-        registrar_auditoria(con, agora, "adm", 1, "redefinir_senha_professor", f"professor:{prof['usuario']}")
+        registrar_auditoria(con, agora, "adm", 1, "redefinir_senha_professor",
+                            f"{prof['papel']}:{prof['usuario']}")
 
 
 def definir_professor_ativo(con, agora, senha_adm, professor_id, ativo: bool) -> None:
@@ -307,7 +323,7 @@ def definir_professor_ativo(con, agora, senha_adm, professor_id, ativo: bool) ->
     with transacao(con):
         con.execute("UPDATE professores SET ativo = ? WHERE id = ?", (int(bool(ativo)), professor_id))
         registrar_auditoria(con, agora, "adm", 1, "ativar_professor" if ativo else "desativar_professor",
-                            f"professor:{prof['usuario']}")
+                            f"{prof['papel']}:{prof['usuario']}")
 
 
 def _professor(con, professor_id) -> sqlite3.Row:
@@ -345,12 +361,12 @@ def autenticar_professor(con, agora, usuario, senha) -> sqlite3.Row:
                                 {"usuario_inexistente": True})
         raise login_invalido()
     # Mesma resposta de usuário inexistente: quem tenta não descobre que ele existe.
-    if not _conferir_senha(con, agora, prof, senha, "professor", "login"):
+    if not _conferir_senha(con, agora, prof, senha, prof["papel"], "login"):
         raise login_invalido()
     if not prof["ativo"]:
         raise ErroRegra("professor_inativo", "Este login foi desativado pelo adm.", 403)
     with transacao(con):
-        registrar_auditoria(con, agora, "professor", prof["id"], "login")
+        registrar_auditoria(con, agora, prof["papel"], prof["id"], "login")
     return prof
 
 
@@ -369,12 +385,19 @@ def _alvo_aluno(aluno) -> str:
     return f"aluno:{aluno['id']} {aluno['nome']} ({aluno['turma']})"
 
 
-def _ator(professor_id) -> tuple[str, int]:
-    """Ações de turma: feitas por um professor (id) ou pelo adm (None)."""
-    return ("adm", 1) if professor_id is None else ("professor", professor_id)
+def _ator(con, professor_id) -> tuple[str, int]:
+    """Quem faz a ação: professor ou operador (id), ou o adm (None)."""
+    return ("adm", 1) if professor_id is None else (_professor(con, professor_id)["papel"], professor_id)
+
+
+def _recusar_operador(con, professor_id) -> None:
+    """Além da tela: a própria regra recusa o que não é do operador."""
+    if _ator(con, professor_id)[0] == "operador":
+        raise ErroRegra("sem_permissao", "O operador não pode fazer isto. Peça a um professor ou ao adm.", 403)
 
 
 def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
+    _recusar_operador(con, professor_id)
     linha = buscar_turma(con, turma)
     if linha is None or not con.execute("SELECT 1 FROM alunos WHERE turma_id = ?", (linha["id"],)).fetchone():
         raise ErroRegra("turma_nao_encontrada", f"Não há alunos na turma {_limpar(turma)!r}.", 404)
@@ -382,28 +405,41 @@ def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
     with transacao(con):
         con.execute(
             "INSERT INTO liberacoes_cadastro (turma_id, ator_tipo, professor_id, inicio, fim) VALUES (?, ?, ?, ?, ?)",
-            (linha["id"], _ator(professor_id)[0], professor_id, para_texto(agora), para_texto(fim)),
+            (linha["id"], _ator(con, professor_id)[0], professor_id, para_texto(agora), para_texto(fim)),
         )
-        registrar_auditoria(con, agora, *_ator(professor_id), "liberar_cadastro_pin",
+        registrar_auditoria(con, agora, *_ator(con, professor_id), "liberar_cadastro_pin",
                             f"turma:{linha['nome']}", {"ate": para_texto(fim)})
     return fim
 
 
 def apagar_pin(con, agora, professor_id, aluno_id) -> None:
+    """"Excluir PIN" no painel (adm, professor ou operador). Só depois disso o aluno
+    recria o PIN, e com a turma liberada por um professor. Na auditoria a ação
+    continua gravada como "apagar_pin" (a chave entra no hash e não muda)."""
     with transacao(con):
         aluno = _aluno(con, aluno_id)
-        con.execute("UPDATE alunos SET pin_hash = NULL, tentativas_erradas = 0 WHERE id = ?", (aluno_id,))
-        registrar_auditoria(con, agora, *_ator(professor_id), "apagar_pin", _alvo_aluno(aluno),
+        con.execute("UPDATE alunos SET pin_hash = NULL, tentativas_erradas = 0, ultimo_erro_em = NULL WHERE id = ?",
+                    (aluno_id,))
+        registrar_auditoria(con, agora, *_ator(con, professor_id), "apagar_pin", _alvo_aluno(aluno),
                             {"tinha_pin": aluno["pin_hash"] is not None})
 
 
 def zerar_tentativas_aluno(con, agora, professor_id, aluno_id) -> None:
-    """O professor zera a contagem de PINs errados (acaba com a espera de 30 s)."""
+    """O professor zera a contagem de PINs errados (acaba com a espera de 30 s e com a marca amarela)."""
+    _recusar_operador(con, professor_id)
     with transacao(con):
         aluno = _aluno(con, aluno_id)
         con.execute("UPDATE alunos SET tentativas_erradas = 0, ultimo_erro_em = NULL WHERE id = ?", (aluno_id,))
-        registrar_auditoria(con, agora, *_ator(professor_id), "zerar_tentativas_pin", _alvo_aluno(aluno),
+        registrar_auditoria(con, agora, *_ator(con, professor_id), "zerar_tentativas_pin", _alvo_aluno(aluno),
                             {"tentativas_antes": aluno["tentativas_erradas"]})
+
+
+def alunos_para_redefinir_pin(con) -> list[sqlite3.Row]:
+    """Marca AMARELA: 5 ou mais PINs errados seguidos. É aviso, não incidente
+    (quase sempre, aluno que esqueceu o PIN). Sai sozinha com o PIN certo, com
+    "Excluir PIN" ou com a contagem zerada."""
+    return con.execute(SQL_ALUNO + " WHERE a.pin_hash IS NOT NULL AND a.tentativas_erradas >= ? "
+                       "ORDER BY a.ultimo_erro_em DESC, a.nome", (MAXIMO_PINS_ERRADOS,)).fetchall()
 
 
 # ------------------------------------------------------------------ máquinas
@@ -547,7 +583,8 @@ def criar_turma(con, agora, senha_adm, nome) -> int:
 
 
 def excluir_turma(con, agora, senha_adm, turma_id) -> None:
-    """Só turma sem alunos (ex.: criada com o nome errado)."""
+    """Só turma sem alunos e nunca usada (ex.: criada com o nome errado).
+    Turma que já teve liberação de PIN fica: registro não se apaga."""
     exigir_adm(con, agora, senha_adm, "excluir_turma")
     with transacao(con):
         turma = con.execute("SELECT * FROM turmas WHERE id = ?", (turma_id,)).fetchone()
@@ -555,19 +592,23 @@ def excluir_turma(con, agora, senha_adm, turma_id) -> None:
             raise ErroRegra("turma_nao_encontrada", "Turma não encontrada.", 404)
         if con.execute("SELECT 1 FROM alunos WHERE turma_id = ?", (turma_id,)).fetchone():
             raise ErroRegra("turma_com_alunos", f"A turma {turma['nome']} tem alunos; mude-os de turma antes.", 409)
-        con.execute("DELETE FROM liberacoes_cadastro WHERE turma_id = ?", (turma_id,))
+        if con.execute("SELECT 1 FROM liberacoes_cadastro WHERE turma_id = ?", (turma_id,)).fetchone():
+            raise ErroRegra("turma_ja_usada", f"A turma {turma['nome']} já teve cadastro de PIN liberado; "
+                                              "ela fica, para manter o registro.", 409)
         con.execute("DELETE FROM turmas WHERE id = ?", (turma_id,))
         registrar_auditoria(con, agora, "adm", 1, "excluir_turma", f"turma:{turma['nome']}")
 
 
 # -------------------------------------------------------------------- alunos
 
-def _validar_aluno(con, nome, email, turma) -> tuple[str, str, sqlite3.Row]:
+def _validar_aluno(con, nome, email, turma, dominios, email_atual=None) -> tuple[str, str, sqlite3.Row]:
     nome, email = _limpar(nome if isinstance(nome, str) else ""), chave_email(email)
     if not chave_nome(nome):
         raise ErroRegra("dados_incompletos", "Informe o nome do aluno.")
     if not email_valido(email):
         raise ErroRegra("email_invalido", f"E-mail inválido: {email[:80]!r}.")
+    if email != email_atual and not dominio_aceito(email, dominios):
+        raise ErroRegra("dominio_nao_aceito", f"O e-mail precisa ser {_lista_de_dominios(dominios)}.")
     linha = buscar_turma(con, turma)
     if linha is None:
         raise ErroRegra("turma_nao_encontrada", "Escolha uma turma cadastrada.", 404)
@@ -579,10 +620,10 @@ def _exigir_email_livre(con, email, exceto_id=None) -> None:
         raise ErroRegra("email_ja_cadastrado", f"O e-mail {email} já é de outro aluno.", 409)
 
 
-def criar_aluno(con, agora, senha_adm, nome, email, turma) -> int:
+def criar_aluno(con, agora, senha_adm, nome, email, turma, dominios=None) -> int:
     exigir_adm(con, agora, senha_adm, "criar_aluno")
     with transacao(con):
-        nome, email, linha = _validar_aluno(con, nome, email, turma)
+        nome, email, linha = _validar_aluno(con, nome, email, turma, dominios)
         _exigir_email_livre(con, email)
         aluno_id = con.execute("INSERT INTO alunos (nome, nome_chave, email, turma_id, criado_em) "
                                "VALUES (?, ?, ?, ?, ?)",
@@ -591,12 +632,12 @@ def criar_aluno(con, agora, senha_adm, nome, email, turma) -> int:
     return aluno_id
 
 
-def alterar_aluno(con, agora, senha_adm, aluno_id, nome, email, turma) -> None:
+def alterar_aluno(con, agora, senha_adm, aluno_id, nome, email, turma, dominios=None) -> None:
     """Corrige nome ou e-mail, ou muda de turma. O PIN e as sessões ficam."""
     exigir_adm(con, agora, senha_adm, "alterar_aluno")
     with transacao(con):
         antes = _aluno(con, aluno_id)
-        nome, email, linha = _validar_aluno(con, nome, email, turma)
+        nome, email, linha = _validar_aluno(con, nome, email, turma, dominios, antes["email"])
         _exigir_email_livre(con, email, aluno_id)
         con.execute("UPDATE alunos SET nome = ?, nome_chave = ?, email = ?, turma_id = ? WHERE id = ?",
                     (nome, chave_nome(nome), email, linha["id"], aluno_id))
@@ -606,7 +647,7 @@ def alterar_aluno(con, agora, senha_adm, aluno_id, nome, email, turma) -> None:
             registrar_auditoria(con, agora, "adm", 1, "alterar_aluno", _alvo_aluno(antes), mudou)
 
 
-def ler_csv_de_alunos(texto: str) -> dict:
+def ler_csv_de_alunos(texto: str, dominios=None) -> dict:
     """Lê o CSV (nome, email, turma) e devolve {email: (nome, turma)}.
 
     Aceita vírgula ou ponto e vírgula (o Excel em português salva com ";").
@@ -631,6 +672,9 @@ def ler_csv_de_alunos(texto: str) -> dict:
             raise ErroRegra("csv_turma_invalida", f"Linha {numero}: nome de turma longo demais. Nada foi importado.")
         if not email_valido(email):
             raise ErroRegra("csv_email_invalido", f"Linha {numero}: e-mail inválido ({email[:80]}). Nada foi importado.")
+        if not dominio_aceito(email, dominios):
+            raise ErroRegra("csv_dominio_nao_aceito", f"Linha {numero}: o e-mail {email[:80]} não é "
+                                                      f"{_lista_de_dominios(dominios)}. Nada foi importado.")
         anterior = linhas.get(email)
         if anterior and (chave_nome(anterior[0]), chave_turma(anterior[1])) != (chave_nome(nome), chave_turma(turma)):
             raise ErroRegra("csv_email_repetido",
@@ -639,9 +683,9 @@ def ler_csv_de_alunos(texto: str) -> dict:
     return linhas
 
 
-def previa_importacao(con, texto: str) -> dict:
+def previa_importacao(con, texto: str, dominios=None) -> dict:
     """O que a importação faria, sem gravar nada."""
-    linhas = ler_csv_de_alunos(texto)
+    linhas = ler_csv_de_alunos(texto, dominios)
     existentes = {a["email"]: a for a in con.execute(SQL_ALUNO)}
     turmas = {t["chave"] for t in con.execute("SELECT chave FROM turmas")}
     novos = [{"nome": n, "email": e, "turma": t} for e, (n, t) in linhas.items() if e not in existentes]
@@ -665,7 +709,7 @@ def previa_importacao(con, texto: str) -> dict:
 
 
 def importar_alunos(con, agora, senha_adm, arquivo: str | Path | None = None, texto: str | None = None,
-                    nome_arquivo: str | None = None) -> dict:
+                    nome_arquivo: str | None = None, dominios=None) -> dict:
     """Importa nome, e-mail e turma de um CSV. Só adiciona quem ainda não existe.
 
     "Já existe" = mesmo e-mail: fica como está, mesmo que o arquivo traga outra
@@ -676,7 +720,7 @@ def importar_alunos(con, agora, senha_adm, arquivo: str | Path | None = None, te
     if texto is None:
         texto = Path(arquivo).read_text(encoding="utf-8-sig")
         nome_arquivo = nome_arquivo or Path(arquivo).name
-    linhas = ler_csv_de_alunos(texto)
+    linhas = ler_csv_de_alunos(texto, dominios)
 
     adicionados, ja_existiam, turmas_criadas, turma_diferente = 0, 0, [], []
     with transacao(con):
@@ -868,7 +912,7 @@ def ocorrencias_de_burla(con, so_nao_verificadas: bool = False, limite: int = 50
                 LEFT JOIN alunos a ON a.id = o.aluno_id
                 LEFT JOIN sessoes s ON s.id = o.sessao_id
                 LEFT JOIN auditoria v ON v.acao = ? AND v.alvo = 'ocorrencia:' || o.id
-                LEFT JOIN professores p ON v.ator_tipo = 'professor' AND p.id = v.ator_id
+                LEFT JOIN professores p ON v.ator_tipo IN ('professor', 'operador') AND p.id = v.ator_id
                WHERE o.tipo IN ({",".join("?" * len(TIPOS_BURLA_DO_LOGIN))})"""
     if so_nao_verificadas:
         sql += " AND v.id IS NULL"
@@ -892,7 +936,7 @@ def verificar_burla_do_login(con, agora, professor_id, ocorrencia_id) -> None:
         if con.execute("SELECT 1 FROM auditoria WHERE acao = ? AND alvo = ?",
                        (ACAO_VERIFICAR_BURLA, _alvo_ocorrencia(ocorrencia_id))).fetchone():
             raise ErroRegra("burla_ja_verificada", "Este caso já foi marcado como verificado.", 409)
-        registrar_auditoria(con, agora, *_ator(professor_id), ACAO_VERIFICAR_BURLA, _alvo_ocorrencia(ocorrencia_id),
+        registrar_auditoria(con, agora, *_ator(con, professor_id), ACAO_VERIFICAR_BURLA, _alvo_ocorrencia(ocorrencia_id),
                             {"tipo": ocorrencia["tipo"], "maquina": ocorrencia["maquina_nome"],
                              "horario_do_caso": ocorrencia["horario"]})
 

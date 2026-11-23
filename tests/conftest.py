@@ -43,6 +43,8 @@ CSV_EXEMPLO = Path(__file__).resolve().parent.parent / "dados_exemplo" / "alunos
 def hash_rapido(monkeypatch):
     # Nos testes, poucas iterações de PBKDF2 para rodar rápido.
     monkeypatch.setattr(seguranca, "ITERACOES", 1_000)
+    # Os dados de teste usam um domínio reservado; o domínio real é testado na etapa 3.
+    monkeypatch.setattr(regras, "DOMINIOS_PADRAO", ("escola.example",))
 
 
 class Relogio:
@@ -67,6 +69,7 @@ def relogio():
 def cfg(tmp_path):
     return Configuracao(pepper=b"p" * 32, iteracoes_pin=1_000, chave_secreta="chave-de-teste",
                         arquivo_ancora=str(tmp_path / "ancoras.jsonl"),
+                        dominios_email=("escola.example",),
                         modo_local=True)  # HTTP no 127.0.0.1; o HTTPS é testado em test_online_etapa1.py
 
 

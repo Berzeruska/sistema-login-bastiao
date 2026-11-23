@@ -11,6 +11,7 @@
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import uuid
 from datetime import datetime, time, timedelta, timezone
@@ -93,12 +94,13 @@ def usuario_atual() -> dict | None:
     elif tipo == "professor":
         prof = banco().execute("SELECT * FROM professores WHERE id = ?", (session.get("id"),)).fetchone()
         if prof and prof["ativo"] and hmac.compare_digest(session.get("v", ""), _versao(prof["senha_hash"])):
-            return {"tipo": "professor", "id": prof["id"], "nome": prof["nome"],
+            return {"tipo": prof["papel"], "id": prof["id"], "nome": prof["nome"],
                     "trocar_senha": bool(prof["trocar_senha"])}
     return None
 
 
-def exigir_login(papel: str | None = None):
+def exigir_login(*papeis: str):
+    """Sem papéis: qualquer pessoa logada (adm, professor ou operador)."""
     def decorador(visao):
         @wraps(visao)
         def envolvida(*args, **kwargs):
@@ -109,7 +111,7 @@ def exigir_login(papel: str | None = None):
             if usuario["trocar_senha"] and request.endpoint != "painel.trocar_senha":
                 flash("Primeiro acesso: troque a senha inicial antes de continuar.", "aviso")
                 return redirect(url_for("painel.trocar_senha"))
-            if papel == "adm" and usuario["tipo"] != "adm":
+            if papeis and usuario["tipo"] not in papeis:
                 abort(403)
             g.usuario = usuario
             return visao(*args, **kwargs)
@@ -118,8 +120,8 @@ def exigir_login(papel: str | None = None):
 
 
 def ator_id() -> int | None:
-    """Para as ações de turma: id do professor, ou None quando é o adm."""
-    return g.usuario["id"] if g.usuario["tipo"] == "professor" else None
+    """Id do professor ou operador; None quando é o adm."""
+    return g.usuario["id"]
 
 
 def executar(funcao, *args, sucesso: str | None = None, **kwargs):
@@ -168,6 +170,8 @@ def contexto():
             "banco_demo": obter_valor(banco(), "banco_demo") == "1",
             # Faixa vermelha no topo: só os casos de BURLA DO LOGIN ainda não verificados.
             "burlas_pendentes": regras.burlas_nao_verificadas(banco()) if usuario else 0,
+            # Faixa amarela: alunos com 5 PINs errados seguidos (aviso, não incidente).
+            "pins_a_redefinir": len(regras.alunos_para_redefinir_pin(banco())) if usuario else 0,
             "instrucao_burla": INSTRUCAO_BURLA, "titulo_burla": TITULO_BURLA}
 
 
@@ -436,11 +440,12 @@ def turmas():
             alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
         liberada_ate = regras.liberacao_ativa(con, agora(), escolhida["id"])
     return render_template("painel/turmas.html", turmas=regras.listar_turmas(con), alunos=alunos,
+                           amarelos=regras.alunos_para_redefinir_pin(con), maximo=regras.MAXIMO_PINS_ERRADOS,
                            escolhida=escolhida, liberada_ate=liberada_ate)
 
 
 @painel.post("/turmas/liberar")
-@exigir_login()
+@exigir_login("professor", "adm")
 def liberar_turma():
     turma = _turma_por_id(request.form.get("turma"))
     if turma is None:
@@ -466,12 +471,12 @@ def apagar_pin(aluno_id):
     if request.method == "GET" or request.form.get("confirmado") != "sim":
         return render_template("painel/confirmar_apagar_pin.html", aluno=aluno)
     executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
-             sucesso=f"PIN de {aluno['nome']} apagado. O aluno refaz o cadastro com a turma liberada.")
+             sucesso=f"PIN de {aluno['nome']} excluído. O aluno cria outro quando um professor liberar a turma.")
     return redirect(url_for("painel.turmas", turma=aluno["turma_id"]))
 
 
 @painel.post("/alunos/<int:aluno_id>/zerar-tentativas")
-@exigir_login()
+@exigir_login("professor", "adm")
 def zerar_tentativas(aluno_id):
     executar(regras.zerar_tentativas_aluno, banco(), agora(), ator_id(), aluno_id,
              sucesso="Contagem de erros zerada: o aluno pode tentar de novo.")
@@ -495,13 +500,17 @@ def excluir_turma(turma_id):
     return redirect(url_for("painel.turmas"))
 
 
+def _dominios() -> tuple:
+    return current_app.config["BASTIAO"].dominios_validos()
+
+
 @painel.route("/alunos/novo", methods=["GET", "POST"])
 @exigir_login("adm")
 def novo_aluno():
     if request.method == "POST":
         f = request.form
         aluno_id, ok = executar(regras.criar_aluno, banco(), agora(), ADM_AUTENTICADO, f.get("nome"), f.get("email"),
-                                f.get("turma"), sucesso="Aluno cadastrado.")
+                                f.get("turma"), _dominios(), sucesso="Aluno cadastrado.")
         if ok:
             return redirect(url_for("painel.turmas", turma=regras._aluno(banco(), aluno_id)["turma_id"]))
         dados = f
@@ -520,7 +529,7 @@ def editar_aluno(aluno_id):
     if request.method == "POST":
         f = request.form
         _, ok = executar(regras.alterar_aluno, banco(), agora(), ADM_AUTENTICADO, aluno_id, f.get("nome"),
-                         f.get("email"), f.get("turma"), sucesso="Cadastro atualizado.")
+                         f.get("email"), f.get("turma"), _dominios(), sucesso="Cadastro atualizado.")
         if ok:
             return redirect(url_for("painel.turmas", turma=regras._aluno(banco(), aluno_id)["turma_id"]))
     return render_template("painel/aluno.html", dados=request.form if request.method == "POST" else aluno,
@@ -534,9 +543,10 @@ def editar_aluno(aluno_id):
 def professores():
     if request.method == "POST":
         nome, usuario = request.form.get("nome", ""), request.form.get("usuario", "")
+        papel = request.form.get("papel", "professor")
         _, ok = executar(regras.criar_professor, banco(), agora(), ADM_AUTENTICADO, usuario, nome,
-                         request.form.get("senha", ""),
-                         sucesso=f"Professor {nome.strip()} criado. Ele troca a senha no primeiro acesso.")
+                         request.form.get("senha", ""), papel,
+                         sucesso=f"{papel.capitalize()} {nome.strip()} criado. Ele troca a senha no primeiro acesso.")
         if ok:
             return redirect(url_for("painel.professores"))
     busca = request.args.get("q", "")
@@ -550,7 +560,7 @@ def professores():
 def professor_ativo(professor_id):
     ativo = request.form.get("ativo") == "1"
     executar(regras.definir_professor_ativo, banco(), agora(), ADM_AUTENTICADO, professor_id, ativo,
-             sucesso="Professor ativado." if ativo else "Professor desativado: o login dele deixa de valer na hora.")
+             sucesso="Login ativado." if ativo else "Login desativado: o acesso dele deixa de valer na hora.")
     return redirect(url_for("painel.professores", q=request.form.get("q", "")))
 
 
@@ -631,8 +641,35 @@ def registrar_versao():
 
 def _pasta_importacoes() -> Path:
     pasta = Path(current_app.config["BANCO"]).resolve().parent / "importacoes"
-    pasta.mkdir(parents=True, exist_ok=True)
+    pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
     return pasta
+
+
+VALIDADE_IMPORTACAO = timedelta(hours=1)
+INTERVALO_LIMPEZA = timedelta(minutes=5)
+_CSV_PENDENTE = re.compile(r"[0-9a-f]{32}\.csv")
+
+
+def limpar_importacoes_abandonadas(forcar: bool = False) -> None:
+    """Apaga o CSV enviado em Importar alunos e não confirmado em 1 hora.
+
+    SÓ isso: arquivos da pasta `importacoes`, com o nome que o próprio painel
+    gerou. Nunca toca no banco: logs, sessões, ocorrências e auditoria não são
+    apagados por processo automático nenhum.
+    """
+    proxima = current_app.config.get("PROXIMA_LIMPEZA_IMPORTACOES")
+    if not forcar and proxima is not None and agora() < proxima:
+        return
+    current_app.config["PROXIMA_LIMPEZA_IMPORTACOES"] = agora() + INTERVALO_LIMPEZA
+    pasta = Path(current_app.config["BANCO"]).resolve().parent / "importacoes"
+    limite = (agora() - VALIDADE_IMPORTACAO).timestamp()
+    try:
+        for arquivo in pasta.iterdir():
+            if (_CSV_PENDENTE.fullmatch(arquivo.name) and arquivo.is_file() and not arquivo.is_symlink()
+                    and arquivo.stat().st_mtime <= limite):
+                arquivo.unlink(missing_ok=True)
+    except OSError:  # pasta ainda não existe, ou outro pedido limpou ao mesmo tempo
+        pass
 
 
 def _ler_upload(arquivo) -> str:
@@ -653,9 +690,12 @@ def importar():
         flash("Escolha o arquivo CSV.", "erro")
         return redirect(url_for("painel.importar"))
     texto = _ler_upload(arquivo)
-    previa, ok = executar(regras.previa_importacao, banco(), texto)
+    previa, ok = executar(regras.previa_importacao, banco(), texto, _dominios())
     if not ok:
         return redirect(url_for("painel.importar"))
+    anterior = session.pop("importacao", None)
+    if anterior:  # enviou outro arquivo sem confirmar o primeiro
+        (_pasta_importacoes() / f"{anterior['id']}.csv").unlink(missing_ok=True)
     identificador = uuid.uuid4().hex
     (_pasta_importacoes() / f"{identificador}.csv").write_text(texto, encoding="utf-8")
     session["importacao"] = {"id": identificador, "nome": Path(arquivo.filename).name[:100]}
@@ -665,6 +705,7 @@ def importar():
 @painel.post("/importar/confirmar")
 @exigir_login("adm")
 def importar_confirmar():
+    limpar_importacoes_abandonadas(forcar=True)
     pendente = session.pop("importacao", None)
     caminho = _pasta_importacoes() / f"{pendente['id']}.csv" if pendente else None
     if caminho is None or not caminho.exists():
@@ -673,7 +714,7 @@ def importar_confirmar():
     texto = caminho.read_text(encoding="utf-8")
     caminho.unlink()
     resultado, ok = executar(regras.importar_alunos, banco(), agora(), ADM_AUTENTICADO, texto=texto,
-                             nome_arquivo=pendente["nome"])
+                             nome_arquivo=pendente["nome"], dominios=_dominios())
     if ok:
         flash(f"Importação concluída: {resultado['adicionados']} aluno(s) novo(s); "
               f"{resultado['ja_existiam']} já existiam e ficaram como estavam.", "ok")

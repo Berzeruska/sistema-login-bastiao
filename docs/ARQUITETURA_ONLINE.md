@@ -14,7 +14,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 ## Identidade e login
 
-- Cada aluno é cadastrado numa **turma**, com o **e-mail escolar** como identificador único.
+- Cada aluno é cadastrado numa **turma**, com o **e-mail escolar** como identificador único. Domínio aceito: **@escola.pr.gov.br** (configurável em `dominios_email`, no `servidor.json`; pode haver mais de um).
 - Na tela do note: o aluno **escolhe a turma** (lista das turmas cadastradas), digita o **e-mail** e o **PIN**. O site valida.
 - **Quem não está cadastrado — e-mail desconhecido ou turma não cadastrada — não passa da tela.** A trava continua.
 
@@ -60,6 +60,12 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 - Painel: cookie protegido (CSRF, SameSite, HttpOnly); troca de senha no 1º acesso do professor.
 - Registrar por escrito a autorização da escola/TI para os dados dos alunos (menores) ficarem hospedados.
 
+## Retenção dos registros
+
+- **Os registros são mantidos:** sessões, ocorrências, eventos, auditoria e a cadeia de hash. Retenção **mínima de 1 mês**; a final é definida com a escola.
+- **Nenhum processo automático apaga registro ou mexe na cadeia.** A limpeza de fim de retenção é um processo deliberado, a ser feito depois, à parte.
+- A única limpeza automática é a do **CSV de importação abandonado** (enviado e não confirmado): o arquivo é apagado depois de 1 hora. Ele não é registro.
+
 ## A trava, com honestidade
 
 Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real ao ADS** é a **entrega física** dos notes pela operadora, só para as turmas de ADS; o software registra quem usou e denuncia o contorno.
@@ -72,7 +78,7 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 
 ## Papéis
 
-- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", e exclui PIN quando um aluno precisa refazer.
+- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", e exclui PIN quando um aluno precisa refazer. Não libera cadastro, não zera contagem, não gerencia nada.
 - **Professor:** libera cadastro, vê o painel, exclui PIN.
 - **Adm:** gerencia turmas, alunos, máquinas e professores.
 

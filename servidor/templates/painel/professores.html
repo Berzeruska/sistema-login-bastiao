@@ -1,14 +1,20 @@
 {% extends "painel/base.html" %}
-{% block titulo %}Professores{% endblock %}
+{% block titulo %}Professores e operadores{% endblock %}
 {% block conteudo %}
-<h1>Professores</h1>
-<p class="sub">Cadastre com uma senha inicial: o professor troca no primeiro acesso.</p>
+<h1>Professores e operadores</h1>
+<p class="sub">Cadastre com uma senha inicial: a pessoa troca no primeiro acesso. O operador vê registros e alertas, marca "Verificado" e exclui PIN; o professor também libera o cadastro de PIN.</p>
 
 <form class="linha cartao" method="post" action="{{ url_for('painel.professores') }}">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <label>Nome <input name="nome" value="{{ form.get('nome', '') }}" required autofocus size="26"></label>
   <label>Usuário <input name="usuario" value="{{ form.get('usuario', '') }}" required size="16" autocomplete="off"></label>
   <label>Senha inicial (mín. {{ minimo }}) <input name="senha" type="password" minlength="{{ minimo }}" required size="14" autocomplete="new-password"></label>
+  <label>Papel
+    <select name="papel">
+      <option value="professor">Professor</option>
+      <option value="operador" {{ 'selected' if form.get('papel') == 'operador' }}>Operador</option>
+    </select>
+  </label>
   <button type="submit">Cadastrar</button>
 </form>
 
@@ -20,12 +26,13 @@
 
 <div class="rolagem cartao tabela">
 <table>
-  <thead><tr><th>Nome</th><th>Usuário</th><th>Situação</th><th>Ativar/desativar</th><th>Redefinir senha inicial</th></tr></thead>
+  <thead><tr><th>Nome</th><th>Usuário</th><th>Papel</th><th>Situação</th><th>Ativar/desativar</th><th>Redefinir senha inicial</th></tr></thead>
   <tbody>
   {% for p in professores %}
     <tr class="{{ '' if p.ativo else 'inativo' }}">
       <td>{{ p.nome }}</td>
       <td class="mono">{{ p.usuario }}</td>
+      <td>{{ p.papel }}</td>
       <td>{% if not p.ativo %}<span class="selo ruim">desativado</span>{% elif p.trocar_senha %}<span class="selo">aguardando 1º acesso</span>{% else %}<span class="selo bom">ativo</span>{% endif %}</td>
       <td>
         <form class="junto" method="post" action="{{ url_for('painel.professor_ativo', professor_id=p.id) }}">
@@ -43,7 +50,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="5" class="vazio">{{ 'Nenhum professor encontrado.' if busca else 'Nenhum professor cadastrado.' }}</td></tr>
+    <tr><td colspan="6" class="vazio">{{ 'Nenhum professor encontrado.' if busca else 'Nenhum professor cadastrado.' }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

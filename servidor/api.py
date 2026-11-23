@@ -84,7 +84,8 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
         regras.encerrar_sessoes_sem_sinal(banco(), agora())
 
     registrar_rotas(app)
-    from .painel import painel
+    from .painel import limpar_importacoes_abandonadas, painel
+    app.before_request(limpar_importacoes_abandonadas)
     app.register_blueprint(painel)
     app.add_url_rule("/", "raiz", lambda: redirect("/painel/"))
     return app
@@ -176,6 +177,11 @@ def gerar_token_professor(prof) -> str:
     return _serializador().dumps({"id": prof["id"], "v": _versao_senha(prof["senha_hash"])})
 
 
+def exigir_papel_professor(prof) -> None:
+    if prof["papel"] != "professor":
+        raise ErroRegra("so_pelo_painel", "O operador usa o painel, no navegador.", 403)
+
+
 def professor_autenticado():
     token = token_do_cabecalho()
     if not token:
@@ -191,6 +197,7 @@ def professor_autenticado():
         raise ErroRegra("token_invalido", "Token de professor inválido.", 401)
     if not prof["ativo"]:
         raise ErroRegra("professor_inativo", "Este login foi desativado pelo adm.", 403)
+    exigir_papel_professor(prof)
     if prof["trocar_senha"]:
         # Senha inicial (definida pelo adm): só serve para trocar a senha no painel.
         raise ErroRegra("trocar_senha_obrigatoria", "Troque a senha inicial no painel antes de continuar.", 403)
@@ -260,6 +267,7 @@ def registrar_rotas(app: Flask) -> None:
         with tentativa_de_senha():
             prof = regras.autenticar_professor(banco(), agora(), str(dados.get("usuario", "")),
                                                str(dados.get("senha", "")))
+        exigir_papel_professor(prof)
         return jsonify({
             "token": gerar_token_professor(prof),
             "validade_segundos": VALIDADE_TOKEN_PROFESSOR,

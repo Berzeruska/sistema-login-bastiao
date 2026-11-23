@@ -13,7 +13,8 @@ import time
 
 from . import cadeia, regras, seguranca
 from .banco import ErroBanco, agora_utc, conectar, copiar_banco, para_tela, para_texto
-from .configuracao import (CAMINHO_PADRAO, ALVO_CONFERENCIA_PIN, PROXY_CONFIAVEL_PADRAO, ErroConfiguracao,
+from .configuracao import (CAMINHO_PADRAO, ALVO_CONFERENCIA_PIN, DOMINIOS_PADRAO, PROXY_CONFIAVEL_PADRAO,
+                           ErroConfiguracao,
                            carregar_configuracao, gerar_configuracao)
 from .regras import ErroRegra
 
@@ -58,7 +59,8 @@ def _medir_conferencia_pin(iteracoes: int, vezes: int = 5) -> float:
 def cmd_instalar(con, args):
     print("Medindo esta máquina para calibrar o PIN...")
     cfg = gerar_configuracao(args.config, iteracoes_pin=args.iteracoes_pin, arquivo_ancora=args.arquivo_ancora,
-                             proxy_confiavel=args.proxy_confiavel, proxies=args.proxies)
+                             proxy_confiavel=args.proxy_confiavel, proxies=args.proxies,
+                             dominios_email=args.dominio_email or DOMINIOS_PADRAO)
     tempo = _medir_conferencia_pin(cfg.iteracoes_pin)
     print(f"Configuração criada em {os.path.abspath(args.config)}.")
     print(f"PIN: {cfg.iteracoes_pin} iterações, conferência em {tempo * 1000:.0f} ms nesta máquina.")
@@ -99,10 +101,10 @@ def cmd_trocar_senha_adm(con, args):
 
 def cmd_criar_professor(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
-    regras.exigir_adm(con, agora_utc(), senha_adm, "criar_professor")
-    senha = pedir_senha(f"Senha inicial do professor (mín. {regras.TAMANHO_MINIMO_SENHA_PROFESSOR}): ", True)
-    regras.criar_professor(con, agora_utc(), senha_adm, args.usuario, args.nome, senha)
-    print(f"Professor {args.usuario} criado.")
+    regras.exigir_adm(con, agora_utc(), senha_adm, f"criar_{args.papel}")
+    senha = pedir_senha(f"Senha inicial do {args.papel} (mín. {regras.TAMANHO_MINIMO_SENHA_PROFESSOR}): ", True)
+    regras.criar_professor(con, agora_utc(), senha_adm, args.usuario, args.nome, senha, args.papel)
+    print(f"{args.papel.capitalize()} {args.usuario} criado.")
 
 
 def cmd_registrar_maquina(con, args):
@@ -135,7 +137,9 @@ def cmd_alterar_numero_fisico(con, args):
 
 def cmd_importar_alunos(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
-    resultado = regras.importar_alunos(con, agora_utc(), senha_adm, args.arquivo)
+    # Sem arquivo de configuração, vale o domínio padrão.
+    dominios = _cfg(args).dominios_validos() if os.path.exists(args.config) else None
+    resultado = regras.importar_alunos(con, agora_utc(), senha_adm, args.arquivo, dominios=dominios)
     print(f"Adicionados: {resultado['adicionados']}. Já existiam (mantidos como estão): {resultado['ja_existiam']}.")
     if resultado["turmas_criadas"]:
         print(f"Turmas criadas: {', '.join(resultado['turmas_criadas'])}.")
@@ -215,6 +219,8 @@ def cmd_semear_demo(con, args):
     for usuario, senha, trocou in resultado["professores"]:
         extra = "" if trocou else "  (primeiro acesso: vai pedir para trocar a senha)"
         print(f"Professor: usuário {usuario}, senha {senha}{extra}")
+    usuario, senha = resultado["operador"]
+    print(f"Operador: usuário {usuario}, senha {senha}")
 
 
 def cmd_encerrar_sem_sinal(con, args):
@@ -286,6 +292,8 @@ def montar_parser() -> argparse.ArgumentParser:
     p.add_argument("--proxy-confiavel", default=PROXY_CONFIAVEL_PADRAO,
                    help="IP do proxy que termina o HTTPS (padrão: %(default)s), ou * se só ele alcança a porta")
     p.add_argument("--proxies", type=int, default=1, help="quantos proxies em sequência (padrão: 1)")
+    p.add_argument("--dominio-email", action="append", metavar="DOMINIO",
+                   help=f"domínio aceito no e-mail do aluno; repita para mais de um (padrão: {DOMINIOS_PADRAO[0]})")
     p.set_defaults(func=cmd_instalar)
     sub.add_parser("medir-pin", help="mede o tempo de uma conferência de PIN").set_defaults(func=cmd_medir_pin)
 
@@ -295,9 +303,10 @@ def montar_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_criar_adm)
     sub.add_parser("trocar-senha-adm", help="troca a senha do adm").set_defaults(func=cmd_trocar_senha_adm)
 
-    p = sub.add_parser("criar-professor", help="cria um professor (pede a senha do adm)")
+    p = sub.add_parser("criar-professor", help="cria um professor ou operador (pede a senha do adm)")
     p.add_argument("--usuario", required=True)
     p.add_argument("--nome", required=True)
+    p.add_argument("--papel", choices=regras.PAPEIS, default="professor")
     p.set_defaults(func=cmd_criar_professor)
 
     p = sub.add_parser("registrar-maquina", help="registra um notebook e mostra o token")

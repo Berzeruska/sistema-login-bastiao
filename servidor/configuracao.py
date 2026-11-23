@@ -13,6 +13,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -35,6 +36,9 @@ MINIMO_ITERACOES_PIN = 20_000
 # "o IP de origem é este". Padrão: um proxy na própria máquina.
 PROXY_CONFIAVEL_PADRAO = "127.0.0.1"
 
+# Domínios aceitos no e-mail do aluno (exatos: subdomínio não entra junto).
+DOMINIOS_PADRAO = ("escola.pr.gov.br",)
+
 
 class ErroConfiguracao(Exception):
     pass
@@ -54,10 +58,14 @@ class Configuracao:
     # alcançável pelo proxy da hospedagem.
     proxy_confiavel: str = PROXY_CONFIAVEL_PADRAO
     proxies: int = 1  # quantos proxies confiáveis em sequência
+    dominios_email: tuple = None  # ("escola.pr.gov.br", ...); None = DOMINIOS_PADRAO
     limites: dict = None  # {"maquina": Limite(30, 60), ...}; None = LIMITES_PADRAO
 
     def turnos_validos(self) -> dict:
         return self.turnos or TURNOS_PADRAO
+
+    def dominios_validos(self) -> tuple:
+        return self.dominios_email or DOMINIOS_PADRAO
 
 
 def calibrar_iteracoes_pin(alvo_segundos: float = ALVO_CONFERENCIA_PIN) -> int:
@@ -84,7 +92,8 @@ def ancora_padrao() -> Path:
 
 def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int | None = None,
                        arquivo_ancora: str | Path | None = None, modo_local: bool = False,
-                       proxy_confiavel: str = PROXY_CONFIAVEL_PADRAO, proxies: int = 1) -> Configuracao:
+                       proxy_confiavel: str = PROXY_CONFIAVEL_PADRAO, proxies: int = 1,
+                       dominios_email=DOMINIOS_PADRAO) -> Configuracao:
     caminho = Path(caminho)
     # Caminho absoluto: o arquivo de âncoras fica no mesmo lugar não importa
     # de que pasta o comando seja rodado (ex.: pelo agendador de tarefas).
@@ -102,6 +111,7 @@ def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int 
         "modo_local": modo_local,
         "proxy_confiavel": _validar_proxy(proxy_confiavel),
         "proxies": _validar_proxies(proxies),
+        "dominios_email": list(_validar_dominios(list(dominios_email))),
     }
     caminho.parent.mkdir(parents=True, exist_ok=True)
     # Cria já com permissão só para o dono (no Windows, o chmod é ignorado
@@ -113,7 +123,6 @@ def gerar_configuracao(caminho: str | Path = CAMINHO_PADRAO, iteracoes_pin: int 
 
 
 def _validar_turnos(turnos) -> dict:
-    import re
     if not isinstance(turnos, dict) or not turnos:
         raise ValueError("turnos precisa ser um objeto, ex.: {\"manha\": [\"07:00\", \"12:10\"]}")
     for nome, faixa in turnos.items():
@@ -146,6 +155,20 @@ def _validar_modo_local(valor) -> bool:
     if type(valor) is not bool:
         raise ErroConfiguracao(f"modo_local inválido: {valor!r} (use true ou false)")
     return valor
+
+
+def _validar_dominios(dominios) -> tuple:
+    """["escola.pr.gov.br", ...]: pelo menos um; sem "@" e em minúsculas."""
+    if not isinstance(dominios, list) or not dominios:
+        raise ErroConfiguracao('dominios_email precisa ser uma lista, ex.: ["escola.pr.gov.br"]')
+    limpos = []
+    for dominio in dominios:
+        limpo = dominio.strip().lower().removeprefix("@") if isinstance(dominio, str) else ""
+        if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", limpo):
+            raise ErroConfiguracao(f"domínio de e-mail inválido: {dominio!r}")
+        if limpo not in limpos:
+            limpos.append(limpo)
+    return tuple(limpos)
 
 
 def _validar_limites(limites) -> dict | None:
@@ -182,6 +205,7 @@ def carregar_configuracao(caminho: str | Path = CAMINHO_PADRAO) -> Configuracao:
             modo_local=_validar_modo_local(dados.get("modo_local", False)),
             proxy_confiavel=_validar_proxy(dados.get("proxy_confiavel", PROXY_CONFIAVEL_PADRAO)),
             proxies=_validar_proxies(dados.get("proxies", 1)),
+            dominios_email=_validar_dominios(dados.get("dominios_email", list(DOMINIOS_PADRAO))),
             limites=_validar_limites(dados.get("limites")),
         )
     except (ValueError, KeyError, TypeError) as erro:

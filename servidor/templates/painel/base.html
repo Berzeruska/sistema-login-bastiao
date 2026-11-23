@@ -18,7 +18,7 @@
       <a href="{{ url_for('painel.uso_sem_registro') }}" class="{{ 'ativo' if atual == 'painel.uso_sem_registro' }}">Uso sem registro</a>
       <a href="{{ url_for('painel.turmas') }}" class="{{ 'ativo' if atual == 'painel.turmas' }}">Turmas e PINs</a>
       {% if usuario.tipo == 'adm' %}
-      <a href="{{ url_for('painel.professores') }}" class="{{ 'ativo' if atual == 'painel.professores' }}">Professores</a>
+      <a href="{{ url_for('painel.professores') }}" class="{{ 'ativo' if atual == 'painel.professores' }}">Professores e operadores</a>
       <a href="{{ url_for('painel.maquinas') }}" class="{{ 'ativo' if atual == 'painel.maquinas' }}">Máquinas</a>
       <a href="{{ url_for('painel.importar') }}" class="{{ 'ativo' if atual and atual.startswith('painel.importar') }}">Importar alunos</a>
       {% endif %}
@@ -37,6 +37,11 @@
   <a class="burla-faixa" href="{{ url_for('painel.ocorrencias') }}#burla-do-login">
     <strong>{{ instrucao_burla }}</strong>
     <span>{{ burlas_pendentes }} caso(s) ainda não verificado(s) — ver e marcar como verificado</span>
+  </a>
+  {% endif %}
+  {% if usuario and pins_a_redefinir %}
+  <a class="amarela-faixa" href="{{ url_for('painel.turmas') }}#precisam-de-reset">
+    <strong>{{ pins_a_redefinir }} aluno(s) precisam de reset de PIN</strong> <span>ver</span>
   </a>
   {% endif %}
   <main>

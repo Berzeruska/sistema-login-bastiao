@@ -3,7 +3,7 @@
 {% block conteudo %}
 <div class="caixa-login cartao">
   <h1>Painel Bastião</h1>
-  <p class="sub">Professores e adm.</p>
+  <p class="sub">Operador, professores e adm.</p>
   <form method="post" action="{{ url_for('painel.login') }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label>Usuário <input name="usuario" value="{{ usuario_digitado or '' }}" autocomplete="username" required autofocus></label>

@@ -109,20 +109,31 @@ code.token { display: block; font-size: 17px; padding: 14px; background: #111a24
 .estreito { max-width: 720px; }
 .espaco-baixo { margin-bottom: 12px; }
 
-/* BURLA DO LOGIN: severidade alta, grande, vermelho, sempre no topo */
+/* BURLA DO LOGIN: faixa vermelha no topo de todas as páginas; cada caso, em preto */
 .burla-faixa {
   display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center;
   background: var(--alerta); color: #fff; text-decoration: none; padding: 16px 24px;
 }
 .burla-faixa strong { font-size: 26px; letter-spacing: .5px; }
 .burla-faixa span { font-size: 17px; text-decoration: underline; }
-.burla { background: var(--alerta); color: #fff; border-radius: 10px; padding: 20px; margin-bottom: 28px; }
+.burla { background: #111; color: #fff; border-radius: 10px; padding: 20px; margin-bottom: 28px; }
 .burla h1 { font-size: 34px; letter-spacing: 1px; margin-bottom: 6px; }
 .burla p { margin: 0 0 14px; }
 .burla table { color: var(--texto); }
+.burla tr.pendente td { background: #1c1c1c; color: #fff; border-color: #444; }
+.burla tr.pendente .instrucao { color: #ffb3ad; }
+.burla tr.pendente button { background: #fff; color: #111; }
 .burla tr.verificado td { color: var(--suave); }
 .burla .instrucao { color: var(--alerta); font-size: 13px; font-weight: 600; }
 .burla tr.verificado .instrucao { color: var(--suave); }
 .burla .nenhum { margin: 0; font-size: 16px; }
 .confirmar { max-width: 640px; }
 .confirmar h1 { font-size: 24px; margin-bottom: 10px; }
+
+/* Marca amarela: precisa de reset de PIN. Aviso, separado do vermelho e do preto. */
+.amarela-faixa { display: block; text-align: center; background: #ffd54a; color: #3d2f00; text-decoration: none; padding: 8px 24px; }
+.amarela-faixa span { text-decoration: underline; }
+.amarela { background: #fff4c2; border: 1px solid #e3b600; border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+.amarela p { margin: 0 0 12px; }
+tr.amarelo td { background: #fff4c2; }
+.selo.amarelo { background: #ffd54a; color: #3d2f00; }

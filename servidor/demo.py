@@ -20,6 +20,8 @@ from .regras import ADM_AUTENTICADO, ErroRegra, Momento, momento_do_evento
 
 SENHA_ADM = "demo-adm-bastiao"
 SENHA_PROFESSOR = "demo-prof-123"
+SENHA_OPERADOR = "demo-oper-123"
+DOMINIO = "escola.example"  # ".example" é reservado: nunca é um e-mail de verdade
 
 PROFESSORES = [  # (usuário, nome, já fez o primeiro acesso?)
     ("prof.ana", "Ana Lúcia Exemplo", True),
@@ -39,8 +41,7 @@ def _local(dia, hora: str) -> datetime:
 
 
 def _email(nome: str) -> str:
-    # ".example" é reservado: nunca é um e-mail de verdade.
-    return ".".join(regras.chave_nome(nome).split()) + "@escola.example"
+    return ".".join(regras.chave_nome(nome).split()) + "@" + DOMINIO
 
 
 def _token() -> str:
@@ -68,6 +69,9 @@ class _Semeador:
             prof_id = regras.criar_professor(con, agora, ADM_AUTENTICADO, usuario, nome, inicial)
             if trocou:
                 regras.trocar_senha_professor(con, agora, prof_id, inicial, SENHA_PROFESSOR)
+        operador = regras.criar_professor(con, agora, ADM_AUTENTICADO, "operador", "Olga Operadora Exemplo",
+                                          "inicial-operador", "operador")
+        regras.trocar_senha_professor(con, agora, operador, "inicial-operador", SENHA_OPERADOR)
         usados = set()
         linhas = ["nome,email,turma"]
         for turma in TURMAS:
@@ -85,7 +89,8 @@ class _Semeador:
         email = _email(repetido).replace("@", ".2@")
         linhas.append(f"{repetido},{email},3º DS")
         self.alunos.append((email, "3º DS"))
-        regras.importar_alunos(con, agora, ADM_AUTENTICADO, texto="\n".join(linhas), nome_arquivo="demo.csv")
+        regras.importar_alunos(con, agora, ADM_AUTENTICADO, texto="\n".join(linhas), nome_arquivo="demo.csv",
+                               dominios=(DOMINIO,))
 
         prof_ana = con.execute("SELECT id FROM professores WHERE usuario = 'prof.ana'").fetchone()["id"]
         for turma in TURMAS:
@@ -156,7 +161,7 @@ class _Semeador:
 
         # 2) E-mail não cadastrado, e e-mail de outra turma: "acesso não autorizado" (recusa limpa).
         t2 = t + timedelta(minutes=45)
-        for maquina, email, turma in (("NB-ESC-02", "fulano.inventado@escola.example", "1º DS"),
+        for maquina, email, turma in (("NB-ESC-02", _email("Fulano Inventado"), "1º DS"),
                                       ("NB-ESC-03", self.alunos[0][0], "2º DS")):
             try:
                 regras.login_aluno(con, t2, self.cfg, m[maquina], email, turma, "1234", _token())
@@ -244,7 +249,7 @@ def semear_demo(caminho_banco, caminho_config, agora=None, banco_real=None) -> d
     else:
         cfg = gerar_configuracao(caminho_config, iteracoes_pin=20_000,
                                  arquivo_ancora=caminho_banco.parent / "ancoras-demo.jsonl",
-                                 modo_local=True)  # HTTP, só nesta máquina
+                                 dominios_email=(DOMINIO,), modo_local=True)  # HTTP, só nesta máquina
     con = conectar(caminho_banco)
     try:
         gravar_valor(con, "banco_demo", "1")
@@ -265,6 +270,7 @@ def semear_demo(caminho_banco, caminho_config, agora=None, banco_real=None) -> d
                                         mais_antigo["id"])
         return {"adm": ("adm", SENHA_ADM),
                 "professores": [(u, SENHA_PROFESSOR, trocou) for u, _, trocou in PROFESSORES],
+                "operador": ("operador", SENHA_OPERADOR),
                 "sessoes": con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0],
                 "ocorrencias": con.execute("SELECT COUNT(*) FROM ocorrencias").fetchone()[0]}
     finally:
