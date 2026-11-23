@@ -9,6 +9,7 @@ Autenticação:
 
 import hashlib
 import ipaddress
+from contextlib import contextmanager
 from pathlib import Path
 
 from datetime import timedelta
@@ -19,7 +20,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from . import regras
 from .banco import abrir, agora_utc, conectar, para_texto
 from .configuracao import Configuracao
-from .limites import Limitador, chave_de_ip
+from .limites import EsperaCrescente, Limitador, chave_de_ip
 from .regras import ErroRegra
 
 VALIDADE_TOKEN_PROFESSOR = 8 * 60 * 60  # segundos
@@ -38,6 +39,7 @@ def criar_app(caminho_banco: str | Path, cfg: Configuracao, relogio=agora_utc) -
                       PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
                       MAX_CONTENT_LENGTH=2 * 1024 * 1024)
     app.config["LIMITADOR"] = Limitador(cfg.limites)
+    app.config["ESPERA_SENHA"] = EsperaCrescente()
     app.json.ensure_ascii = False
 
     con = conectar(caminho_banco)  # cria as tabelas, se faltarem
@@ -125,11 +127,25 @@ def limitar_por_ip(nome: str) -> None:
     limitar(nome, chave_de_ip(request.remote_addr))
 
 
+@contextmanager
+def tentativa_de_senha(chave: str | None = None):
+    """Envolve a conferência de uma senha: espera crescente por IP (ou por `chave`).
+
+    Sair sem erro = senha certa, e a contagem zera.
+    """
+    chave = chave or f"ip:{chave_de_ip(request.remote_addr)}"
+    espera = current_app.config["ESPERA_SENHA"].tentar(chave, agora())
+    if espera:
+        raise ErroRegra("limite_de_pedidos", f"Muitas senhas erradas. Aguarde {espera} s e tente de novo.", 429,
+                        segundos_restantes=espera)
+    yield
+    current_app.config["ESPERA_SENHA"].acertou(chave)
+
+
 def limitar_aluno(dados: dict) -> None:
-    sala, nome = dados.get("sala"), dados.get("nome")
-    if isinstance(sala, str) and isinstance(nome, str):  # o resto, a regra recusa
-        chave = f"{regras.chave_sala(sala)}|{regras.chave_nome(nome)}"
-        limitar("aluno", hashlib.sha256(chave.encode()).hexdigest())  # tamanho fixo na memória
+    email = regras.chave_email(dados.get("email"))
+    if email:  # vazio, a regra recusa
+        limitar("aluno", hashlib.sha256(email.encode()).hexdigest())  # tamanho fixo na memória
 
 
 def corpo_json() -> dict:
@@ -241,8 +257,9 @@ def registrar_rotas(app: Flask) -> None:
     def professor_login():
         limitar_por_ip("painel_ip")
         dados = corpo_json()
-        prof = regras.autenticar_professor(banco(), agora(), str(dados.get("usuario", "")),
-                                           str(dados.get("senha", "")))
+        with tentativa_de_senha():
+            prof = regras.autenticar_professor(banco(), agora(), str(dados.get("usuario", "")),
+                                               str(dados.get("senha", "")))
         return jsonify({
             "token": gerar_token_professor(prof),
             "validade_segundos": VALIDADE_TOKEN_PROFESSOR,
@@ -252,13 +269,15 @@ def registrar_rotas(app: Flask) -> None:
     @app.get("/api/professor/alunos")
     def professor_listar_alunos():
         professor_autenticado()
-        sala = request.args.get("sala")
-        sql = "SELECT id, nome, sala, pin_hash IS NOT NULL AS tem_pin, tentativas_erradas, ultimo_erro_em FROM alunos"
+        turma = request.args.get("turma")
+        sql = """SELECT a.id, a.nome, a.email, t.nome AS turma, a.pin_hash IS NOT NULL AS tem_pin,
+                        a.tentativas_erradas, a.ultimo_erro_em
+                   FROM alunos a JOIN turmas t ON t.id = a.turma_id"""
         parametros = ()
-        if sala:
-            sql += " WHERE sala_chave = ?"
-            parametros = (regras.chave_sala(sala),)
-        linhas = banco().execute(sql + " ORDER BY sala, nome", parametros).fetchall()
+        if turma:
+            sql += " WHERE t.chave = ?"
+            parametros = (regras.chave_turma(turma),)
+        linhas = banco().execute(sql + " ORDER BY t.nome, a.nome", parametros).fetchall()
         return jsonify({"alunos": [
             {**dict(l), "tem_pin": bool(l["tem_pin"]),
              "segundos_de_espera": regras._segundos_de_espera(l, agora())} for l in linhas
@@ -267,9 +286,9 @@ def registrar_rotas(app: Flask) -> None:
     @app.post("/api/professor/liberacoes")
     def professor_liberar_cadastro():
         prof = professor_autenticado()
-        sala = str(corpo_json().get("sala", ""))
-        fim = regras.liberar_cadastro(banco(), agora(), prof["id"], sala)
-        return jsonify({"sala": sala, "liberado_ate": para_texto(fim)}), 201
+        turma = str(corpo_json().get("turma", ""))
+        fim = regras.liberar_cadastro(banco(), agora(), prof["id"], turma)
+        return jsonify({"turma": turma, "liberado_ate": para_texto(fim)}), 201
 
     @app.delete("/api/professor/alunos/<int:aluno_id>/pin")
     def professor_apagar_pin(aluno_id):
@@ -290,7 +309,7 @@ def registrar_rotas(app: Flask) -> None:
         maquina = maquina_em_login()
         dados = corpo_json()
         limitar_aluno(dados)
-        regras.cadastrar_pin(banco(), agora(), cfg(), dados.get("nome"), dados.get("sala"),
+        regras.cadastrar_pin(banco(), agora(), cfg(), dados.get("email"), dados.get("turma"),
                              dados.get("pin"), dados.get("confirmacao"), maquina)
         return jsonify({"ok": True}), 201
 
@@ -299,10 +318,12 @@ def registrar_rotas(app: Flask) -> None:
         maquina = maquina_em_login()
         dados = corpo_json()
         limitar_aluno(dados)
-        sessao_id = regras.login_aluno(banco(), agora(), cfg(), maquina, dados.get("nome"), dados.get("sala"),
-                                       dados.get("pin"), dados.get("token_sessao"), momento(dados))
-        entrada = regras._sessao(banco(), sessao_id)["entrada"]
-        return jsonify({"sessao_id": sessao_id, "entrada": entrada}), 201
+        sessao_id = regras.login_aluno(banco(), agora(), cfg(), maquina, dados.get("email"),
+                                       dados.get("turma"), dados.get("pin"), dados.get("token_sessao"), momento(dados))
+        sessao = regras._sessao(banco(), sessao_id)
+        nome = regras._aluno(banco(), sessao["aluno_id"])["nome"]
+        return jsonify({"sessao_id": sessao_id, "entrada": sessao["entrada"], "nome": nome,
+                        "turma": sessao["turma"]}), 201
 
     @app.post("/api/notebook/sessoes/retomar")
     def notebook_retomar():
@@ -355,10 +376,11 @@ def registrar_rotas(app: Flask) -> None:
             return resposta
         return pela_fila(maquina, dados, executar, 201)
 
-    @app.get("/api/notebook/adm-hash")
-    def notebook_adm_hash():
+    @app.get("/api/notebook/turmas")
+    def notebook_turmas():
+        # Só os nomes das turmas, para a lista da tela de login. Nenhum aluno.
         maquina_autenticada()
-        return jsonify({"senha_hash": regras.hash_senha_adm(banco())})
+        return jsonify({"turmas": [t["nome"] for t in regras.listar_turmas(banco())]})
 
     # ---- adm
 
@@ -367,17 +389,7 @@ def registrar_rotas(app: Flask) -> None:
         # Chamado pelo notebook (com o token dele) quando o adm digita a senha
         # no campo discreto da tela de login.
         maquina = maquina_em_login()
-        regras.desbloqueio_maquina_pelo_adm(banco(), agora(), maquina, str(corpo_json().get("senha", "")))
+        senha = str(corpo_json().get("senha", ""))
+        with tentativa_de_senha(f"maquina:{maquina['id']}"):
+            regras.desbloqueio_maquina_pelo_adm(banco(), agora(), maquina, senha)
         return jsonify({"ok": True, "maquina": maquina["nome"]})
-
-    @app.post("/api/adm/desbloqueio-maquina-offline")
-    def adm_desbloqueio_offline():
-        # O notebook conferiu a senha contra o hash local, sem rede; aqui só
-        # se registra na auditoria, com a hora corrigida.
-        maquina = maquina_autenticada()
-        dados = corpo_json()
-
-        def executar():
-            regras.desbloqueio_offline_pelo_adm(banco(), agora(), maquina, momento(dados))
-            return {"ok": True}
-        return pela_fila(maquina, dados, executar, 201)

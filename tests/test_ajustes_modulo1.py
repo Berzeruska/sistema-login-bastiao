@@ -12,8 +12,8 @@ from servidor import cadeia, configuracao, regras, seguranca
 from servidor.api import criar_app
 from servidor.banco import conectar
 from servidor.cli import main
-from servidor.regras import ErroRegra, chave_nome, chave_sala
-from tests.conftest import SENHA_ADM, SENHA_PROF
+from servidor.regras import ErroRegra, chave_nome, chave_turma
+from tests.conftest import INICIO, SENHA_ADM, SENHA_PROF
 
 # Lido quando o módulo é importado, antes de a fixture baixar as iterações.
 ITERACOES_SENHA_REAIS = seguranca.ITERACOES
@@ -104,13 +104,13 @@ def test_comando_instalar(tmp_path, capsys):
 
 # ------------------------------------------------- 3. normalização e sigilo
 
-@pytest.mark.parametrize("sala", ["2º B", "2b", "2-B", "2B", " 2 º b ", "2ºb", "2° B", "2 – B"])
-def test_variacoes_de_sala_sao_a_mesma(sala):
-    assert chave_sala(sala) == "2b"
+@pytest.mark.parametrize("turma", ["2º B", "2b", "2-B", "2B", " 2 º b ", "2ºb", "2° B", "2 – B"])
+def test_variacoes_de_turma_sao_a_mesma(turma):
+    assert chave_turma(turma) == "2b"
 
 
-def test_salas_diferentes_continuam_diferentes():
-    assert len({chave_sala(s) for s in ("2º B", "2º A", "3º B", "1ª B")}) == 4
+def test_turmas_diferentes_continuam_diferentes():
+    assert len({chave_turma(s) for s in ("2º B", "2º A", "3º B", "1ª B")}) == 4
 
 
 def test_normalizacao_do_nome():
@@ -118,25 +118,31 @@ def test_normalizacao_do_nome():
     assert chave_nome("Ana Souza") != chave_nome("Ana Sousa")
 
 
-@pytest.mark.parametrize("nome,sala", [
-    ("bruno exemplo lima", "2b"),
-    ("BRUNO  EXEMPLO  LIMA", "2-B"),
-    ("Brúno Exemplo Lima", "2º b"),
+@pytest.mark.parametrize("email,turma", [
+    ("bruno.lima@escola.example", "2b"),
+    ("BRUNO.LIMA@ESCOLA.EXAMPLE", "2-B"),
+    ("  Bruno.Lima@escola.example ", "2º b"),
 ])
-def test_login_aceita_nome_e_sala_digitados_de_varios_jeitos(com_pin, nome, sala):
-    assert com_pin.login(nome=nome, sala=sala).status_code == 201
+def test_login_aceita_email_e_turma_de_varios_jeitos(com_pin, email, turma):
+    assert com_pin.login(email=email, turma=turma).status_code == 201
 
 
-def test_cadastro_aceita_nome_e_sala_digitados(cenario):
+@pytest.mark.parametrize("email", ["brúno.lima@escola.example", "bruno. lima@escola.example",
+                                   "bruno.lima@escola.example.br", "bruno.lima", "", None, 5, ["x"]])
+def test_email_parecido_ou_invalido_nao_entra(com_pin, email):
+    assert com_pin.login(email=email).json["erro"] == "acesso_nao_autorizado"
+
+
+def test_cadastro_aceita_email_e_turma_de_varios_jeitos(cenario):
     cenario.liberar("2b")
-    assert cenario.cadastrar(nome="carla teste rocha", sala="2-b").status_code == 201
+    assert cenario.cadastrar(email="Carla.Rocha@escola.example", turma="2-b").status_code == 201
     assert cenario.aluno("Carla Teste Rocha", "2º B")["pin_hash"] is not None
 
 
-def test_nome_ou_sala_fora_da_lista_tem_resposta_igual_e_pin_errado_outra(com_pin):
+def test_email_ou_turma_fora_da_lista_tem_resposta_igual_e_pin_errado_outra(com_pin):
     """Desde 20/11/2026: fora da lista = "acesso não autorizado" (recusa limpa);
-    nome e sala errados respondem igual entre si. PIN errado segue genérico."""
-    fora = [com_pin.login(nome="Fulano Inexistente"), com_pin.login(sala="9Z")]
+    e-mail e turma errados respondem igual entre si. PIN errado segue genérico."""
+    fora = [com_pin.login(email="fulano.inexistente@escola.example"), com_pin.login(turma="9Z")]
     assert len({json.dumps(r.json, sort_keys=True) for r in fora}) == 1
     assert {r.status_code for r in fora} == {403}
     assert fora[0].json["erro"] == "acesso_nao_autorizado"
@@ -145,13 +151,13 @@ def test_nome_ou_sala_fora_da_lista_tem_resposta_igual_e_pin_errado_outra(com_pi
 
 def test_cadastro_fora_da_lista_tambem_e_acesso_nao_autorizado(cenario):
     cenario.liberar()
-    r = cenario.cadastrar(nome="Fulano Inexistente")
+    r = cenario.cadastrar(email="fulano.inexistente@escola.example")
     assert r.json["erro"] == "acesso_nao_autorizado"
 
 
-def test_importacao_considera_nomes_normalizados_como_o_mesmo_aluno(con, relogio, tmp_path):
+def test_importacao_considera_o_mesmo_email_o_mesmo_aluno(con, relogio, tmp_path):
     arquivo = tmp_path / "lista.csv"
-    arquivo.write_text("nome,sala\nbruno exemplo lima,2B\n", encoding="utf-8")
+    arquivo.write_text("nome,email,turma\nOutro Jeito De Escrever,BRUNO.LIMA@escola.example,2B\n", encoding="utf-8")
     r = regras.importar_alunos(con, relogio(), SENHA_ADM, arquivo)
     assert (r["adicionados"], r["ja_existiam"]) == (0, 1)
 
@@ -170,63 +176,111 @@ def _login_prof(cenario, senha):
     return cenario.cliente.post("/api/professor/login", json={"usuario": "prof.maria", "senha": senha})
 
 
-def test_cinco_senhas_erradas_bloqueiam_professor_por_15_minutos(cenario):
-    for _ in range(5):
+def _errar(cenario, vezes):
+    """Erra a senha, esperando o que o servidor pedir (espera crescente por IP)."""
+    for _ in range(vezes):
+        r = _login_prof(cenario, "errada-123")
+        while r.status_code == 429:
+            cenario.relogio.avancar(seconds=r.json["segundos_restantes"])
+            r = _login_prof(cenario, "errada-123")
+        assert r.status_code == 401 and r.json["erro"] == "login_invalido"
+
+
+def test_errar_a_senha_nunca_bloqueia_a_conta(cenario):
+    """Desde 23/11/2026: sem bloqueio por conta (nem por conta + IP)."""
+    _errar(cenario, 30)
+    de_outro_ip = cenario.cliente.post("/api/professor/login", json={"usuario": "prof.maria", "senha": SENHA_PROF},
+                                       environ_base={"REMOTE_ADDR": "127.0.0.9"})
+    assert de_outro_ip.status_code == 200  # quem erra de um lugar não tranca o professor em outro
+    cenario.relogio.avancar(seconds=30)    # e, do mesmo IP, basta a espera
+    assert _login_prof(cenario, SENHA_PROF).status_code == 200
+
+
+def test_espera_crescente_por_ip(cenario):
+    for _ in range(10):
         assert _login_prof(cenario, "errada-123").status_code == 401
-    r = _login_prof(cenario, SENHA_PROF)  # até a certa é recusada
-    assert r.status_code == 401
-    assert r.json["erro"] == "login_invalido"
-
-    cenario.relogio.avancar(minutes=14, seconds=59)
-    assert _login_prof(cenario, SENHA_PROF).status_code == 401
-    cenario.relogio.avancar(seconds=1)
-    assert _login_prof(cenario, SENHA_PROF).status_code == 200
-
-
-def test_bloqueio_nunca_e_permanente(cenario):
-    for rodada in range(3):
-        for _ in range(5):
-            _login_prof(cenario, "errada-123")
-        assert _login_prof(cenario, SENHA_PROF).status_code == 401
-        cenario.relogio.avancar(minutes=15)
-    assert _login_prof(cenario, SENHA_PROF).status_code == 200
+    esperas = []
+    for _ in range(7):
+        r = _login_prof(cenario, "errada-123")
+        assert r.status_code == 429 and r.json["erro"] == "limite_de_pedidos"
+        esperas.append(r.json["segundos_restantes"])
+        cenario.relogio.avancar(seconds=r.json["segundos_restantes"])
+        assert _login_prof(cenario, "errada-123").status_code == 401
+    assert esperas == [1, 2, 4, 8, 16, 30, 30]  # teto de 30 s: o IP pode ser o da escola
 
 
-def test_acerto_zera_a_contagem_do_professor(cenario):
-    for _ in range(4):
+def test_espera_vale_mesmo_trocando_de_usuario(cenario):
+    for i in range(10):
+        cenario.cliente.post("/api/professor/login", json={"usuario": f"chute{i}", "senha": "errada-123"})
+    assert _login_prof(cenario, "errada-123").status_code == 429
+
+
+def test_acerto_zera_a_espera(cenario):
+    for _ in range(3):
+        for _ in range(9):
+            assert _login_prof(cenario, "errada-123").status_code == 401
+        assert _login_prof(cenario, SENHA_PROF).status_code == 200
+
+
+def test_espera_e_esquecida_depois_de_15_min_sem_erros(cenario):
+    for _ in range(10):
         _login_prof(cenario, "errada-123")
-    assert _login_prof(cenario, SENHA_PROF).status_code == 200
-    for _ in range(4):
-        _login_prof(cenario, "errada-123")
-    assert _login_prof(cenario, SENHA_PROF).status_code == 200
+    cenario.relogio.avancar(minutes=15)
+    for _ in range(10):
+        assert _login_prof(cenario, "errada-123").status_code == 401
+
+
+def test_pedidos_simultaneos_nao_furam_a_espera():
+    from servidor.limites import EsperaCrescente
+    espera, agora = EsperaCrescente(), INICIO
+    # 100 tentativas "ao mesmo tempo", nenhuma respondida ainda: só 10 chegam a conferir a senha.
+    assert sum(espera.tentar("ip", agora) == 0 for _ in range(100)) == 10
+
+
+def test_espera_tem_teto_de_memoria():
+    from servidor.limites import EsperaCrescente
+    espera = EsperaCrescente(maximo_de_chaves=3)
+    for i in range(50):
+        espera.tentar(str(i), INICIO)
+    assert list(espera._erros) == ["47", "48", "49"]
 
 
 def test_cada_senha_errada_vai_para_a_auditoria(cenario):
-    for _ in range(6):
-        _login_prof(cenario, "errada-123")
-    cenario.cliente.post("/api/professor/login", json={"usuario": "nao.existe", "senha": "x" * 8})
+    _errar(cenario, 12)
+    cenario.cliente.post("/api/professor/login", json={"usuario": "nao.existe", "senha": "x" * 8},
+                         environ_base={"REMOTE_ADDR": "127.0.0.9"})
+    cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": "chute-qualquer"})
     erradas = cenario.auditoria("senha_errada")
-    assert len(erradas) == 6  # 5 erradas + usuário inexistente
-    assert json.loads(erradas[4]["detalhes"])["bloqueado_ate"] is not None
-    assert erradas[-1]["alvo"] == "usuario:nao.existe"
-    assert len(cenario.auditoria("tentativa_durante_bloqueio")) == 1
+    assert len(erradas) == 14
+    assert erradas[-2]["alvo"] == "usuario:nao.existe"
+    assert (erradas[-1]["ator_tipo"], erradas[-1]["alvo"]) == ("adm", "desbloquear_maquina:NB-ESC-01")
     assert all("errada-123" not in (a["detalhes"] or "") for a in cenario.auditoria())
 
 
-def test_senha_do_adm_tambem_tem_limite(cenario):
-    for _ in range(5):
-        r = cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": "chute-qualquer"})
-        assert r.status_code == 401
-    r = cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": SENHA_ADM})
-    assert r.status_code == 429
-    # o bloqueio vale para o adm em qualquer lugar, inclusive no terminal
-    with pytest.raises(ErroRegra) as e:
-        regras.registrar_maquina(cenario.con, cenario.relogio(), SENHA_ADM, "NB-NOVA")
-    assert e.value.codigo == "acesso_bloqueado_temporariamente"
-    assert [json.loads(a["detalhes"])["erros_seguidos"] for a in cenario.auditoria("senha_errada")] == [1, 2, 3, 4, 5]
+def test_senha_do_adm_errada_num_notebook_nao_tranca_o_adm(cenario):
+    senha = {"senha": "chute-qualquer"}
+    for _ in range(10):
+        assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", senha).status_code == 401
+    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", senha).status_code == 429  # só este notebook espera
+    certa = {"senha": SENHA_ADM}
+    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", certa, token=cenario.token_nb2).status_code == 200
+    assert _login_prof(cenario, SENHA_PROF).status_code == 200  # o painel, no mesmo IP, também não
+    regras.registrar_maquina(cenario.con, cenario.relogio(), SENHA_ADM, "NB-NOVA")  # nem o terminal
+    cenario.relogio.avancar(seconds=1)
+    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", certa).status_code == 200
 
-    cenario.relogio.avancar(minutes=15)
-    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": SENHA_ADM}).status_code == 200
+
+def test_senha_do_professor_tem_minimo_de_10(con, relogio):
+    assert regras.TAMANHO_MINIMO_SENHA_PROFESSOR == 10
+    with pytest.raises(ErroRegra) as e:
+        regras.criar_professor(con, relogio(), SENHA_ADM, "prof.x", "X", "nove-char")
+    assert e.value.codigo == "senha_curta"
+
+
+def test_banco_nao_guarda_mais_bloqueio_de_senha(con):
+    for tabela in ("adm", "professores"):
+        colunas = {c["name"] for c in con.execute(f"PRAGMA table_info({tabela})")}
+        assert not colunas & {"erros_seguidos", "bloqueado_ate"}
 
 
 # ------------------------------------------------------------- 5. carência
@@ -239,12 +293,12 @@ def test_carencia_de_3_minutos_depois_que_o_servidor_liga(com_pin, caminho_banco
     cabecalho = {"Authorization": f"Bearer {com_pin.token_nb2}"}
 
     com_pin.relogio.avancar(minutes=2, seconds=59)  # 11:12:59, ainda na carência
-    reiniciado.post("/api/notebook/login", json={"nome": "x", "sala": "y", "pin": "0000"}, headers=cabecalho)
+    reiniciado.post("/api/notebook/login", json={"email": "x", "turma": "y", "pin": "0000"}, headers=cabecalho)
     assert regras.encerrar_sessoes_sem_sinal(com_pin.con, com_pin.relogio()) == 0
     assert com_pin.sessao(sessao_id)["saida"] is None
 
     com_pin.relogio.avancar(seconds=1)  # 11:13:00, acabou a carência
-    reiniciado.post("/api/notebook/login", json={"nome": "x", "sala": "y", "pin": "0000"}, headers=cabecalho)
+    reiniciado.post("/api/notebook/login", json={"email": "x", "turma": "y", "pin": "0000"}, headers=cabecalho)
     s = com_pin.sessao(sessao_id)
     assert s["tipo_encerramento"] == "sem_aviso"
     assert s["saida"] == "2026-11-18T11:00:00+00:00"  # continua sendo o último sinal

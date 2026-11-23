@@ -132,6 +132,12 @@ def verificar_sessoes_contra_cadeia(con: sqlite3.Connection) -> list[dict]:
             e["horario"], e["aluno_id"], e["maquina_id"], e["origem"]
         ):
             acusar("entrada, aluno, máquina ou origem diferem da cadeia")
+        try:
+            gravado = json.loads(e["detalhe"] or "{}")
+        except ValueError:  # mexido à mão: o hash da linha já acusa; aqui não pode quebrar a verificação
+            gravado = {}
+        if (s["email"], s["turma"]) != (gravado.get("email"), gravado.get("turma")):
+            acusar("e-mail ou turma diferem da cadeia")
         ultimo = sinais[-1]["horario"] if sinais else e["horario"]
         if s["ultimo_sinal"] != ultimo:
             acusar("último sinal difere da cadeia")

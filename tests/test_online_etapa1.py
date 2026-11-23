@@ -264,16 +264,16 @@ def test_limite_da_maquina_nao_segura_sinal_nem_encerramento(con, caminho_banco,
 def test_limite_por_aluno_vale_em_qualquer_maquina_e_grafia(con, caminho_banco, relogio, cfg):
     c = _cenario(con, caminho_banco, relogio, cfg, aluno=[2, 60])
     c.login()
-    c.login(nome="BRUNO  exemplo lima", sala="2b", token=c.token_nb2)
+    c.login(email=" Bruno.Lima@ESCOLA.example ", turma="2b", token=c.token_nb2)
     assert _limitado(c.login(token=c.token_nb2))
-    assert not _limitado(c.login(nome="Carla Teste Rocha"))  # outro aluno não é afetado
+    assert not _limitado(c.login(email="carla.rocha@escola.example"))  # outro aluno não é afetado
 
 
 def test_pedido_limitado_nao_chega_nas_regras(con, caminho_banco, relogio, cfg):
     c = _cenario(con, caminho_banco, relogio, cfg, aluno=[1, 60])
-    c.login(nome="Fora da Lista")
+    c.login(email="fora.da.lista@escola.example")
     antes = len(c.auditoria())
-    assert _limitado(c.login(nome="Fora da Lista"))
+    assert _limitado(c.login(email="fora.da.lista@escola.example"))
     assert len(c.auditoria()) == antes
 
 
@@ -284,7 +284,7 @@ def test_turma_inteira_no_mesmo_ip_nao_se_bloqueia(con, caminho_banco, relogio, 
     for i in range(40):
         token = regras.registrar_maquina(con, relogio(), SENHA_ADM, f"NB-TURMA-{i:02d}")
         for tentativa in range(3):
-            assert not _limitado(c.login(nome=f"Aluno {i}", token=token))
+            assert not _limitado(c.login(email=f"aluno{i}@escola.example", token=token))
 
 
 def test_login_do_painel_e_da_api_tem_limite_por_ip(con, caminho_banco, relogio, cfg):
@@ -306,9 +306,9 @@ def test_login_do_painel_e_da_api_tem_limite_por_ip(con, caminho_banco, relogio,
 def test_token_invalido_tem_limite_por_ip_sem_afetar_os_validos(con, caminho_banco, relogio, cfg):
     c = _cenario(con, caminho_banco, relogio, cfg, token_invalido_ip=[3, 60])
     for _ in range(3):
-        assert c.nb("GET", "/api/notebook/adm-hash", token="chute").status_code == 401
-    assert _limitado(c.nb("GET", "/api/notebook/adm-hash", token="chute"))
-    assert c.nb("GET", "/api/notebook/adm-hash").status_code == 200
+        assert c.nb("GET", "/api/notebook/turmas", token="chute").status_code == 401
+    assert _limitado(c.nb("GET", "/api/notebook/turmas", token="chute"))
+    assert c.nb("GET", "/api/notebook/turmas").status_code == 200
 
 
 # ====================================================== o cliente e o limite
@@ -339,14 +339,13 @@ def test_tela_mostra_a_espera_do_limite_e_nao_falta_de_rede(amb, monkeypatch):  
     assert amb.nucleo.modo == N.LOGIN
 
 
-def test_limite_nao_abre_o_caminho_sem_rede_do_adm(amb, monkeypatch):  # noqa: F811
-    assert amb.nucleo.arm.estado("adm_hash")
-
+def test_limite_tambem_segura_o_desbloqueio_do_adm(amb, monkeypatch):  # noqa: F811
     def limitado(*_a, **_k):
         raise LimiteDePedidos("Muitas tentativas.", 45)
     monkeypatch.setattr(amb.nucleo.servidor, "pedir", limitado)
     for _ in range(2):
-        assert not amb.nucleo.desbloquear_adm(SENHA_ADM).ok
+        r = amb.nucleo.desbloquear_adm(SENHA_ADM)
+        assert not r.ok and r.segundos_espera == 45
         assert amb.nucleo.modo == N.LOGIN
 
 
@@ -355,7 +354,7 @@ def test_rede_do_cliente_reconhece_o_429_do_limite(amb):  # noqa: F811
     with pytest.raises(LimiteDePedidos) as erro:
         for _ in range(LIMITES_PADRAO["token_invalido_ip"].pedidos + 1):
             try:
-                servidor.pedir("GET", "/api/notebook/adm-hash")
+                servidor.pedir("GET", "/api/notebook/turmas")
             except LimiteDePedidos:
                 raise
             except Exception:  # noqa: BLE001 — TokenRecusado até bater no limite

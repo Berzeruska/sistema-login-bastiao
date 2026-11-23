@@ -92,8 +92,8 @@ def test_reemitir_token_de_maquina_revogada(cenario):
     novo = regras.reemitir_token(cenario.con, cenario.relogio(), SENHA_ADM, "NB-ESC-01")
     assert novo != cenario.token_nb1
     # o token antigo continua recusado; o novo funciona
-    assert cenario.nb("POST", "/api/notebook/login", {"nome": "x", "sala": "y", "pin": "0000"}).status_code == 401
-    r = cenario.nb("POST", "/api/notebook/login", {"nome": "x", "sala": "y", "pin": "0000"}, token=novo)
+    assert cenario.nb("POST", "/api/notebook/login", {"email": "x", "turma": "y", "pin": "0000"}).status_code == 401
+    r = cenario.nb("POST", "/api/notebook/login", {"email": "x", "turma": "y", "pin": "0000"}, token=novo)
     assert r.json["erro"] == "acesso_nao_autorizado"  # passou do token; recusou só os dados
     registro = cenario.auditoria("reemitir_token")[-1]
     assert registro["alvo"] == "maquina:NB-ESC-01"
@@ -123,25 +123,13 @@ def test_comando_reemitir_token(caminho_banco, con, monkeypatch, capsys):
     assert regras.maquina_pelo_token(con, token)["nome"] == "NB-Y"
 
 
-# ------------------------------------- 4. bloqueio do professor é genérico
+# ------------------------------------- 4. login do professor é genérico
 
-def test_professor_bloqueado_recebe_a_mesma_resposta_que_usuario_inexistente(cenario):
-    for _ in range(5):
-        cenario.cliente.post("/api/professor/login", json={"usuario": "prof.maria", "senha": "errada-123"})
-    bloqueado = cenario.cliente.post("/api/professor/login", json={"usuario": "prof.maria", "senha": SENHA_PROF})
+def test_senha_errada_recebe_a_mesma_resposta_que_usuario_inexistente(cenario):
     inexistente = cenario.cliente.post("/api/professor/login", json={"usuario": "ninguem", "senha": SENHA_PROF})
     errada = cenario.cliente.post("/api/professor/login", json={"usuario": "prof.maria", "senha": "outra-errada"})
-    assert bloqueado.status_code == inexistente.status_code == errada.status_code == 401
-    assert bloqueado.json == inexistente.json == errada.json
-    # mas a auditoria sabe exatamente o que aconteceu
-    assert len(cenario.auditoria("tentativa_durante_bloqueio")) == 2
-
-
-def test_adm_continua_vendo_o_aviso_de_bloqueio(cenario):
-    for _ in range(5):
-        cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": "chute-qualquer"})
-    r = cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": SENHA_ADM})
-    assert r.status_code == 429  # há um só adm: não há nome a esconder
+    assert inexistente.status_code == errada.status_code == 401
+    assert inexistente.json == errada.json
 
 
 # ------------------------------------------------------ 5. guia de instalação

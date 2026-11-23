@@ -18,7 +18,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 # ===================================== 3. só a lista cadastrada usa os notebooks
 
 def test_login_fora_da_lista_e_recusa_limpa_registrada(com_pin):
-    r = com_pin.nb("POST", "/api/notebook/login", {"nome": "Aluno De Outro Curso", "sala": "2º A", "pin": "1234",
+    r = com_pin.nb("POST", "/api/notebook/login", {"email": "outro.curso@escola.example", "turma": "2º A", "pin": "1234",
                                                    "token_sessao": "t" * 30})
     assert r.status_code == 403
     assert r.json["erro"] == "acesso_nao_autorizado"
@@ -28,7 +28,7 @@ def test_login_fora_da_lista_e_recusa_limpa_registrada(com_pin):
     registro = com_pin.auditoria("acesso_nao_autorizado")[-1]
     detalhes = json.loads(registro["detalhes"])
     assert (registro["ator_tipo"], registro["alvo"]) == ("maquina", "maquina:NB-ESC-01")
-    assert (detalhes["nome_digitado"], detalhes["sala_digitada"]) == ("Aluno De Outro Curso", "2º A")
+    assert (detalhes["email_digitado"], detalhes["turma_digitada"]) == ("outro.curso@escola.example", "2º A")
     assert (detalhes["maquina"], detalhes["horario"], detalhes["etapa"]) == (
         "NB-ESC-01", "2026-11-18T11:00:00+00:00", "login")
     assert cadeia.verificar_tudo(com_pin.con) == []
@@ -36,17 +36,17 @@ def test_login_fora_da_lista_e_recusa_limpa_registrada(com_pin):
 
 def test_primeiro_acesso_fora_da_lista_tambem_e_registrado(cenario):
     cenario.liberar("2º B")
-    r = cenario.cadastrar(nome="Fulano Inventado", sala="2º B")
+    r = cenario.cadastrar(email="fulano.inventado@escola.example", turma="2º B")
     assert r.status_code == 403 and r.json["erro"] == "acesso_nao_autorizado"
     recusa = regras.acessos_nao_autorizados(cenario.con)[0]
-    assert (recusa["nome_digitado"], recusa["sala_digitada"], recusa["maquina"], recusa["etapa"]) == (
-        "Fulano Inventado", "2º B", "NB-ESC-01", "primeiro_acesso")
+    assert (recusa["email_digitado"], recusa["turma_digitada"], recusa["maquina"], recusa["etapa"]) == (
+        "fulano.inventado@escola.example", "2º B", "NB-ESC-01", "primeiro_acesso")
 
 
 def test_texto_digitado_enorme_e_cortado(com_pin):
-    com_pin.login(nome="x" * 5000, sala="y" * 5000)
+    com_pin.login(email="x" * 5000, turma="y" * 5000)
     recusa = regras.acessos_nao_autorizados(com_pin.con)[0]
-    assert len(recusa["nome_digitado"]) == 120 and len(recusa["sala_digitada"]) == 40
+    assert len(recusa["email_digitado"]) == 254 and len(recusa["turma_digitada"]) == 40
 
 
 def test_pin_errado_de_aluno_cadastrado_nao_e_acesso_nao_autorizado(com_pin):
@@ -55,13 +55,13 @@ def test_pin_errado_de_aluno_cadastrado_nao_e_acesso_nao_autorizado(com_pin):
 
 
 def test_incluir_outra_turma_e_so_cadastrar(com_pin, tmp_path):
-    assert com_pin.login(nome="Nova Aluna Teste", sala="1º A").json["erro"] == "acesso_nao_autorizado"
+    assert com_pin.login(email="nova.aluna@escola.example", turma="1º A").json["erro"] == "acesso_nao_autorizado"
     lista = tmp_path / "outra_turma.csv"
-    lista.write_text("nome,sala\nNova Aluna Teste,1º A\n", encoding="utf-8")
+    lista.write_text("nome,email,turma\nNova Aluna Teste,nova.aluna@escola.example,1º A\n", encoding="utf-8")
     regras.importar_alunos(com_pin.con, com_pin.relogio(), SENHA_ADM, lista)
     com_pin.liberar("1º A")
-    assert com_pin.cadastrar(nome="Nova Aluna Teste", sala="1º A", pin="2468").status_code == 201
-    assert com_pin.login(nome="Nova Aluna Teste", sala="1º A", pin="2468").status_code == 201
+    assert com_pin.cadastrar(email="nova.aluna@escola.example", turma="1º A", pin="2468").status_code == 201
+    assert com_pin.login(email="nova.aluna@escola.example", turma="1º A", pin="2468").status_code == 201
 
 
 # =================================================== 1. login só online

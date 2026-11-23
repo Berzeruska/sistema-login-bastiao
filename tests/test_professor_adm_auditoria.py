@@ -17,21 +17,21 @@ def test_login_professor_errado_e_recusado(cenario):
 
 
 def test_rotas_de_professor_exigem_token(cenario):
-    assert cenario.cliente.post("/api/professor/liberacoes", json={"sala": "2º B"}).status_code == 401
-    r = cenario.cliente.post("/api/professor/liberacoes", json={"sala": "2º B"},
+    assert cenario.cliente.post("/api/professor/liberacoes", json={"turma": "2º B"}).status_code == 401
+    r = cenario.cliente.post("/api/professor/liberacoes", json={"turma": "2º B"},
                              headers={"Authorization": "Bearer falso"})
     assert r.status_code == 401
 
 
 def test_token_de_maquina_nao_serve_como_professor(cenario):
-    r = cenario.prof("POST", "/api/professor/liberacoes", {"sala": "2º B"}, token=cenario.token_nb1)
+    r = cenario.prof("POST", "/api/professor/liberacoes", {"turma": "2º B"}, token=cenario.token_nb1)
     assert r.status_code == 401
 
 
 def test_professor_desativado_perde_o_acesso(cenario):
     token = cenario.token_professor()
     cenario.con.execute("UPDATE professores SET ativo = 0 WHERE usuario = 'prof.maria'")
-    r = cenario.prof("POST", "/api/professor/liberacoes", {"sala": "2º B"}, token=token)
+    r = cenario.prof("POST", "/api/professor/liberacoes", {"turma": "2º B"}, token=token)
     assert r.status_code == 403
     r = cenario.cliente.post("/api/professor/login", json={"usuario": "prof.maria", "senha": SENHA_PROF})
     assert r.status_code == 403
@@ -46,8 +46,8 @@ def test_token_de_professor_expira_em_8_horas(cenario, monkeypatch):
     assert r.json["erro"] == "token_expirado"
 
 
-def test_liberar_sala_inexistente_e_recusado(cenario):
-    r = cenario.prof("POST", "/api/professor/liberacoes", {"sala": "9º Z"})
+def test_liberar_turma_inexistente_e_recusado(cenario):
+    r = cenario.prof("POST", "/api/professor/liberacoes", {"turma": "9º Z"})
     assert r.status_code == 404
 
 
@@ -103,7 +103,7 @@ def test_toda_acao_de_adm_vai_para_auditoria(cenario):
     cenario.cliente.post("/api/adm/desbloqueio-maquina", json={"senha": SENHA_ADM},
                          headers={"Authorization": f"Bearer {cenario.token_nb1}"})
     acoes = [a["acao"] for a in cenario.auditoria() if a["ator_tipo"] == "adm" and a["acao"] != "senha_errada"]
-    assert acoes == ["criar_adm", "criar_professor", "importar_alunos", "registrar_maquina",
+    assert acoes == ["criar_adm", "criar_professor", "criar_turma", "criar_turma", "importar_alunos", "registrar_maquina",
                      "registrar_maquina", "alterar_numero_fisico", "desbloquear_maquina"]
 
 

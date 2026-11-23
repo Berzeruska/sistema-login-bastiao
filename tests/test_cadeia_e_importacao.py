@@ -97,7 +97,8 @@ def test_importa_csv_de_exemplo(con):
 def test_reimportar_so_adiciona_novos_e_preserva_pin(com_pin, tmp_path):
     antes = com_pin.aluno("Bruno Exemplo Lima", "2º B")
     novo = tmp_path / "lista.csv"
-    novo.write_text("nome;sala\nBruno Exemplo Lima;2º B\nJoão Novo Aluno;2º B\n", encoding="utf-8")
+    novo.write_text("nome;email;turma\nBruno Exemplo Lima;bruno.lima@escola.example;2º B\n"
+                    "João Novo Aluno;joao.novo@escola.example;2º B\n", encoding="utf-8")
     r = regras.importar_alunos(com_pin.con, com_pin.relogio(), SENHA_ADM, novo)
     assert (r["adicionados"], r["ja_existiam"]) == (1, 1)
     depois = com_pin.aluno("Bruno Exemplo Lima", "2º B")
@@ -108,11 +109,11 @@ def test_reimportar_so_adiciona_novos_e_preserva_pin(com_pin, tmp_path):
 
 def test_importacao_avisa_possiveis_duplicados_sem_alterar(con, relogio, tmp_path):
     arquivo = tmp_path / "lista.csv"
-    arquivo.write_text("nome,sala\nFábio Simulado Reis,2º B\n", encoding="utf-8")
+    arquivo.write_text("nome,email,turma\nFábio Simulado Reis,fabio.2@escola.example,2º B\n", encoding="utf-8")
     r = regras.importar_alunos(con, relogio(), SENHA_ADM, arquivo)
     nomes = {g["nome"] for g in r["possiveis_duplicados"]}
-    # "Ana Paula Ficticia" está no 2º B e no 3º A (CSV de exemplo);
-    # "Fábio" com acento no 2º B e "Fabio" sem acento no 3º A.
+    # "Ana Paula Ficticia" tem dois e-mails (CSV de exemplo);
+    # "Fábio" com acento e "Fabio" sem acento, com e-mails diferentes.
     assert any("Ana Paula" in n for n in nomes)
     assert any(n.lower().startswith("f") for n in nomes)
     assert con.execute("SELECT COUNT(*) FROM alunos WHERE nome LIKE 'Ana Paula%'").fetchone()[0] == 2
@@ -120,16 +121,17 @@ def test_importacao_avisa_possiveis_duplicados_sem_alterar(con, relogio, tmp_pat
 
 def test_csv_com_linha_incompleta_nao_importa_nada(con, relogio, tmp_path):
     arquivo = tmp_path / "ruim.csv"
-    arquivo.write_text("nome,sala\nAluno Bom,1º A\nSem Sala,\n", encoding="utf-8")
+    arquivo.write_text("nome,email,turma\nAluno Bom,bom@escola.example,1º A\nSem Turma,sem@escola.example,\n", encoding="utf-8")
     with pytest.raises(ErroRegra) as e:
         regras.importar_alunos(con, relogio(), SENHA_ADM, arquivo)
     assert "Linha 3" in e.value.mensagem
-    assert con.execute("SELECT COUNT(*) FROM alunos WHERE sala = '1º A'").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM alunos WHERE email = 'bom@escola.example'").fetchone()[0] == 0
+    assert regras.buscar_turma(con, "1º A") is None  # nem a turma nova foi criada
 
 
 def test_csv_sem_colunas_certas_e_recusado(con, relogio, tmp_path):
     arquivo = tmp_path / "ruim.csv"
-    arquivo.write_text("aluno,turma\nX,Y\n", encoding="utf-8")
+    arquivo.write_text("nome,sala\nX,Y\n", encoding="utf-8")
     with pytest.raises(ErroRegra) as e:
         regras.importar_alunos(con, relogio(), SENHA_ADM, arquivo)
     assert e.value.codigo == "csv_sem_colunas"
@@ -142,9 +144,10 @@ def test_importar_exige_senha_do_adm(con, relogio):
 
 def test_espacos_extras_no_csv_sao_limpos(con, relogio, tmp_path):
     arquivo = tmp_path / "espacos.csv"
-    arquivo.write_text("Nome , Sala\n  Lia   Teste  ,  1º C \n", encoding="utf-8")
+    arquivo.write_text("Nome , E-mail, Turma\n  Lia   Teste  , Lia@Escola.example ,  1º C \n", encoding="utf-8")
     regras.importar_alunos(con, relogio(), SENHA_ADM, arquivo)
-    assert con.execute("SELECT 1 FROM alunos WHERE nome = 'Lia Teste' AND sala = '1º C'").fetchone()
+    assert con.execute(regras.SQL_ALUNO + " WHERE a.nome = 'Lia Teste' AND a.email = 'lia@escola.example' "
+                       "AND t.nome = '1º C'").fetchone()
 
 
 def test_comandos_de_terminal_pedem_senha_do_adm(caminho_banco, monkeypatch, capsys):

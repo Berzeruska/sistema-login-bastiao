@@ -1,13 +1,18 @@
 """Limite de tentativas na rede (rate limiting) das rotas de login.
 
-Com o site na internet, qualquer um alcança a API. As regras de quem erra a
-senha ou o PIN (regras.py) protegem cada CONTA; aqui se limita o VOLUME.
+Com o site na internet, qualquer um alcança a API. O PIN (fraco, 4 dígitos)
+tem a espera de 30 s por aluno, em regras.py. A senha de professor e adm não
+tem bloqueio por conta: senão, qualquer um na internet trancaria a conta alheia
+errando de propósito. A defesa dela é ser forte, mais o que está aqui.
 
 Por que não é tudo por IP: a escola inteira pode sair para a internet por um
 único IP. Um limite por IP no login do aluno deixaria uma turma travar a
 outra. Então:
 - login e PIN do aluno: por máquina (token) e por aluno;
-- por IP, com folga: só o login do painel e os pedidos com token inválido.
+- por IP, com folga: só o login do painel e os pedidos com token inválido;
+- senha errada: espera crescente por IP (no painel) ou por máquina (no
+  desbloqueio pelo notebook: ali o IP é o da escola, e um notebook não pode
+  travar o painel de quem está na mesma rede).
 
 As contagens ficam na memória: zeram quando o servidor reinicia e valem para
 UM processo (o waitress usa um só, com várias threads).
@@ -81,3 +86,42 @@ class Limitador:
                 return max(1, math.ceil((fila[0] - inicio_da_janela).total_seconds()))
             fila.append(agora)
             return 0
+
+
+ERROS_SEM_ESPERA = 10
+ESPERA_MAXIMA_S = 30  # baixa de propósito: o IP pode ser o da escola inteira
+ESQUECE_ERROS_APOS = timedelta(minutes=15)
+
+
+class EsperaCrescente:
+    """Depois de 10 senhas erradas seguidas da mesma origem: 1, 2, 4, 8, 16, 30 s.
+
+    A tentativa é contada ANTES de conferir a senha e desfeita se ela estiver
+    certa: 100 pedidos ao mesmo tempo não passam todos antes do primeiro erro.
+    Nunca bloqueia: passada a espera, a senha certa entra.
+    """
+
+    def __init__(self, maximo_de_chaves: int = MAXIMO_DE_CHAVES):
+        self.maximo_de_chaves = maximo_de_chaves
+        self._erros: dict[str, tuple[int, object]] = {}  # chave -> (erros, hora do último)
+        self._trava = threading.Lock()
+
+    def tentar(self, chave: str, agora) -> int:
+        """0 = pode conferir a senha; senão, quantos segundos esperar."""
+        with self._trava:
+            erros, ultimo = self._erros.pop(chave, (0, agora))
+            if agora - ultimo >= ESQUECE_ERROS_APOS:
+                erros = 0
+            espera = min(ESPERA_MAXIMA_S, 2 ** min(erros - ERROS_SEM_ESPERA, 10)) if erros >= ERROS_SEM_ESPERA else 0
+            falta = math.ceil(espera - (agora - ultimo).total_seconds())
+            if espera and falta > 0:
+                self._erros[chave] = (erros, ultimo)  # recusada: não conta como erro
+                return falta
+            if len(self._erros) >= self.maximo_de_chaves:
+                del self._erros[next(iter(self._erros))]
+            self._erros[chave] = (erros + 1, agora)
+            return 0
+
+    def acertou(self, chave: str) -> None:
+        with self._trava:
+            self._erros.pop(chave, None)

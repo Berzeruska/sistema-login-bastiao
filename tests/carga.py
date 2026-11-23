@@ -30,7 +30,7 @@ SENHA_ADM = "senha-do-adm-carga"
 
 
 def preparar(pasta: Path, notebooks: int, iteracoes_pin: int):
-    """Cria banco, máquinas e alunos (em salas diferentes), já com PIN."""
+    """Cria banco, máquinas e alunos (em turmas diferentes), já com PIN."""
     cfg = configuracao.Configuracao(pepper=b"c" * 32, iteracoes_pin=iteracoes_pin,
                                     chave_secreta="carga", arquivo_ancora=str(pasta / "ancoras.jsonl"),
                                     modo_local=True)
@@ -39,18 +39,18 @@ def preparar(pasta: Path, notebooks: int, iteracoes_pin: int):
     agora = agora_utc()
     regras.criar_adm(con, agora, SENHA_ADM)
     csv = pasta / "alunos.csv"
-    linhas = ["nome,sala"] + [f"Aluno Carga {i:02d},{i % 6 + 1}º {'ABC'[i % 3]}" for i in range(notebooks)]
+    linhas = ["nome,email,turma"] + [f"Aluno Carga {i:02d},aluno{i:02d}@escola.example,{i % 6 + 1}º {'ABC'[i % 3]}" for i in range(notebooks)]
     csv.write_text("\n".join(linhas), encoding="utf-8")
     regras.importar_alunos(con, agora, SENHA_ADM, csv)
 
     alunos, tokens = [], []
     with transacao(con):
         for i in range(notebooks):
-            nome, sala = linhas[i + 1].split(",")
+            _, email, turma = linhas[i + 1].split(",")
             pin = f"{i:04d}"
-            con.execute("UPDATE alunos SET pin_hash = ? WHERE nome = ?",
-                        (seguranca.gerar_hash_pin(pin, cfg.pepper, iteracoes_pin), nome))
-            alunos.append({"nome": nome, "sala": sala, "pin": pin})
+            con.execute("UPDATE alunos SET pin_hash = ? WHERE email = ?",
+                        (seguranca.gerar_hash_pin(pin, cfg.pepper, iteracoes_pin), email))
+            alunos.append({"email": email, "turma": turma, "pin": pin})
             token = seguranca.gerar_token()
             con.execute("INSERT INTO maquinas (nome, token_hash, criado_em) VALUES (?, ?, ?)",
                         (f"NB-CARGA-{i:02d}", seguranca.hash_token(token), para_texto(agora)))

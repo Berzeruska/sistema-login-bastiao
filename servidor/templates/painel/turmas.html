@@ -2,22 +2,31 @@
 {% block titulo %}Turmas e PINs{% endblock %}
 {% block conteudo %}
 <h1>Turmas e PINs</h1>
-<p class="sub">Escolha a sala para liberar o cadastro de PIN, apagar o PIN de um aluno ou zerar a contagem de erros.</p>
+<p class="sub">Escolha a turma para liberar o cadastro de PIN, apagar o PIN de um aluno ou zerar a contagem de erros.</p>
 <div class="lista-salas cartao">
-  {% for s in salas %}
-    <a href="{{ url_for('painel.turmas', sala=s.sala) }}" class="{{ 'ativo' if s.sala_chave == escolhida }}">{{ s.sala }} <small>{{ s.com_pin }}/{{ s.alunos }} com PIN</small></a>
+  {% for t in turmas %}
+    <a href="{{ url_for('painel.turmas', turma=t.id) }}" class="{{ 'ativo' if escolhida and t.id == escolhida.id }}">{{ t.nome }} <small>{{ t.com_pin }}/{{ t.alunos }} com PIN</small></a>
   {% else %}
-    <span class="vazio">Nenhum aluno cadastrado ainda.</span>
+    <span class="vazio">Nenhuma turma cadastrada ainda.</span>
   {% endfor %}
 </div>
 
-{% if escolhida and nome_sala %}
+{% if usuario.tipo == 'adm' %}
+<form class="linha cartao" method="post" action="{{ url_for('painel.criar_turma') }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label>Nova turma <input name="nome" placeholder="ex.: 2º DS" maxlength="40" required size="12"></label>
+  <button type="submit">Criar turma</button>
+  <a class="botao secundario" href="{{ url_for('painel.novo_aluno', turma=escolhida.id if escolhida else None) }}">Cadastrar um aluno</a>
+</form>
+{% endif %}
+
+{% if escolhida %}
 <div class="cartao">
-  <form class="linha" method="post" action="{{ url_for('painel.liberar_sala') }}">
+  <form class="linha" method="post" action="{{ url_for('painel.liberar_turma') }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <input type="hidden" name="sala" value="{{ nome_sala }}">
+    <input type="hidden" name="turma" value="{{ escolhida.id }}">
     <div class="esticar">
-      <h2 class="sem-margem">Sala {{ nome_sala }}</h2>
+      <h2 class="sem-margem">Turma {{ escolhida.nome }}</h2>
       {% if liberada_ate %}<span class="selo bom">Cadastro de PIN liberado até {{ (liberada_ate|hora)[-8:-3] }}</span>
       {% else %}<span class="selo">Cadastro de PIN fechado</span>{% endif %}
     </div>
@@ -26,28 +35,40 @@
 </div>
 <div class="rolagem cartao tabela">
 <table>
-  <thead><tr><th>Aluno</th><th>PIN</th><th>Erros seguidos</th><th></th></tr></thead>
+  <thead><tr><th>Aluno</th><th>E-mail</th><th>PIN</th><th>Erros seguidos</th><th></th></tr></thead>
   <tbody>
   {% for item in alunos %}{% set a = item.a %}
     <tr class="{{ 'alerta' if item.espera }}">
       <td>{{ a.nome }}</td>
+      <td class="mono">{{ a.email }}</td>
       <td>{% if a.pin_hash %}<span class="selo bom">cadastrado</span>{% else %}<span class="selo">sem PIN</span>{% endif %}</td>
       <td>{{ a.tentativas_erradas }}{% if item.espera %} — aguardando {{ item.espera }} s{% endif %}</td>
       <td class="nowrap">
         {% if a.tentativas_erradas %}
         <form class="junto" method="post" action="{{ url_for('painel.zerar_tentativas', aluno_id=a.id) }}">
-          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="sala" value="{{ nome_sala }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="turma" value="{{ escolhida.id }}">
           <button class="pequeno secundario" type="submit">Zerar erros</button>
         </form>
         {% endif %}
         {% if a.pin_hash %}
         <a class="botao pequeno perigo" href="{{ url_for('painel.apagar_pin', aluno_id=a.id) }}">Apagar PIN</a>
         {% endif %}
+        {% if usuario.tipo == 'adm' %}
+        <a class="botao pequeno secundario" href="{{ url_for('painel.editar_aluno', aluno_id=a.id) }}">Editar</a>
+        {% endif %}
       </td>
     </tr>
+  {% else %}
+    <tr><td colspan="5" class="vazio">Nenhum aluno nesta turma.</td></tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
+{% if usuario.tipo == 'adm' and not alunos %}
+<form class="junto" method="post" action="{{ url_for('painel.excluir_turma', turma_id=escolhida.id) }}">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <button class="pequeno perigo" type="submit">Excluir a turma {{ escolhida.nome }} (vazia)</button>
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

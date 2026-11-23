@@ -108,10 +108,10 @@ def test_cookie_de_sessao_protegido(nav):
 
 
 def test_post_sem_csrf_ou_com_csrf_errado_e_recusado(prof, con):
-    assert prof.enviar("/painel/turmas/liberar", {"sala": "2B"}, csrf=False).status_code == 400
-    assert prof.enviar("/painel/turmas/liberar", {"sala": "2B", "csrf": "inventado"}).status_code == 400
+    assert prof.enviar("/painel/turmas/liberar", {"turma": "1"}, csrf=False).status_code == 400
+    assert prof.enviar("/painel/turmas/liberar", {"turma": "1", "csrf": "inventado"}).status_code == 400
     assert auditoria(con, "liberar_cadastro_pin") == []
-    assert prof.enviar("/painel/turmas/liberar", {"sala": "2B"}).status_code == 200
+    assert prof.enviar("/painel/turmas/liberar", {"turma": "1"}).status_code == 200
     assert len(auditoria(con, "liberar_cadastro_pin")) == 1
 
 
@@ -185,7 +185,7 @@ def test_api_json_tambem_exige_a_troca(adm, app):
 def test_troca_de_senha_com_erros(prof):
     prof.abrir("/painel/trocar-senha")
     casos = [({"atual": "errada-99", "nova": "nova-senha-1", "confirmacao": "nova-senha-1"}, "não confere"),
-             ({"atual": SENHA_PROF, "nova": "curta", "confirmacao": "curta"}, "pelo menos 8"),
+             ({"atual": SENHA_PROF, "nova": "curta", "confirmacao": "curta"}, "pelo menos 10"),
              ({"atual": SENHA_PROF, "nova": "nova-senha-1", "confirmacao": "outra-coisa"}, "confirmação"),
              ({"atual": SENHA_PROF, "nova": SENHA_PROF, "confirmacao": SENHA_PROF}, "diferente da atual")]
     for dados, trecho in casos:
@@ -220,21 +220,21 @@ def test_adm_exige_12_caracteres(adm):
 
 # =============================================== 3–4. turmas e PINs
 
-def _com_pin(con, relogio, cfg, nome="Bruno Exemplo Lima", sala="2B", pin="1234"):
+def _com_pin(con, relogio, cfg, email="bruno.lima@escola.example", turma="2B", pin="1234"):
     prof_id = con.execute("SELECT id FROM professores").fetchone()["id"]
-    regras.liberar_cadastro(con, relogio(), prof_id, sala)
-    regras.cadastrar_pin(con, relogio(), cfg, nome, sala, pin, pin)
-    return con.execute("SELECT * FROM alunos WHERE nome = ?", (nome,)).fetchone()
+    regras.liberar_cadastro(con, relogio(), prof_id, turma)
+    regras.cadastrar_pin(con, relogio(), cfg, email, turma, pin, pin)
+    return con.execute("SELECT * FROM alunos WHERE email = ?", (email,)).fetchone()
 
 
 def test_professor_libera_a_sala_por_30_minutos(prof, con, relogio):
-    texto = prof.texto("/painel/turmas?sala=2b")
+    texto = prof.texto("/painel/turmas?turma=1")
     assert "Cadastro de PIN fechado" in texto and "Bruno Exemplo Lima" in texto
-    resposta = prof.enviar("/painel/turmas/liberar", {"sala": "2º B"})
+    resposta = prof.enviar("/painel/turmas/liberar", {"turma": "1"})
     assert "liberado até 08:30" in resposta.get_data(as_text=True)  # 08:00 + 30 min, hora de Brasília
-    assert regras.sala_liberada(con, relogio(), "2b")
+    assert regras.turma_liberada(con, relogio(), "2b")
     relogio.avancar(minutes=30)
-    assert "Cadastro de PIN fechado" in prof.texto("/painel/turmas?sala=2b")
+    assert "Cadastro de PIN fechado" in prof.texto("/painel/turmas?turma=1")
 
 
 def _pin_de(con, aluno_id):
@@ -252,7 +252,7 @@ def test_professor_apaga_o_pin(prof, con, relogio, cfg):
 
 def test_apagar_pin_pede_confirmacao_com_o_nome_do_aluno_sem_senha(adm, con, relogio, cfg):
     aluno = _com_pin(con, relogio, cfg)
-    turma = adm.texto("/painel/turmas?sala=2b")
+    turma = adm.texto("/painel/turmas?turma=1")
     assert f'href="/painel/alunos/{aluno["id"]}/apagar-pin"' in turma  # o botão só leva à pergunta
     pergunta = adm.texto(f"/painel/alunos/{aluno['id']}/apagar-pin")
     assert "Apagar o PIN de Bruno Exemplo Lima, 2º B?" in pergunta
@@ -269,30 +269,30 @@ def test_apagar_pin_pede_confirmacao_com_o_nome_do_aluno_sem_senha(adm, con, rel
 
 def test_apagar_pin_e_um_aluno_por_vez(adm, con, relogio, cfg):
     bruno = _com_pin(con, relogio, cfg)
-    colega = _com_pin(con, relogio, cfg, "Ana Paula Ficticia", "2B", "4321")
+    colega = _com_pin(con, relogio, cfg, "ana.ficticia@escola.example", "2B", "4321")
     adm.abrir(f"/painel/alunos/{bruno['id']}/apagar-pin")
     adm.enviar(f"/painel/alunos/{bruno['id']}/apagar-pin", {"confirmado": "sim"})
     assert _pin_de(con, bruno["id"]) is None
     assert _pin_de(con, colega["id"]) is not None  # a colega da mesma turma continua com PIN
     assert [r["alvo"] for r in auditoria(con, "apagar_pin")] == [f"aluno:{bruno['id']} Bruno Exemplo Lima (2º B)"]
     # não existe rota para apagar a turma inteira
-    assert adm.cliente.post("/painel/turmas/apagar-pins", data={"csrf": adm.csrf, "sala": "2B"}).status_code == 404
+    assert adm.cliente.post("/painel/turmas/apagar-pins", data={"csrf": adm.csrf, "turma": "2B"}).status_code == 404
 
 
 def test_professor_zera_a_contagem_de_erros(prof, con, relogio, cfg, maquina):
     aluno = _com_pin(con, relogio, cfg)
     for _ in range(5):
         with pytest.raises(regras.ErroRegra):
-            regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "0000")
-    assert "aguardando 30 s" in prof.texto("/painel/turmas?sala=2b")
-    prof.enviar(f"/painel/alunos/{aluno['id']}/zerar-tentativas", {"sala": "2º B"})
+            regras.login_aluno(con, relogio(), cfg, maquina, "bruno.lima@escola.example", "2B", "0000")
+    assert "aguardando 30 s" in prof.texto("/painel/turmas?turma=1")
+    prof.enviar(f"/painel/alunos/{aluno['id']}/zerar-tentativas", {"turma": "1"})
     assert con.execute("SELECT tentativas_erradas FROM alunos WHERE id = ?", (aluno["id"],)).fetchone()[0] == 0
-    assert regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "1234")
+    assert regras.login_aluno(con, relogio(), cfg, maquina, "bruno.lima@escola.example", "2B", "1234")
 
 
 def test_adm_tambem_faz_o_que_o_professor_faz(adm, con):
-    adm.abrir("/painel/turmas?sala=2b")
-    adm.enviar("/painel/turmas/liberar", {"sala": "2º B"})
+    adm.abrir("/painel/turmas?turma=1")
+    adm.enviar("/painel/turmas/liberar", {"turma": "1"})
     registro = auditoria(con, "liberar_cadastro_pin")[-1]
     assert (registro["ator_tipo"], registro["ator_id"]) == ("adm", 1)
     assert cadeia.verificar_tudo(con) == []
@@ -315,22 +315,22 @@ def com_sessoes(con, relogio, cfg, caminho_banco):
         regras.registrar_maquina(con, agora, SENHA_ADM, nome)
     m = {r["nome"]: r for r in con.execute("SELECT * FROM maquinas")}
     _com_pin(con, relogio, cfg)
-    _com_pin(con, relogio, cfg, "Fabio Simulado Reis", "3A", "4321")
+    _com_pin(con, relogio, cfg, "fabio.reis@escola.example", "3A", "4321")
 
-    def entrar(quando, maquina, nome, sala, pin, token=None):
-        return regras.login_aluno(con, quando, cfg, m[maquina], nome, sala, pin, token)
+    def entrar(quando, maquina, email, turma, pin, token=None):
+        return regras.login_aluno(con, quando, cfg, m[maquina], email, turma, pin, token)
 
     # dia 18, manhã (08:00 Brasília): normal
-    s1 = entrar(agora, "NB-ESC-01", "Bruno Exemplo Lima", "2B", "1234")
+    s1 = entrar(agora, "NB-ESC-01", "bruno.lima@escola.example", "2B", "1234")
     regras.encerrar_sessao(con, agora + timedelta(minutes=40), m["NB-ESC-01"], s1)
     # dia 18, noite (19:00): PIN compartilhado (mesmo aluno em duas máquinas)
     noite = agora + timedelta(hours=11)
-    entrar(noite, "NB-ESC-01", "Fabio Simulado Reis", "3A", "4321")
-    entrar(noite + timedelta(minutes=5), "NB-ESC-02", "Fabio Simulado Reis", "3A", "4321")
+    entrar(noite, "NB-ESC-01", "fabio.reis@escola.example", "3A", "4321")
+    entrar(noite + timedelta(minutes=5), "NB-ESC-02", "fabio.reis@escola.example", "3A", "4321")
     # dia 17: relógio do notebook 10 min adiantado
     ontem = agora - timedelta(days=1)
     adiantado = (ontem + timedelta(minutes=10)).isoformat()
-    regras.login_aluno(con, ontem, cfg, m["NB-ESC-03"], "Bruno Exemplo Lima", "2B", "1234", TOKEN,
+    regras.login_aluno(con, ontem, cfg, m["NB-ESC-03"], "bruno.lima@escola.example", "2B", "1234", TOKEN,
                        regras.momento_do_evento(ontem, adiantado, adiantado))
     regras.encerrar_sessoes_sem_sinal(con, ontem + timedelta(minutes=10))
     # dia 17: retomada
@@ -342,8 +342,9 @@ def com_sessoes(con, relogio, cfg, caminho_banco):
 
 def test_sessoes_lista_colunas_e_destaca_suspeitas(prof, com_sessoes):
     texto = prof.texto("/painel/sessoes")
-    for coluna in ("Aluno", "Sala", "Máquina", "Entrada", "Saída", "Encerramento"):
+    for coluna in ("Aluno", "Turma", "Máquina", "Entrada", "Saída", "Encerramento"):
         assert f"<th>{coluna}</th>" in texto
+    assert "bruno.lima@escola.example" in texto
     assert "18/11/2026 08:00:00" in texto and "18/11/2026 08:40:00" in texto  # hora de Brasília
     assert "indício de PIN compartilhado" in texto
     assert "provisório" not in texto  # não existe mais login provisório
@@ -364,12 +365,13 @@ def test_filtro_por_turno(prof, com_sessoes):
     assert "19:00:00" in noite and "08:00:00" not in noite
 
 
-def test_filtro_por_sala_maquina_e_aluno(prof, com_sessoes):
-    assert "Fabio" not in prof.texto("/painel/sessoes?sala=2-b") and "Bruno" in prof.texto("/painel/sessoes?sala=2-b")
+def test_filtro_por_turma_maquina_e_aluno(prof, com_sessoes):
+    assert "Fabio" not in prof.texto("/painel/sessoes?turma=2-b") and "Bruno" in prof.texto("/painel/sessoes?turma=2-b")
     maquina = com_sessoes["NB-ESC-02"]["id"]
     texto = prof.texto(f"/painel/sessoes?maquina={maquina}")
     assert "Fabio Simulado Reis" in texto and "Bruno Exemplo Lima" not in texto
     assert "Bruno" not in prof.texto("/painel/sessoes?aluno=fabio")
+    assert "Fabio" not in prof.texto("/painel/sessoes?aluno=bruno.lima@")  # também pelo e-mail
 
 
 def test_filtro_so_suspeitas(prof, com_sessoes):
@@ -379,22 +381,22 @@ def test_filtro_so_suspeitas(prof, com_sessoes):
 
 def test_acesso_nao_autorizado_aparece_como_recusa_e_nao_como_sessao(prof, con, relogio, cfg, maquina):
     with pytest.raises(regras.ErroRegra):
-        regras.login_aluno(con, relogio(), cfg, maquina, "Fulano Inventado", "9Z", "1234", TOKEN)
-    assert "Fulano Inventado" not in prof.texto("/painel/sessoes")
+        regras.login_aluno(con, relogio(), cfg, maquina, "fulano.inventado@escola.example", "9Z", "1234", TOKEN)
+    assert "fulano.inventado@escola.example" not in prof.texto("/painel/sessoes")
     texto = prof.texto("/painel/ocorrencias")
     assert "<title>Ocorrências — Bastião</title>" in texto
     assert texto.count('id="acessos-nao-autorizados"') == 1  # a lista aparece uma vez só, no corpo
     recusas = texto.split('id="acessos-nao-autorizados"')[1]
-    assert "Fulano Inventado" in recusas and "9Z" in recusas and "NB-ESC-01" in recusas
+    assert "fulano.inventado@escola.example" in recusas and "9Z" in recusas and "NB-ESC-01" in recusas
     assert "18/11/2026 08:00:00" in recusas
-    assert "Fulano Inventado" not in texto.split('id="acessos-nao-autorizados"')[0]  # não é BURLA DO LOGIN
+    assert "fulano.inventado@escola.example" not in texto.split('id="acessos-nao-autorizados"')[0]  # não é BURLA DO LOGIN
 
 
 # ======================================================== 12. ocorrências
 
 def test_ocorrencias_com_maquina_horario_e_aluno(prof, con, relogio, cfg, maquina):
     _com_pin(con, relogio, cfg)
-    sessao = regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "1234")
+    sessao = regras.login_aluno(con, relogio(), cfg, maquina, "bruno.lima@escola.example", "2B", "1234")
     for tipo in ("fila_adulterada", "fila_apagada", "cliente_encerrado_a_forca", "uso_sem_sessao",
                  "janela_contornada"):
         regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()),
@@ -422,7 +424,7 @@ INSTRUCAO = "BURLA DO LOGIN — verifique a sala, investigue quem burlou e chequ
 
 def _burlas(con, relogio, cfg, maquina):
     _com_pin(con, relogio, cfg)
-    sessao = regras.login_aluno(con, relogio(), cfg, maquina, "Bruno Exemplo Lima", "2B", "1234")
+    sessao = regras.login_aluno(con, relogio(), cfg, maquina, "bruno.lima@escola.example", "2B", "1234")
     regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "fila_apagada", regras.Momento(relogio()))
     regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "cliente_encerrado_a_forca",
                                            regras.Momento(relogio()), sessao)
@@ -530,7 +532,7 @@ def test_cadastro_de_professor_estilo_pdv(adm, con):
 def test_cadastro_de_professor_com_erro_mantem_o_formulario(adm):
     texto = adm.enviar("/painel/professores", {"nome": "Rita Nova", "usuario": "prof.rita",
                                                "senha": "curta"}).get_data(as_text=True)
-    assert "pelo menos 8" in texto and 'value="Rita Nova"' in texto
+    assert "pelo menos 10" in texto and 'value="Rita Nova"' in texto
 
 
 def test_usuario_adm_e_reservado(adm):
@@ -616,10 +618,13 @@ def _enviar_csv(adm, conteudo: bytes, nome="lista.csv"):
 
 def test_importacao_mostra_previa_e_duplicados_antes_de_gravar(adm, con):
     antes = con.execute("SELECT COUNT(*) FROM alunos").fetchone()[0]
-    texto = _enviar_csv(adm, "nome;sala\nJoão Novo;1º C\nBruno Exemplo Lima;3º A\nBruno Exemplo Lima;2º B\n".encode()) \
+    texto = _enviar_csv(adm, ("nome;email;turma\nJoão Novo;joao@escola.example;1º C\n"
+                             "Bruno Exemplo Lima;bruno.2@escola.example;3º A\n"
+                             "Bruno Exemplo Lima;bruno.lima@escola.example;2º B\n").encode()) \
         .get_data(as_text=True)
     assert "<strong>2</strong> aluno(s) novo(s)" in texto and "<strong>1</strong> já existem" in texto
-    assert "Possíveis duplicados" in texto and "Bruno Exemplo Lima: 2º B, 3º A (novo)" in texto
+    assert "Possíveis duplicados" in texto and "bruno.2@escola.example — 3º A (novo)" in texto
+    assert "Turmas que serão criadas:</strong> 1º C" in texto
     assert con.execute("SELECT COUNT(*) FROM alunos").fetchone()[0] == antes  # nada gravado ainda
 
     adm.csrf = re.search(r'name="csrf" value="([^"]+)"', texto).group(1)
@@ -631,19 +636,19 @@ def test_importacao_mostra_previa_e_duplicados_antes_de_gravar(adm, con):
 
 def test_importacao_cancelada_nao_grava(adm, con):
     antes = con.execute("SELECT COUNT(*) FROM alunos").fetchone()[0]
-    _enviar_csv(adm, b"nome,sala\nJoao Novo,1C\n")
+    _enviar_csv(adm, b"nome,email,turma\nJoao Novo,joao@escola.example,1C\n")
     assert "nada foi gravado" in adm.enviar("/painel/importar/cancelar").get_data(as_text=True)
     assert "Nenhuma importação aguardando" in adm.enviar("/painel/importar/confirmar").get_data(as_text=True)
     assert con.execute("SELECT COUNT(*) FROM alunos").fetchone()[0] == antes
 
 
 def test_importacao_aceita_csv_do_excel(adm, con):
-    texto = _enviar_csv(adm, "nome;sala\nJosé Acentuado;1º C\n".encode("cp1252")).get_data(as_text=True)
+    texto = _enviar_csv(adm, "nome;email;turma\nJosé Acentuado;jose@escola.example;1º C\n".encode("cp1252")).get_data(as_text=True)
     assert "José Acentuado" in texto
 
 
 def test_importacao_com_csv_invalido(adm):
-    assert "colunas" in _enviar_csv(adm, b"aluno,turma\nx,y\n").get_data(as_text=True)
+    assert "colunas" in _enviar_csv(adm, b"nome,sala\nx,y\n").get_data(as_text=True)
 
 
 # ============================================================ 14. semear-demo
@@ -679,12 +684,11 @@ def test_demo_tem_de_tudo_e_cadeia_valida(banco_demo):
     pasta, _ = banco_demo
     con = conectar(pasta / "demo.sqlite3")
     assert cadeia.verificar_tudo(con) == []
-    salas = {r[0] for r in con.execute("SELECT DISTINCT sala FROM alunos")}
-    assert salas == {"1º DS", "2º DS", "3º DS"}  # só as turmas de Desenvolvimento de Sistemas
+    assert {t["nome"] for t in regras.listar_turmas(con)} == {"1º DS", "2º DS", "3º DS"}  # só as turmas de Desenvolvimento de Sistemas
     assert con.execute("SELECT COUNT(*) FROM professores").fetchone()[0] == 4
     assert con.execute("SELECT COUNT(*) FROM maquinas").fetchone()[0] == 10
     assert con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] > 50
-    assert con.execute("SELECT COUNT(*) FROM sessoes WHERE origem = 'provisoria' OR aluno_id IS NULL"
+    assert con.execute("SELECT COUNT(*) FROM sessoes WHERE origem = 'provisoria' OR aluno_id IS NULL OR email IS NULL"
                        ).fetchone()[0] == 0
     assert len(regras.acessos_nao_autorizados(con)) >= 2
     assert con.execute("SELECT COUNT(*) FROM sessoes WHERE revisar_relogio = 1").fetchone()[0]
@@ -710,7 +714,7 @@ def test_painel_no_banco_demo(banco_demo):
     assert "BURLA DO LOGIN — verifique a sala" in texto
     assert "3 caso(s) ainda não verificado(s)" in texto  # 4 casos, 1 já verificado pela prof.ana
     assert "✓ verificado" in nav.abrir("/painel/ocorrencias").get_data(as_text=True)
-    for url in ("/painel/ocorrencias", "/painel/turmas?sala=2DS", "/painel/professores", "/painel/maquinas",
+    for url in ("/painel/ocorrencias", "/painel/turmas?turma=2", "/painel/professores", "/painel/maquinas",
                 "/painel/uso-sem-registro", "/painel/importar"):
         assert nav.abrir(url).status_code == 200, url
     prof = Navegador(app)

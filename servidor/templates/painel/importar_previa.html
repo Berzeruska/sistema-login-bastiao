@@ -5,12 +5,21 @@
 <p class="sub">Nada foi gravado ainda.</p>
 <div class="cartao">
   <p><strong>{{ previa.novos|length }}</strong> aluno(s) novo(s) serão adicionados. <strong>{{ previa.ja_existiam }}</strong> já existem e ficam como estão.</p>
+  {% if previa.turmas_novas %}
+  <div class="msg aviso"><strong>Turmas que serão criadas:</strong> {{ previa.turmas_novas|join(', ') }}. Se for erro de digitação, cancele e corrija o arquivo.</div>
+  {% endif %}
+  {% if previa.turma_diferente %}
+  <div class="msg aviso">
+    <strong>Já cadastrados em outra turma</strong> (a importação não muda; corrija em Turmas e PINs):
+    <ul>{% for a in previa.turma_diferente %}<li>{{ a.nome }} ({{ a.email }}): está em {{ a.turma_atual }}, no arquivo {{ a.turma_arquivo }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
   {% if previa.possiveis_duplicados %}
   <div class="msg aviso">
-    <strong>Possíveis duplicados</strong> (mesmo nome em salas diferentes). A importação não altera nada neles; confira se é a mesma pessoa:
+    <strong>Possíveis duplicados</strong> (mesmo nome com e-mails diferentes). A importação não altera nada neles; confira se é a mesma pessoa:
     <ul>
     {% for grupo in previa.possiveis_duplicados %}
-      <li>{{ grupo.nome }}: {% for a in grupo.alunos %}{{ a.sala }}{% if a.novo %} (novo){% endif %}{{ ', ' if not loop.last }}{% endfor %}</li>
+      <li>{{ grupo.nome }}: {% for a in grupo.alunos %}{{ a.email }} — {{ a.turma }}{% if a.novo %} (novo){% endif %}{{ ', ' if not loop.last }}{% endfor %}</li>
     {% endfor %}
     </ul>
   </div>
@@ -27,8 +36,8 @@
 {% if previa.novos %}
 <h2>Novos</h2>
 <div class="rolagem cartao tabela">
-<table><thead><tr><th>Nome</th><th>Sala</th></tr></thead><tbody>
-{% for a in previa.novos %}<tr><td>{{ a.nome }}</td><td>{{ a.sala }}</td></tr>{% endfor %}
+<table><thead><tr><th>Nome</th><th>E-mail</th><th>Turma</th></tr></thead><tbody>
+{% for a in previa.novos %}<tr><td>{{ a.nome }}</td><td class="mono">{{ a.email }}</td><td>{{ a.turma }}</td></tr>{% endfor %}
 </tbody></table>
 </div>
 {% endif %}

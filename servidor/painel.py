@@ -22,7 +22,7 @@ from flask import (Blueprint, abort, current_app, flash, g, make_response, redir
 
 from . import regras
 from .banco import FUSO_TELA, de_texto, obter_valor, para_tela, para_texto
-from .regras import ADM_AUTENTICADO, ErroRegra, chave_nome, chave_sala
+from .regras import ADM_AUTENTICADO, ErroRegra, chave_nome
 
 painel = Blueprint("painel", __name__, url_prefix="/painel")
 
@@ -61,6 +61,11 @@ def banco():
 def limitar_por_ip(nome: str) -> None:
     from .api import limitar_por_ip as limitar_na_api
     limitar_na_api(nome)
+
+
+def tentativa_de_senha():
+    from .api import tentativa_de_senha as tentativa_na_api
+    return tentativa_na_api()
 
 
 def agora():
@@ -189,17 +194,18 @@ def login():
         flash(erro.mensagem, "erro")
         return render_template("painel/login.html", usuario_digitado=usuario), erro.status
     try:
-        if usuario.casefold() == regras.USUARIO_ADM:
-            regras.autenticar_adm(banco(), agora(), senha)
-            dados = {"tipo": "adm", "v": _versao(regras.hash_senha_adm(banco()))}
-        else:
-            prof = regras.autenticar_professor(banco(), agora(), usuario, senha)
-            dados = {"tipo": "professor", "id": prof["id"], "v": _versao(prof["senha_hash"])}
+        with tentativa_de_senha():
+            if usuario.casefold() == regras.USUARIO_ADM:
+                regras.autenticar_adm(banco(), agora(), senha)
+                dados = {"tipo": "adm", "v": _versao(regras.hash_senha_adm(banco()))}
+            else:
+                prof = regras.autenticar_professor(banco(), agora(), usuario, senha)
+                dados = {"tipo": "professor", "id": prof["id"], "v": _versao(prof["senha_hash"])}
     except ErroRegra as erro:
-        mensagem = erro.mensagem if erro.codigo in ("acesso_bloqueado_temporariamente", "professor_inativo") \
+        mensagem = erro.mensagem if erro.codigo in ("limite_de_pedidos", "professor_inativo") \
             else "Usuário ou senha incorretos."
         flash(mensagem, "erro")
-        return render_template("painel/login.html", usuario_digitado=usuario), 401
+        return render_template("painel/login.html", usuario_digitado=usuario), 429 if erro.status == 429 else 401
     session.clear()  # nova sessão a cada login (evita fixação de sessão)
     session.permanent = True
     session.update(dados)
@@ -219,6 +225,11 @@ def sair():
 def trocar_senha():
     if request.method == "POST":
         atual, nova = request.form.get("atual", ""), request.form.get("nova", "")
+        try:
+            limitar_por_ip("painel_ip")  # aqui também se confere a senha atual
+        except ErroRegra as erro:
+            flash(erro.mensagem, "erro")
+            return redirect(url_for("painel.trocar_senha"))
         if nova != request.form.get("confirmacao", ""):
             flash("A confirmação não bate com a senha nova.", "erro")
         elif g.usuario["tipo"] == "adm":
@@ -283,7 +294,7 @@ def descrever_encerramento(s) -> str:
 @painel.get("/sessoes")
 @exigir_login()
 def sessoes():
-    filtros = {k: request.args.get(k, "").strip() for k in ("data", "turno", "sala", "maquina", "aluno", "suspeitas")}
+    filtros = {k: request.args.get(k, "").strip() for k in ("data", "turno", "turma", "maquina", "aluno", "suspeitas")}
     turnos = current_app.config["BASTIAO"].turnos_validos()
     con = banco()
     hoje = agora().astimezone(FUSO_TELA).date()
@@ -300,7 +311,7 @@ def sessoes():
         ate = para_texto(agora() + timedelta(days=1))
         periodo = "últimos 7 dias"
 
-    sql = """SELECT s.*, a.nome AS aluno_nome, a.sala AS aluno_sala, m.nome AS maquina_nome, m.numero_fisico
+    sql = """SELECT s.*, a.nome AS aluno_nome, m.nome AS maquina_nome, m.numero_fisico
                FROM sessoes s
                LEFT JOIN alunos a ON a.id = s.aluno_id
                JOIN maquinas m ON m.id = s.maquina_id
@@ -312,16 +323,14 @@ def sessoes():
     linhas = con.execute(sql + " ORDER BY s.entrada DESC", parametros).fetchall()
 
     faixa = turnos.get(filtros["turno"])
-    sala_chave, aluno_chave = chave_sala(filtros["sala"]), chave_nome(filtros["aluno"])
+    turma_chave, aluno_chave = regras.chave_turma(filtros["turma"]), chave_nome(filtros["aluno"])
     escolhidas = []
     for s in linhas:
-        nome = s["aluno_nome"] or s["nome_digitado"] or ""
-        sala = s["aluno_sala"] or s["sala_digitada"] or ""
         if faixa and not _no_turno(s["entrada"], faixa):
             continue
-        if sala_chave and chave_sala(sala) != sala_chave:
+        if turma_chave and regras.chave_turma(s["turma"]) != turma_chave:
             continue
-        if aluno_chave and aluno_chave not in chave_nome(nome):
+        if aluno_chave and aluno_chave not in chave_nome(s["aluno_nome"]) and aluno_chave not in (s["email"] or ""):
             continue
         escolhidas.append(s)
 
@@ -340,14 +349,13 @@ def sessoes():
             continue
         resultado.append({
             "s": s, "marcas": marcas, "alerta": any(m["alerta"] for m in marcas),
-            "aluno": s["aluno_nome"] or (f"“{s['nome_digitado']}” (não está na lista)" if s["nome_digitado"] else "—"),
-            "sala": s["aluno_sala"] or s["sala_digitada"] or "—",
+            "aluno": s["aluno_nome"] or "—", "email": s["email"], "turma": s["turma"] or "—",
             "encerramento": descrever_encerramento(s),
         })
     maquinas = con.execute("SELECT id, nome, numero_fisico FROM maquinas ORDER BY nome").fetchall()
     return render_template("painel/sessoes.html", linhas=resultado[:LIMITE_LINHAS], total=len(resultado),
                            limite=LIMITE_LINHAS, filtros=filtros, turnos=turnos, nomes_turno=NOMES_TURNO,
-                           maquinas=maquinas, periodo=periodo)
+                           maquinas=maquinas, periodo=periodo, lista_turmas=regras.listar_turmas(con))
 
 
 # ========================================================== ocorrências
@@ -366,9 +374,10 @@ def ocorrencias():
     ocorrências comuns vêm embaixo, com o filtro por tipo."""
     tipo = request.args.get("tipo", "")
     comuns = {k: v for k, v in ROTULOS_OCORRENCIA.items() if k not in regras.TIPOS_BURLA_DO_LOGIN}
-    sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, a.sala AS aluno_sala
+    sql = f"""SELECT o.*, m.nome AS maquina_nome, m.numero_fisico, a.nome AS aluno_nome, s.turma AS aluno_turma
                FROM ocorrencias o
                JOIN maquinas m ON m.id = o.maquina_id
+               LEFT JOIN sessoes s ON s.id = o.sessao_id
                LEFT JOIN alunos a ON a.id = o.aluno_id
               WHERE o.tipo NOT IN ({",".join("?" * len(regras.TIPOS_BURLA_DO_LOGIN))})"""
     parametros = list(regras.TIPOS_BURLA_DO_LOGIN)
@@ -410,31 +419,37 @@ def uso_sem_registro():
 
 # ============================================================== turmas
 
+def _turma_por_id(texto):
+    if not (texto or "").isdigit():
+        return None
+    return banco().execute("SELECT * FROM turmas WHERE id = ?", (int(texto),)).fetchone()
+
+
 @painel.get("/turmas")
 @exigir_login()
 def turmas():
     con = banco()
-    salas = con.execute("SELECT sala_chave, MIN(sala) AS sala, COUNT(*) AS alunos, "
-                        "SUM(pin_hash IS NOT NULL) AS com_pin FROM alunos GROUP BY sala_chave ORDER BY sala").fetchall()
-    escolhida = chave_sala(request.args.get("sala", ""))
-    alunos, liberada_ate, nome_sala = [], None, None
+    escolhida = _turma_por_id(request.args.get("turma"))
+    alunos, liberada_ate = [], None
     if escolhida:
-        for a in con.execute("SELECT * FROM alunos WHERE sala_chave = ? ORDER BY nome", (escolhida,)):
+        for a in con.execute("SELECT * FROM alunos WHERE turma_id = ? ORDER BY nome", (escolhida["id"],)):
             alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
-        liberada_ate = regras.liberacao_ativa(con, agora(), escolhida)
-        nome_sala = next((s["sala"] for s in salas if s["sala_chave"] == escolhida), None)
-    return render_template("painel/turmas.html", salas=salas, alunos=alunos, escolhida=escolhida,
-                           nome_sala=nome_sala, liberada_ate=liberada_ate)
+        liberada_ate = regras.liberacao_ativa(con, agora(), escolhida["id"])
+    return render_template("painel/turmas.html", turmas=regras.listar_turmas(con), alunos=alunos,
+                           escolhida=escolhida, liberada_ate=liberada_ate)
 
 
 @painel.post("/turmas/liberar")
 @exigir_login()
-def liberar_sala():
-    sala = request.form.get("sala", "")
-    fim, ok = executar(regras.liberar_cadastro, banco(), agora(), ator_id(), sala)
+def liberar_turma():
+    turma = _turma_por_id(request.form.get("turma"))
+    if turma is None:
+        flash("Turma não encontrada.", "erro")
+        return redirect(url_for("painel.turmas"))
+    fim, ok = executar(regras.liberar_cadastro, banco(), agora(), ator_id(), turma["nome"])
     if ok:
-        flash(f"Cadastro de PIN da sala {sala} liberado até {para_tela(para_texto(fim))[-8:-3]}.", "ok")
-    return redirect(url_for("painel.turmas", sala=sala))
+        flash(f"Cadastro de PIN da turma {turma['nome']} liberado até {para_tela(para_texto(fim))[-8:-3]}.", "ok")
+    return redirect(url_for("painel.turmas", turma=turma["id"]))
 
 
 @painel.route("/alunos/<int:aluno_id>/apagar-pin", methods=["GET", "POST"])
@@ -445,15 +460,14 @@ def apagar_pin(aluno_id):
     Sem senha (quem está aqui já entrou no painel). O GET mostra a pergunta;
     o POST só apaga se vier do botão dessa pergunta (campo `confirmado`).
     """
-    aluno = banco().execute("SELECT * FROM alunos WHERE id = ?", (aluno_id,)).fetchone()
-    if aluno is None:
-        flash("Aluno não encontrado.", "erro")
+    aluno, ok = executar(regras._aluno, banco(), aluno_id)
+    if not ok:
         return redirect(url_for("painel.turmas"))
     if request.method == "GET" or request.form.get("confirmado") != "sim":
         return render_template("painel/confirmar_apagar_pin.html", aluno=aluno)
     executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
-             sucesso=f"PIN de {aluno['nome']} apagado. O aluno refaz o cadastro com a sala liberada.")
-    return redirect(url_for("painel.turmas", sala=aluno["sala"]))
+             sucesso=f"PIN de {aluno['nome']} apagado. O aluno refaz o cadastro com a turma liberada.")
+    return redirect(url_for("painel.turmas", turma=aluno["turma_id"]))
 
 
 @painel.post("/alunos/<int:aluno_id>/zerar-tentativas")
@@ -461,7 +475,56 @@ def apagar_pin(aluno_id):
 def zerar_tentativas(aluno_id):
     executar(regras.zerar_tentativas_aluno, banco(), agora(), ator_id(), aluno_id,
              sucesso="Contagem de erros zerada: o aluno pode tentar de novo.")
-    return redirect(url_for("painel.turmas", sala=request.form.get("sala", "")))
+    return redirect(url_for("painel.turmas", turma=request.form.get("turma", "")))
+
+
+# =================================================== turmas e alunos (adm)
+
+@painel.post("/turmas")
+@exigir_login("adm")
+def criar_turma():
+    turma_id, ok = executar(regras.criar_turma, banco(), agora(), ADM_AUTENTICADO, request.form.get("nome"),
+                            sucesso="Turma criada.")
+    return redirect(url_for("painel.turmas", turma=turma_id if ok else None))
+
+
+@painel.post("/turmas/<int:turma_id>/excluir")
+@exigir_login("adm")
+def excluir_turma(turma_id):
+    executar(regras.excluir_turma, banco(), agora(), ADM_AUTENTICADO, turma_id, sucesso="Turma excluída.")
+    return redirect(url_for("painel.turmas"))
+
+
+@painel.route("/alunos/novo", methods=["GET", "POST"])
+@exigir_login("adm")
+def novo_aluno():
+    if request.method == "POST":
+        f = request.form
+        aluno_id, ok = executar(regras.criar_aluno, banco(), agora(), ADM_AUTENTICADO, f.get("nome"), f.get("email"),
+                                f.get("turma"), sucesso="Aluno cadastrado.")
+        if ok:
+            return redirect(url_for("painel.turmas", turma=regras._aluno(banco(), aluno_id)["turma_id"]))
+        dados = f
+    else:
+        turma = _turma_por_id(request.args.get("turma"))
+        dados = {"turma": turma["nome"] if turma else ""}
+    return render_template("painel/aluno.html", dados=dados, aluno=None, turmas=regras.listar_turmas(banco()))
+
+
+@painel.route("/alunos/<int:aluno_id>/editar", methods=["GET", "POST"])
+@exigir_login("adm")
+def editar_aluno(aluno_id):
+    aluno, ok = executar(regras._aluno, banco(), aluno_id)
+    if not ok:
+        return redirect(url_for("painel.turmas"))
+    if request.method == "POST":
+        f = request.form
+        _, ok = executar(regras.alterar_aluno, banco(), agora(), ADM_AUTENTICADO, aluno_id, f.get("nome"),
+                         f.get("email"), f.get("turma"), sucesso="Cadastro atualizado.")
+        if ok:
+            return redirect(url_for("painel.turmas", turma=regras._aluno(banco(), aluno_id)["turma_id"]))
+    return render_template("painel/aluno.html", dados=request.form if request.method == "POST" else aluno,
+                           aluno=aluno, turmas=regras.listar_turmas(banco()))
 
 
 # ======================================================== professores (adm)
@@ -614,6 +677,10 @@ def importar_confirmar():
     if ok:
         flash(f"Importação concluída: {resultado['adicionados']} aluno(s) novo(s); "
               f"{resultado['ja_existiam']} já existiam e ficaram como estavam.", "ok")
+        if resultado["turma_diferente"]:
+            flash("Já cadastrados em outra turma (não mudaram; corrija em Turmas e PINs): " + "; ".join(
+                f"{a['nome']} está em {a['turma_atual']}, no arquivo {a['turma_arquivo']}"
+                for a in resultado["turma_diferente"]), "aviso")
     return redirect(url_for("painel.turmas"))
 
 

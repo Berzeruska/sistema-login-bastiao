@@ -33,6 +33,7 @@ from servidor.banco import conectar
 from servidor.configuracao import Configuracao
 
 SENHA_ADM = "senha-do-adm-123"
+BRUNO = "bruno.lima@escola.example"
 SENHA_PROF = "senha-prof-1"
 INICIO = datetime(2026, 11, 18, 11, 0, 0, tzinfo=timezone.utc)  # 08:00 em Brasília
 CSV_EXEMPLO = Path(__file__).resolve().parent.parent / "dados_exemplo" / "alunos_exemplo.csv"
@@ -108,23 +109,23 @@ class Cenario:
         token = token or self.token_professor()
         return self.cliente.open(url, method=metodo, json=json, headers={"Authorization": f"Bearer {token}"})
 
-    def aluno_id(self, nome, sala):
-        return self.con.execute("SELECT id FROM alunos WHERE nome = ? AND sala = ?", (nome, sala)).fetchone()["id"]
+    def aluno_id(self, nome, turma):
+        return self.aluno(nome, turma)["id"]
 
-    def aluno(self, nome, sala):
-        return self.con.execute("SELECT * FROM alunos WHERE nome = ? AND sala = ?", (nome, sala)).fetchone()
+    def aluno(self, nome, turma):
+        return self.con.execute(regras.SQL_ALUNO + " WHERE a.nome = ? AND t.nome = ?", (nome, turma)).fetchone()
 
-    def liberar(self, sala="2º B"):
-        r = self.prof("POST", "/api/professor/liberacoes", {"sala": sala})
+    def liberar(self, turma="2º B"):
+        r = self.prof("POST", "/api/professor/liberacoes", {"turma": turma})
         assert r.status_code == 201, r.json
         return r
 
-    def cadastrar(self, nome="Bruno Exemplo Lima", sala="2º B", pin="1234", confirmacao=None, token=None):
+    def cadastrar(self, email=BRUNO, turma="2º B", pin="1234", confirmacao=None, token=None):
         return self.nb("POST", "/api/notebook/cadastro-pin",
-                       {"nome": nome, "sala": sala, "pin": pin, "confirmacao": confirmacao or pin}, token)
+                       {"email": email, "turma": turma, "pin": pin, "confirmacao": confirmacao or pin}, token)
 
-    def login(self, nome="Bruno Exemplo Lima", sala="2º B", pin="1234", token=None):
-        return self.nb("POST", "/api/notebook/login", {"nome": nome, "sala": sala, "pin": pin}, token)
+    def login(self, email=BRUNO, turma="2º B", pin="1234", token=None):
+        return self.nb("POST", "/api/notebook/login", {"email": email, "turma": turma, "pin": pin}, token)
 
     def sessao(self, sessao_id):
         return self.con.execute("SELECT * FROM sessoes WHERE id = ?", (sessao_id,)).fetchone()

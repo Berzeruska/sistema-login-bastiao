@@ -72,7 +72,7 @@ def test_erros_somam_entre_maquinas(com_pin):
 def test_professor_zera_a_contagem(com_pin):
     _errar(com_pin, 5)
     aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
-    alunos = com_pin.prof("GET", "/api/professor/alunos?sala=2b").json["alunos"]
+    alunos = com_pin.prof("GET", "/api/professor/alunos?turma=2b").json["alunos"]
     assert next(a for a in alunos if a["id"] == aluno_id)["segundos_de_espera"] == 30
     assert com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/zerar-tentativas").status_code == 200
     assert com_pin.login().status_code == 201
@@ -140,7 +140,7 @@ def test_instalacao_usa_copiar_banco_e_cobre_linux_mint():
 
 def _login_ao_vivo(cenario, token=TOKEN_A, relogio_adiantado_min=0, maquina=None):
     """Login (sempre ao vivo). O notebook manda a hora dele: evento = envio."""
-    corpo = {"nome": "Bruno Exemplo Lima", "sala": "2º B", "pin": "1234", "token_sessao": token,
+    corpo = {"email": "bruno.lima@escola.example", "turma": "2º B", "pin": "1234", "token_sessao": token,
              "hora_evento": hora(cenario, relogio_adiantado_min), "hora_envio": hora(cenario, relogio_adiantado_min)}
     r = cenario.nb("POST", "/api/notebook/login", corpo, token=maquina)
     assert r.status_code == 201, r.json
@@ -157,7 +157,7 @@ def _sinal(cenario, sessao_id, minutos_atras=0, relogio_adiantado_min=0, fila=No
 
 def test_rota_de_login_provisorio_nao_existe_mais(com_pin):
     r = com_pin.nb("POST", "/api/notebook/login-provisorio",
-                   {"nome": "Bruno Exemplo Lima", "sala": "2B", "pin": "1234", "token_sessao": TOKEN_A})
+                   {"email": "bruno.lima@escola.example", "turma": "2B", "pin": "1234", "token_sessao": TOKEN_A})
     assert r.status_code == 404
     assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] == 0
 
@@ -204,7 +204,7 @@ def test_evento_nunca_fica_no_futuro(com_pin):
 # ============================================================ 3b. retomada
 
 def _login_com_token(cenario, token=TOKEN_A, maquina=None):
-    r = cenario.nb("POST", "/api/notebook/login", {"nome": "Bruno Exemplo Lima", "sala": "2B", "pin": "1234",
+    r = cenario.nb("POST", "/api/notebook/login", {"email": "bruno.lima@escola.example", "turma": "2B", "pin": "1234",
                                                    "token_sessao": token}, token=maquina)
     assert r.status_code == 201, r.json
     return r.json["sessao_id"]
@@ -332,23 +332,12 @@ def test_marca_de_suspeita_apagada_a_mao_e_acusada(com_pin):
     assert problemas and "suspeita" in problemas[0]["problema"]
 
 
-# ========================================================= 3d. hash do adm
+# ========================================================= 3d. adm só online
 
-def test_maquina_recebe_hash_do_adm(cenario):
-    r = cenario.nb("GET", "/api/notebook/adm-hash")
-    assert r.status_code == 200
-    assert r.json["senha_hash"].startswith("pbkdf2_sha256$")
-    assert cenario.cliente.get("/api/notebook/adm-hash").status_code == 401  # sem token, nada
-
-
-def test_desbloqueio_offline_vai_para_a_auditoria(cenario):
-    r = cenario.nb("POST", "/api/adm/desbloqueio-maquina-offline",
-                   {"hora_evento": hora(cenario, -7), "hora_envio": hora(cenario)})
-    assert r.status_code == 201
-    registro = cenario.auditoria("desbloquear_maquina_offline")[-1]
-    detalhes = json.loads(registro["detalhes"])
-    assert registro["alvo"] == "maquina:NB-ESC-01"
-    assert detalhes["horario"] == "2026-11-18T10:53:00+00:00"
+def test_hash_do_adm_nunca_sai_do_servidor(cenario):
+    assert cenario.nb("GET", "/api/notebook/adm-hash").status_code == 404
+    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina-offline", {}).status_code == 404
+    assert not hasattr(regras, "desbloqueio_offline_pelo_adm")
 
 
 # ================================================================ fila
@@ -396,7 +385,7 @@ HASH_OFICIAL = "a" * 64
 
 
 def _com_versao(cenario, valor):
-    return cenario.cliente.post("/api/notebook/login", json={"nome": "x", "sala": "y", "pin": "0000"},
+    return cenario.cliente.post("/api/notebook/login", json={"email": "x", "turma": "y", "pin": "0000"},
                                 headers={"Authorization": f"Bearer {cenario.token_nb1}",
                                          **({"X-Versao-Cliente": valor} if valor is not None else {})})
 

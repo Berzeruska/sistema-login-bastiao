@@ -82,6 +82,12 @@ class Armazenamento:
             self._dados["estado"].update(valores)
             self._salvar()
 
+    def apagar_estado(self, chave: str) -> None:
+        with self._trava:
+            if chave in self._dados["estado"]:
+                del self._dados["estado"][chave]
+                self._salvar()
+
     # -------------------------------------------------------------------- fila
 
     def adicionar(self, tipo: str, dados: dict, hora_evento: datetime) -> dict:

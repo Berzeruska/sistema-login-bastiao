@@ -8,17 +8,17 @@ def test_aceite_aluno_da_lista_entra_e_nome_fora_e_recusado(com_pin):
     assert r.status_code == 201
     assert com_pin.sessao(r.json["sessao_id"])["saida"] is None
 
-    r = com_pin.login(nome="Fulano Inexistente")
+    r = com_pin.login(email="fulano.inexistente@escola.example")
     assert r.status_code == 403
     assert r.json["erro"] == "acesso_nao_autorizado"
 
 
 def test_nome_certo_na_sala_errada_e_recusado(com_pin):
-    assert com_pin.login(sala="3º A").json["erro"] == "acesso_nao_autorizado"
+    assert com_pin.login(turma="3º A").json["erro"] == "acesso_nao_autorizado"
 
 
 def test_aluno_sem_pin_nao_entra(cenario):
-    r = cenario.login(nome="Carla Teste Rocha")
+    r = cenario.login(email="carla.rocha@escola.example")
     assert r.status_code == 409
     assert r.json["erro"] == "pin_nao_cadastrado"
 
@@ -103,11 +103,11 @@ def test_maquina_nao_mexe_em_sessao_de_outra(com_pin):
 
 def test_novo_login_na_mesma_maquina_fecha_a_anterior(com_pin):
     primeira = com_pin.login().json["sessao_id"]
-    com_pin.cadastrar(nome="Ana Paula Ficticia", pin="4321")
+    com_pin.cadastrar(email="ana.ficticia@escola.example", pin="4321")
     com_pin.relogio.avancar(minutes=1)
     com_pin.nb("POST", f"/api/notebook/sessoes/{primeira}/sinal")
     com_pin.relogio.avancar(seconds=40)
-    segunda = com_pin.login(nome="Ana Paula Ficticia", pin="4321").json["sessao_id"]
+    segunda = com_pin.login(email="ana.ficticia@escola.example", pin="4321").json["sessao_id"]
 
     s = com_pin.sessao(primeira)
     assert s["tipo_encerramento"] == "sem_aviso"
@@ -134,8 +134,8 @@ def test_novo_login_do_aluno_em_outra_maquina_fecha_a_anterior_e_e_consultavel(c
 
 def test_notebook_sem_token_ou_com_token_falso_e_recusado(com_pin):
     for cabecalhos in ({}, {"Authorization": "Bearer inventado"}, {"Authorization": "inventado"}):
-        r = com_pin.cliente.post("/api/notebook/login", json={"nome": "Bruno Exemplo Lima",
-                                                                "sala": "2º B", "pin": "1234"},
+        r = com_pin.cliente.post("/api/notebook/login", json={"email": "bruno.lima@escola.example",
+                                                                "turma": "2º B", "pin": "1234"},
                                  headers=cabecalhos)
         assert r.status_code == 401
     assert com_pin.con.execute("SELECT COUNT(*) FROM sessoes").fetchone()[0] == 0

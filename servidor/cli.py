@@ -137,11 +137,16 @@ def cmd_importar_alunos(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
     resultado = regras.importar_alunos(con, agora_utc(), senha_adm, args.arquivo)
     print(f"Adicionados: {resultado['adicionados']}. Já existiam (mantidos como estão): {resultado['ja_existiam']}.")
+    if resultado["turmas_criadas"]:
+        print(f"Turmas criadas: {', '.join(resultado['turmas_criadas'])}.")
+    for a in resultado["turma_diferente"]:
+        print(f"AVISO — {a['nome']} ({a['email']}) está em {a['turma_atual']}; no arquivo, {a['turma_arquivo']}. "
+              "Não mudou: corrija no painel.")
     if resultado["possiveis_duplicados"]:
-        print("\nAVISO — possíveis duplicados (mesmo nome em salas diferentes). Nada foi alterado:")
+        print("\nAVISO — possíveis duplicados (mesmo nome com e-mails diferentes). Nada foi alterado:")
         for grupo in resultado["possiveis_duplicados"]:
-            salas = ", ".join(f"{a['sala']} (id {a['id']})" for a in grupo["alunos"])
-            print(f"  - {grupo['nome']}: {salas}")
+            quem = ", ".join(f"{a['email']} ({a['turma']})" for a in grupo["alunos"])
+            print(f"  - {grupo['nome']}: {quem}")
 
 
 def cmd_verificar_cadeia(con, args):
@@ -224,7 +229,7 @@ def cmd_listar_pin_compartilhado(con, args):
         return
     print("Sessões encerradas porque o mesmo aluno entrou em outra máquina (indício de PIN compartilhado):")
     for l in linhas:
-        print(f"  - {l['nome']} ({l['sala']}) em {l['maquina']}: {para_tela(l['entrada'])} até {para_tela(l['saida'])}")
+        print(f"  - {l['nome']} ({l['turma']}) em {l['maquina']}: {para_tela(l['entrada'])} até {para_tela(l['saida'])}")
 
 
 def opcoes_do_waitress(cfg) -> dict:
@@ -315,7 +320,7 @@ def montar_parser() -> argparse.ArgumentParser:
     grupo.add_argument("--limpar", action="store_true", help="deixa o número vazio")
     p.set_defaults(func=cmd_alterar_numero_fisico)
 
-    p = sub.add_parser("importar-alunos", help="importa alunos de um CSV com colunas nome e sala")
+    p = sub.add_parser("importar-alunos", help="importa alunos de um CSV com colunas nome, email e turma")
     p.add_argument("arquivo")
     p.set_defaults(func=cmd_importar_alunos)
 

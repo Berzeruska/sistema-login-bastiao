@@ -54,6 +54,8 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 - **HTTPS obrigatório** — o backend fica exposto à internet, não mais só à rede interna.
 - PIN e senhas: hash com sal e **pepper** (chave fora do banco). A **cadeia de hash** dos registros se mantém.
 - **Limite de tentativas na rede** (rate limiting) nas rotas de login, porque agora qualquer um na internet alcança a API.
+- **Senha de professor e adm: sem bloqueio por erros** (nem por conta, nem por conta + IP); senão, qualquer um na internet trancaria a conta alheia. A defesa é a senha forte (professor: mínimo 10; adm: mínimo 12), o limite por IP e a espera crescente por IP. Toda senha errada vai para a auditoria. O bloqueio por contagem fica só para o PIN, que é fraco (espera de 30 s). (Decidido em 23/11/2026.)
+- **Desbloqueio do adm só online:** nada que sirva para conferir a senha fica no notebook.
 - Cada máquina tem um **token** emitido no cadastro; o site recusa quem não tem.
 - Painel: cookie protegido (CSRF, SameSite, HttpOnly); troca de senha no 1º acesso do professor.
 - Registrar por escrito a autorização da escola/TI para os dados dos alunos (menores) ficarem hospedados.

@@ -8,6 +8,7 @@ nunca congela, nem com o servidor lento.
 import queue
 import threading
 import tkinter as tk
+from tkinter import ttk
 
 from . import nucleo as N
 from .trava import aplicar_trava, configurar_janela, deve_cobrir, deve_reforcar, reforcar_trava
@@ -71,6 +72,19 @@ class App:
         campo.pack(anchor="w", ipady=4)
         return campo
 
+    def _lista_de_turmas(self, pai):
+        """Lista fechada: só dá para escolher, não digitar. Vem do servidor."""
+        self._rotulo(pai, "Turma").pack(anchor="w", pady=(12, 2))
+        lista = ttk.Combobox(pai, font=FONTE, width=20, state="readonly", values=self.nucleo.turmas)
+        lista.pack(anchor="w", ipady=4)
+        return lista
+
+    def _atualizar_turmas(self):
+        for lista in (self.login_turma, self.pa_turma):
+            lista.config(values=self.nucleo.turmas)
+            if lista.get() not in self.nucleo.turmas:
+                lista.set("")
+
     def _botao(self, pai, texto, comando, cor=DESTAQUE, **pack):
         botao = tk.Button(pai, text=texto, command=comando, font=FONTE_BOTAO, bg=cor, fg="#000000",
                           activebackground=cor, relief="flat", padx=18, pady=8)
@@ -88,8 +102,8 @@ class App:
 
     def _montar_login(self):
         q = self._quadro("Identifique-se para usar o notebook", com_aviso=True)
-        self.login_sala = self._campo(q, "Sala (ex.: 2º B)", largura=12)
-        self.login_nome = self._campo(q, "Nome completo")
+        self.login_turma = self._lista_de_turmas(q)
+        self.login_email = self._campo(q, "E-mail escolar")
         self.login_pin = self._campo(q, "PIN (4 dígitos)", oculto=True, largura=8)
         self.login_pin.bind("<Return>", lambda _e: self._entrar())
         linha = tk.Frame(q, bg=FUNDO)
@@ -102,9 +116,9 @@ class App:
 
     def _montar_primeiro_acesso(self):
         q = self._quadro("Primeiro acesso: criar o seu PIN")
-        self._rotulo(q, "Só funciona com o professor presente e a sala liberada.").pack(anchor="w")
-        self.pa_sala = self._campo(q, "Sala", largura=12)
-        self.pa_nome = self._campo(q, "Nome completo")
+        self._rotulo(q, "Só funciona com o professor presente e a turma liberada.").pack(anchor="w")
+        self.pa_turma = self._lista_de_turmas(q)
+        self.pa_email = self._campo(q, "E-mail escolar")
         self.pa_pin = self._campo(q, "Escolha um PIN de 4 dígitos", oculto=True, largura=8)
         self.pa_conf = self._campo(q, "Digite o PIN de novo", oculto=True, largura=8)
         linha = tk.Frame(q, bg=FUNDO)
@@ -124,7 +138,7 @@ class App:
         self._botao(q, "Continuar", self._voltar)
         self.ap_msg = self._rotulo(q, "", cor=ERRO)
         self.ap_msg.pack(anchor="w")
-        # Bem visível: outro aluno da mesma sala pode assumir o notebook.
+        # Bem visível: outro aluno da mesma turma pode assumir o notebook.
         tk.Button(q, text="Outro aluno", command=self._outro_aluno, font=("Segoe UI", 22, "bold"),
                   bg="#ffffff", fg=FUNDO, relief="flat", padx=30, pady=14).pack(anchor="w", pady=(40, 0))
         self._rotulo(q, "Encerra a sessão atual e abre um login novo.").pack(anchor="w")
@@ -150,7 +164,7 @@ class App:
         self.quadros[nome].pack(padx=80, pady=60, anchor="nw")
         for campo in (self.login_pin, self.pa_pin, self.pa_conf, self.ap_pin, self.adm_senha):
             campo.delete(0, "end")
-        primeiro = {"login": self.login_sala, "primeiro": self.pa_sala, "apagada": self.ap_pin,
+        primeiro = {"login": self.login_turma, "primeiro": self.pa_turma, "apagada": self.ap_pin,
                     "adm": self.adm_senha}[nome]
         primeiro.focus_set()
 
@@ -179,6 +193,9 @@ class App:
         if modo == N.AVISO:
             self._mostrar_aviso(mensagem)
             return
+        if modo == N.TURMAS:
+            self._atualizar_turmas()
+            return
         if self._manutencao is not None and modo != N.MANUTENCAO:
             self._manutencao.destroy()
             self._manutencao = None
@@ -195,12 +212,14 @@ class App:
         self._mostrar_aviso(self.nucleo.aviso_atual())
         if modo == N.TELA_APAGADA:
             sessao = self.nucleo.sessao_atual() or {}
-            self.ap_aluno.config(text=f"{sessao.get('nome', '')} — {sessao.get('sala', '')}")
+            self.ap_aluno.config(text=f"{sessao.get('nome', '')} — {sessao.get('turma', '')}")
             self.ap_msg.config(text=mensagem)
             self._mostrar("apagada")
         else:
-            self.login_sala.delete(0, "end")
-            self.login_nome.delete(0, "end")
+            self.login_turma.set("")
+            self.login_email.delete(0, "end")
+            self.pa_turma.set("")
+            self.pa_email.delete(0, "end")
             self.login_msg.config(text=mensagem)
             self._mostrar("login")
 
@@ -235,7 +254,7 @@ class App:
 
     def _entrar(self):
         self.login_msg.config(text="Conferindo…")
-        self._em_segundo_plano(self.nucleo.entrar, self.login_sala.get(), self.login_nome.get(),
+        self._em_segundo_plano(self.nucleo.entrar, self.login_turma.get(), self.login_email.get(),
                                self.login_pin.get(), depois=self._depois_entrar)
 
     def _depois_entrar(self, r: N.Resultado):
@@ -245,7 +264,7 @@ class App:
 
     def _primeiro_acesso(self):
         self.pa_msg.config(text="Criando…")
-        self._em_segundo_plano(self.nucleo.primeiro_acesso, self.pa_sala.get(), self.pa_nome.get(),
+        self._em_segundo_plano(self.nucleo.primeiro_acesso, self.pa_turma.get(), self.pa_email.get(),
                                self.pa_pin.get(), self.pa_conf.get(), depois=self._depois_primeiro)
 
     def _depois_primeiro(self, r: N.Resultado):

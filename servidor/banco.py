@@ -14,7 +14,7 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 5
+VERSAO_ESQUEMA = 6
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -22,33 +22,42 @@ CREATE TABLE IF NOT EXISTS configuracao (
     valor TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS turmas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    -- Nome normalizado (sem acento, maiúsculas, º, ª, hífen e espaço).
+    chave TEXT NOT NULL UNIQUE,
+    criada_em TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS alunos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,
-    sala TEXT NOT NULL,
-    -- Versões normalizadas (sem acento, maiúsculas, espaços; na sala, sem
-    -- º, ª, hífen e espaço). É por elas que o login confere.
-    nome_chave TEXT NOT NULL,
-    sala_chave TEXT NOT NULL,
+    nome_chave TEXT NOT NULL,  -- para busca e aviso de possíveis duplicados
+    -- O e-mail escolar (em minúsculas) é o identificador único do aluno.
+    email TEXT NOT NULL UNIQUE,
+    turma_id INTEGER NOT NULL REFERENCES turmas(id),
     pin_hash TEXT,
     tentativas_erradas INTEGER NOT NULL DEFAULT 0,
     -- Hora do último PIN errado. A partir do 5º erro seguido, a próxima
     -- tentativa só é aceita 30 s depois dele.
     ultimo_erro_em TEXT,
-    criado_em TEXT NOT NULL,
-    UNIQUE (nome_chave, sala_chave)
+    criado_em TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_alunos_turma ON alunos(turma_id);
 
+-- Senha não tem bloqueio por erros (só o limite por IP, em limites.py): com o
+-- painel na internet, o bloqueio deixaria qualquer um trancar a conta alheia.
 CREATE TABLE IF NOT EXISTS professores (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     usuario TEXT NOT NULL UNIQUE,
     nome TEXT NOT NULL,
     senha_hash TEXT NOT NULL,
+    -- 'operador' passa a ser usado na etapa 3 da arquitetura online.
+    papel TEXT NOT NULL DEFAULT 'professor' CHECK (papel IN ('professor', 'operador')),
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
     -- 1 = senha inicial (definida pelo adm): o professor troca antes de usar.
     trocar_senha INTEGER NOT NULL DEFAULT 1 CHECK (trocar_senha IN (0, 1)),
-    erros_seguidos INTEGER NOT NULL DEFAULT 0,
-    bloqueado_ate TEXT,
     criado_em TEXT NOT NULL
 );
 
@@ -56,8 +65,6 @@ CREATE TABLE IF NOT EXISTS professores (
 CREATE TABLE IF NOT EXISTS adm (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     senha_hash TEXT NOT NULL,
-    erros_seguidos INTEGER NOT NULL DEFAULT 0,
-    bloqueado_ate TEXT,
     criado_em TEXT NOT NULL
 );
 
@@ -97,7 +104,7 @@ CREATE TABLE IF NOT EXISTS fila_processados (
 
 CREATE TABLE IF NOT EXISTS liberacoes_cadastro (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sala_chave TEXT NOT NULL,
+    turma_id INTEGER NOT NULL REFERENCES turmas(id),
     -- Quem liberou: um professor (professor_id) ou o adm (ator_tipo = 'adm').
     ator_tipo TEXT NOT NULL DEFAULT 'professor' CHECK (ator_tipo IN ('professor', 'adm')),
     professor_id INTEGER REFERENCES professores(id),
@@ -119,8 +126,10 @@ CREATE TABLE IF NOT EXISTS sessoes (
     -- online desde 20/11/2026); fica aceita só por compatibilidade.
     origem TEXT NOT NULL DEFAULT 'online' CHECK (origem IN ('online', 'provisoria', 'retomada')),
     sessao_anterior_id INTEGER REFERENCES sessoes(id),
-    nome_digitado TEXT,
-    sala_digitada TEXT,
+    -- E-mail e turma do aluno NAQUELE momento (também na cadeia): se ele mudar
+    -- de turma depois, o registro antigo não muda junto.
+    email TEXT,
+    turma TEXT,
     -- Hash do token de sessão (gerado pelo notebook), usado para retomar.
     token_hash TEXT,
     entrada TEXT NOT NULL,
@@ -193,7 +202,7 @@ CREATE TABLE IF NOT EXISTS auditoria (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     horario TEXT NOT NULL,
     -- 'maquina': tentativa de PIN errado vinda de um notebook.
-    ator_tipo TEXT NOT NULL CHECK (ator_tipo IN ('professor', 'adm', 'maquina')),
+    ator_tipo TEXT NOT NULL CHECK (ator_tipo IN ('professor', 'operador', 'adm', 'maquina')),
     ator_id INTEGER,
     acao TEXT NOT NULL,
     alvo TEXT,

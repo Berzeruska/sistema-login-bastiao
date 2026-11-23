@@ -1,0 +1,19 @@
+{% extends "painel/base.html" %}
+{% block titulo %}{{ 'Editar aluno' if aluno else 'Cadastrar aluno' }}{% endblock %}
+{% block conteudo %}
+<h1>{{ 'Editar ' ~ aluno.nome if aluno else 'Cadastrar um aluno' }}</h1>
+<p class="sub">{{ 'O PIN e as sessões já registradas não mudam.' if aluno else 'O e-mail escolar é o identificador do aluno: não se repete.' }}</p>
+<form class="linha cartao" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label>Nome <input name="nome" value="{{ dados.nome or '' }}" required size="28"></label>
+  <label>E-mail escolar <input name="email" type="email" value="{{ dados.email or '' }}" maxlength="254" required size="28"></label>
+  <label>Turma
+    <select name="turma" required>
+      <option value="">Escolha…</option>
+      {% for t in turmas %}<option {{ 'selected' if dados.turma == t.nome }}>{{ t.nome }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Salvar</button>
+  <a class="botao secundario" href="{{ url_for('painel.turmas', turma=aluno.turma_id if aluno else None) }}">Cancelar</a>
+</form>
+{% endblock %}

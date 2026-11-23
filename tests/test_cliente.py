@@ -1,6 +1,6 @@
 """Cliente (módulo 2, ajustado em 20/11/2026): fila cifrada, login só com o
 servidor (sem login provisório), sessão que continua numa queda curta,
-retomada, espera de 30 s, tela apagada, desbloqueio do adm offline,
+retomada, espera de 30 s, tela apagada, desbloqueio do adm só online,
 detecção de adulteração e aviso de BURLA DO LOGIN.
 
 Os testes usam o servidor de verdade (waitress, HTTP real) num banco
@@ -47,8 +47,8 @@ class Ambiente:
         self.token2 = regras.registrar_maquina(self.con, agora, SENHA_ADM, "NB-ESC-02")
         regras.registrar_versao_cliente(self.con, agora, SENHA_ADM, hash_da_versao(), "testes")
         regras.liberar_cadastro(self.con, agora, prof_id, "2B")
-        regras.cadastrar_pin(self.con, agora, cfg_servidor, "Bruno Exemplo Lima", "2B", "1234", "1234")
-        regras.cadastrar_pin(self.con, agora, cfg_servidor, "Ana Paula Ficticia", "2B", "4321", "4321")
+        regras.cadastrar_pin(self.con, agora, cfg_servidor, "bruno.lima@escola.example", "2B", "1234", "1234")
+        regras.cadastrar_pin(self.con, agora, cfg_servidor, "ana.ficticia@escola.example", "2B", "4321", "4321")
 
         app = criar_app(self.caminho, cfg_servidor, relogio=self.relogio)
         self.http = waitress.create_server(app, host="127.0.0.1", port=0, threads=4)
@@ -109,8 +109,8 @@ def amb(tmp_path, cfg):
     ambiente.fechar()
 
 
-def entrar(amb, nome="Bruno Exemplo Lima", sala="2º B", pin="1234"):
-    return amb.nucleo.entrar(sala, nome, pin)
+def entrar(amb, email="bruno.lima@escola.example", turma="2º B", pin="1234"):
+    return amb.nucleo.entrar(turma, email, pin)
 
 
 # =================================================================== fila
@@ -193,15 +193,15 @@ def test_maquina_apresenta_a_versao_oficial(amb):
 
 def test_primeiro_acesso_so_com_rede(amb):
     amb.cair_rede()
-    r = amb.nucleo.primeiro_acesso("2B", "Carla Teste Rocha", "5555", "5555")
+    r = amb.nucleo.primeiro_acesso("2B", "carla.rocha@escola.example", "5555", "5555")
     assert not r.ok and "conexão" in r.mensagem
     amb.voltar_rede()
     amb.relogio.avancar(seconds=11)  # passa a espera entre tentativas de rede
-    r = amb.nucleo.primeiro_acesso("2B", "Carla Teste Rocha", "5555", "5555")
+    r = amb.nucleo.primeiro_acesso("2B", "carla.rocha@escola.example", "5555", "5555")
     assert r.ok and amb.nucleo.modo == N.SESSAO
 
 
-def test_primeiro_acesso_sem_sala_liberada(amb):
+def test_primeiro_acesso_sem_turma_liberada(amb):
     r = amb.nucleo.primeiro_acesso("3A", "Fabio Simulado Reis", "5555", "5555")
     assert not r.ok and "liberado" in r.mensagem
 
@@ -215,7 +215,7 @@ def _itens_da_fila(amb):
 @pytest.mark.parametrize("dados", [
     {},                                              # aluno certo, PIN certo
     {"pin": "9999"},                                 # PIN errado
-    {"nome": "Fulano Inventado", "sala": "9Z"},      # fora da lista
+    {"email": "fulano.inventado@escola.example", "turma": "9Z"},      # fora da lista
 ])
 def test_sem_servidor_o_login_nao_libera(amb, dados):
     amb.cair_rede()
@@ -273,7 +273,7 @@ def test_fila_atrasada_sobe_antes_do_proximo_login(amb):
     amb.nucleo.outro_aluno()                         # encerramento fica na fila
     assert _itens_da_fila(amb) == ["sinal", "encerramento"]
     amb.voltar_rede()
-    assert entrar(amb, nome="Ana Paula Ficticia", pin="4321").ok
+    assert entrar(amb, email="ana.ficticia@escola.example", pin="4321").ok
     primeira, segunda = amb.sessoes()
     assert primeira["tipo_encerramento"] == "normal" and segunda["saida"] is None
 
@@ -293,11 +293,11 @@ def test_reenvio_depois_de_resposta_perdida_nao_duplica(amb):
 
 
 def test_aluno_fora_da_lista_recebe_acesso_nao_autorizado(amb):
-    r = entrar(amb, nome="Fulano Inventado", sala="9Z")
+    r = entrar(amb, email="fulano.inventado@escola.example", turma="9Z")
     assert not r.ok and r.mensagem.startswith("Acesso não autorizado")
     assert amb.nucleo.modo == N.LOGIN and amb.sessoes() == []
     recusa = regras.acessos_nao_autorizados(amb.con)[0]
-    assert (recusa["nome_digitado"], recusa["sala_digitada"], recusa["maquina"]) == ("Fulano Inventado", "9Z",
+    assert (recusa["email_digitado"], recusa["turma_digitada"], recusa["maquina"]) == ("fulano.inventado@escola.example", "9Z",
                                                                                      "NB-ESC-01")
 
 
@@ -311,7 +311,7 @@ def test_espera_informada_pelo_servidor_vale_offline(amb):
 
     amb.cair_rede()
     amb.relogio.avancar(seconds=10)
-    r = entrar(amb, sala="2-b", nome="BRUNO exemplo lima")  # mesmo aluno, digitado diferente
+    r = entrar(amb, turma="2-b", email=" Bruno.Lima@ESCOLA.example ")  # mesmo aluno, digitado diferente
     assert not r.ok and r.segundos_espera == 20
     assert amb.nucleo.modo == N.LOGIN
 
@@ -323,7 +323,7 @@ def test_espera_informada_pelo_servidor_vale_offline(amb):
 def test_espera_de_um_aluno_nao_atinge_outro(amb):
     for _ in range(5):
         entrar(amb, pin="0000")
-    r = entrar(amb, nome="Ana Paula Ficticia", pin="4321")
+    r = entrar(amb, email="ana.ficticia@escola.example", pin="4321")
     assert r.ok
 
 
@@ -356,7 +356,7 @@ def test_outro_aluno_na_tela_apagada(amb):
     amb.nucleo.outro_aluno()
     assert amb.nucleo.modo == N.LOGIN
     assert amb.sessoes()[-1]["tipo_encerramento"] == "normal"
-    assert entrar(amb, nome="Ana Paula Ficticia", pin="4321").ok
+    assert entrar(amb, email="ana.ficticia@escola.example", pin="4321").ok
     assert [s["aluno_id"] for s in amb.sessoes()] == [2, 1]
 
 
@@ -422,7 +422,7 @@ def test_sessao_tomada_por_outra_maquina_volta_ao_login(amb):
     amb.passar_minutos(1)
     # o mesmo aluno entra em outro notebook
     outro = Servidor(amb.url, amb.token2, hash_da_versao())
-    outro.pedir("POST", "/api/notebook/login", {"sala": "2B", "nome": "Bruno Exemplo Lima", "pin": "1234"})
+    outro.pedir("POST", "/api/notebook/login", {"turma": "2B", "email": "bruno.lima@escola.example", "pin": "1234"})
     amb.voltar_rede()
     amb.avancar(seconds=11)
     assert amb.nucleo.modo == N.LOGIN
@@ -442,48 +442,71 @@ def test_desbloqueio_adm_online(amb):
     assert amb.nucleo.modo == N.LOGIN
 
 
-def test_desbloqueio_adm_offline_contra_o_hash_guardado(amb):
-    assert amb.nucleo.arm.estado("adm_hash", "").startswith("pbkdf2_sha256$")  # baixado ao iniciar
+def test_sem_rede_o_adm_nao_desbloqueia(amb):
+    """Desde 23/11/2026: só online."""
+    assert amb.nucleo.desbloquear_adm(SENHA_ADM).ok  # já desbloqueou antes, com rede
+    amb.nucleo.sair_da_manutencao()
     amb.cair_rede()
-    assert not amb.nucleo.desbloquear_adm("errada-xxxxxx").ok
-    r = amb.nucleo.desbloquear_adm(SENHA_ADM)
-    assert r.ok and r.offline and amb.nucleo.modo == N.MANUTENCAO
+    for senha in (SENHA_ADM, "errada-xxxxxx"):
+        r = amb.nucleo.desbloquear_adm(senha)
+        assert not r.ok and r.mensagem == N.ADM_SEM_CONEXAO
+    assert amb.nucleo.modo == N.LOGIN and _itens_da_fila(amb) == []
     amb.voltar_rede()
-    amb.avancar(seconds=11)
-    registro = amb.con.execute("SELECT * FROM auditoria WHERE acao = 'desbloquear_maquina_offline'").fetchone()
-    assert registro and registro["alvo"] == "maquina:NB-ESC-01"
+    assert amb.nucleo.desbloquear_adm(SENHA_ADM).ok  # voltou a rede: tenta na hora, sem espera
 
 
-def test_hash_do_adm_e_atualizado_quando_a_senha_muda(amb):
-    antigo = amb.nucleo.arm.estado("adm_hash")
-    regras.trocar_senha_adm(amb.con, amb.relogio(), SENHA_ADM, "nova-senha-do-adm-99")
+def test_notebook_nao_guarda_nada_da_senha_do_adm(amb):
+    amb.nucleo.desbloquear_adm(SENHA_ADM)
+    amb.passar_minutos(31)
+    guardado = json.dumps(amb.nucleo.arm._dados)
+    assert "pbkdf2" not in guardado and "adm_hash" not in guardado and SENHA_ADM not in guardado
+
+
+def test_hash_do_adm_de_versao_antiga_e_apagado_ao_iniciar(amb):
+    amb.nucleo.arm.gravar_estado(adm_hash="pbkdf2_sha256$600000$aa$bb")
+    novo = amb.novo_nucleo()
+    novo.iniciar()
+    assert novo.arm.estado("adm_hash") is None
+    novo.arm.abrir()  # relê do disco
+    assert "adm_hash" not in json.dumps(novo.arm._dados)
+
+
+# ======================================================= lista de turmas
+
+def test_lista_de_turmas_vem_do_servidor_ao_iniciar(amb):
+    assert amb.nucleo.turmas == ["2º B", "3º A"]
+    assert (N.TURMAS, "") in list(amb.nucleo.eventos.queue)
+
+
+def test_turma_nova_chega_em_ate_30_min_ou_quando_a_rede_volta(amb):
+    regras.criar_turma(amb.con, amb.relogio(), SENHA_ADM, "1º DS")
+    amb.avancar(minutes=29)
+    assert "1º DS" not in amb.nucleo.turmas
+    amb.avancar(minutes=1)
+    assert amb.nucleo.turmas == ["1º DS", "2º B", "3º A"]
+    regras.criar_turma(amb.con, amb.relogio(), SENHA_ADM, "2º DS")
     amb.cair_rede()
     assert not entrar(amb).ok  # uma tentativa sem rede: o cliente percebe que caiu
+    assert amb.nucleo.turmas == ["1º DS", "2º B", "3º A"]  # sem rede, a lista que já veio continua
     amb.voltar_rede()
-    amb.avancar(seconds=11)    # 10 s depois testa de novo, mesmo com a fila vazia: baixa o hash
-    assert amb.nucleo.arm.estado("adm_hash") != antigo
-    amb.nucleo.outro_aluno()
-    amb.cair_rede()
-    amb.relogio.avancar(seconds=11)
-    assert amb.nucleo.desbloquear_adm("nova-senha-do-adm-99").ok
+    amb.avancar(seconds=11)
+    assert "2º DS" in amb.nucleo.turmas
 
 
-def test_hash_do_adm_tambem_e_atualizado_a_cada_30_min(amb):
-    antigo = amb.nucleo.arm.estado("adm_hash")
-    regras.trocar_senha_adm(amb.con, amb.relogio(), SENHA_ADM, "nova-senha-do-adm-99")
-    amb.avancar(minutes=29)
-    assert amb.nucleo.arm.estado("adm_hash") == antigo
-    amb.avancar(minutes=1)
-    assert amb.nucleo.arm.estado("adm_hash") != antigo
+def test_lista_de_turmas_fica_so_na_memoria(amb):
+    assert "3º A" not in json.dumps(amb.nucleo.arm._dados, ensure_ascii=False)
 
 
-def test_sem_hash_guardado_e_sem_rede_nao_desbloqueia(tmp_path, cfg):
-    ambiente = Ambiente(tmp_path, cfg)
-    ambiente.cair_rede()
-    ambiente.nucleo.iniciar()
-    r = ambiente.nucleo.desbloquear_adm(SENHA_ADM)
-    assert not r.ok and "senha do adm" in r.mensagem
-    ambiente.fechar()
+def test_login_sem_turma_ou_sem_email_nem_chega_ao_servidor(amb):
+    for turma, email in (("", "bruno.lima@escola.example"), ("2º B", "  "), (None, None)):
+        assert "turma" in amb.nucleo.entrar(turma, email, "1234").mensagem
+
+
+def test_sessao_mostra_o_nome_e_a_turma_do_cadastro(amb):
+    assert entrar(amb, turma="2b", email="BRUNO.LIMA@escola.example").ok
+    sessao = amb.nucleo.sessao_atual()
+    assert (sessao["nome"], sessao["turma"], sessao["email"]) == ("Bruno Exemplo Lima", "2º B",
+                                                                  "bruno.lima@escola.example")
 
 
 # ======================================================= horário e relógio
@@ -659,7 +682,7 @@ def test_token_revogado_mantem_a_fila_e_nao_libera(amb):
     assert amb.nucleo.token_recusado
     assert "sinal" in _itens_da_fila(amb)  # nada se perde até o TI reemitir o token
     amb.nucleo.outro_aluno()
-    r = entrar(amb, nome="Ana Paula Ficticia", pin="4321")
+    r = entrar(amb, email="ana.ficticia@escola.example", pin="4321")
     assert not r.ok and r.mensagem == N.MAQUINA_RECUSADA and amb.nucleo.modo == N.LOGIN
 
 
@@ -700,7 +723,7 @@ def test_cliente_configurado_abre_a_tela_com_o_nucleo(amb, tmp_path):
 
     def aluno_entra(nucleo):
         nucleo.iniciar()
-        assert nucleo.entrar("2B", "Bruno Exemplo Lima", "1234").ok
+        assert nucleo.entrar("2B", "bruno.lima@escola.example", "1234").ok
 
     tela = InterfaceFalsa(acao=aluno_entra)
     assert main(["--config", str(config), "--dev"], interface=tela) == 0

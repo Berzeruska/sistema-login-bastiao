@@ -27,7 +27,7 @@ PROFESSORES = [  # (usuário, nome, já fez o primeiro acesso?)
     ("prof.carla", "Carla Modelo Dias", True),
     ("prof.davi", "Davi Recém-Chegado", False),
 ]
-SALAS = ["1º DS", "2º DS", "3º DS"]  # só as turmas de Desenvolvimento de Sistemas usam os notebooks
+TURMAS = ["1º DS", "2º DS", "3º DS"]  # só as turmas de Desenvolvimento de Sistemas usam os notebooks
 NOMES = ["Ana", "Bruno", "Carla", "Diego", "Elisa", "Fábio", "Gabriela", "Heitor", "Iara", "João", "Kátia",
          "Lucas", "Marina", "Nicolas", "Olívia", "Pedro", "Rafaela", "Samuel", "Taís", "Vítor"]
 SOBRENOMES = ["Amostra", "Ficção", "Modelo", "Exemplar", "Simulado", "Teste", "Demonstração", "Protótipo"]
@@ -36,6 +36,11 @@ SOBRENOMES = ["Amostra", "Ficção", "Modelo", "Exemplar", "Simulado", "Teste", 
 def _local(dia, hora: str) -> datetime:
     h, m = map(int, hora.split(":"))
     return datetime(dia.year, dia.month, dia.day, h, m, tzinfo=FUSO_TELA).astimezone(timezone.utc)
+
+
+def _email(nome: str) -> str:
+    # ".example" é reservado: nunca é um e-mail de verdade.
+    return ".".join(regras.chave_nome(nome).split()) + "@escola.example"
 
 
 def _token() -> str:
@@ -47,8 +52,8 @@ class _Semeador:
         self.con, self.cfg, self.agora = con, cfg, agora
         self.aleatorio = random.Random(2026)
         self.maquinas = {}
-        self.alunos = []   # (nome, sala)
-        self.pins = {}     # (nome, sala) -> pin
+        self.alunos = []   # (email, turma)
+        self.pins = {}     # (email, turma) -> pin
 
     def maquina(self, nome):
         return self.con.execute("SELECT * FROM maquinas WHERE nome = ?", (nome,)).fetchone()
@@ -64,29 +69,31 @@ class _Semeador:
             if trocou:
                 regras.trocar_senha_professor(con, agora, prof_id, inicial, SENHA_PROFESSOR)
         usados = set()
-        linhas = ["nome,sala"]
-        for sala in SALAS:
+        linhas = ["nome,email,turma"]
+        for turma in TURMAS:
             for _ in range(16):
                 while True:
                     nome = f"{self.aleatorio.choice(NOMES)} {self.aleatorio.choice(SOBRENOMES)}"
                     if nome not in usados:
                         break
                 usados.add(nome)
-                linhas.append(f"{nome},{sala}")
-                self.alunos.append((nome, sala))
-        # Um nome repetido em outra sala, para o aviso de possíveis duplicados.
-        repetido = self.alunos[0][0]
-        linhas.append(f"{repetido},3º DS")
-        self.alunos.append((repetido, "3º DS"))
+                email = _email(nome)
+                linhas.append(f"{nome},{email},{turma}")
+                self.alunos.append((email, turma))
+        # Um nome repetido com outro e-mail, para o aviso de possíveis duplicados.
+        repetido = linhas[1].split(",")[0]
+        email = _email(repetido).replace("@", ".2@")
+        linhas.append(f"{repetido},{email},3º DS")
+        self.alunos.append((email, "3º DS"))
         regras.importar_alunos(con, agora, ADM_AUTENTICADO, texto="\n".join(linhas), nome_arquivo="demo.csv")
 
         prof_ana = con.execute("SELECT id FROM professores WHERE usuario = 'prof.ana'").fetchone()["id"]
-        for sala in SALAS:
-            regras.liberar_cadastro(con, agora, prof_ana, sala)
-        for nome, sala in self.alunos:
+        for turma in TURMAS:
+            regras.liberar_cadastro(con, agora, prof_ana, turma)
+        for email, turma in self.alunos:
             pin = f"{self.aleatorio.randrange(10000):04d}"
-            regras.cadastrar_pin(con, agora, self.cfg, nome, sala, pin, pin)
-            self.pins[(nome, sala)] = pin
+            regras.cadastrar_pin(con, agora, self.cfg, email, turma, pin, pin)
+            self.pins[(email, turma)] = pin
 
         try:
             from cliente.integridade import hash_da_versao
@@ -104,8 +111,8 @@ class _Semeador:
     # ---------------------------------------------------------- sessões
 
     def sessao_normal(self, maquina, aluno, inicio, fim, normal=True):
-        nome, sala = aluno
-        sessao_id = regras.login_aluno(self.con, inicio, self.cfg, self.maquinas[maquina], nome, sala,
+        email, turma = aluno
+        sessao_id = regras.login_aluno(self.con, inicio, self.cfg, self.maquinas[maquina], email, turma,
                                        self.pins[aluno], _token())
         momento = inicio + timedelta(minutes=2)
         while momento < fim:
@@ -124,9 +131,9 @@ class _Semeador:
             inicio, termino = _local(dia, comeco), _local(dia, fim)
             if termino > self.agora:
                 continue
-            sala = SALAS[(dia.toordinal() + indice) % len(SALAS)]
-            turma = [a for a in self.alunos if a[1] == sala][:len(maquinas)]
-            for maquina, aluno in zip(maquinas, turma):
+            turma = TURMAS[(dia.toordinal() + indice) % len(TURMAS)]
+            presentes = [a for a in self.alunos if a[1] == turma][:len(maquinas)]
+            for maquina, aluno in zip(maquinas, presentes):
                 atraso = timedelta(minutes=self.aleatorio.randrange(0, 6))
                 saida = termino - timedelta(minutes=self.aleatorio.randrange(0, 4))
                 forcado = self.aleatorio.random() < 0.06
@@ -147,12 +154,12 @@ class _Semeador:
                                     self.pins[aluno], _token())
         regras.encerrar_sessao(con, t + timedelta(minutes=40), m["NB-ESC-05"], sessao)
 
-        # 2) Sala + nome fora da lista: "acesso não autorizado" (recusa limpa).
+        # 2) E-mail não cadastrado, e e-mail de outra turma: "acesso não autorizado" (recusa limpa).
         t2 = t + timedelta(minutes=45)
-        for maquina, nome, sala in (("NB-ESC-02", "Fulano Inventado", "9º Z"),
-                                    ("NB-ESC-03", "Aluno De Outro Curso", "2º A")):
+        for maquina, email, turma in (("NB-ESC-02", "fulano.inventado@escola.example", "1º DS"),
+                                      ("NB-ESC-03", self.alunos[0][0], "2º DS")):
             try:
-                regras.login_aluno(con, t2, self.cfg, m[maquina], nome, sala, "1234", _token())
+                regras.login_aluno(con, t2, self.cfg, m[maquina], email, turma, "1234", _token())
             except ErroRegra:
                 pass
 

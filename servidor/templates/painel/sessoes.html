@@ -14,7 +14,12 @@
       {% endfor %}
     </select>
   </label>
-  <label>Sala <input name="sala" value="{{ filtros.sala }}" placeholder="ex.: 2º B" size="7"></label>
+  <label>Turma
+    <select name="turma">
+      <option value="">Todas</option>
+      {% for t in lista_turmas %}<option {{ 'selected' if filtros.turma == t.nome }}>{{ t.nome }}</option>{% endfor %}
+    </select>
+  </label>
   <label>Máquina
     <select name="maquina">
       <option value="">Todas</option>
@@ -23,7 +28,7 @@
       {% endfor %}
     </select>
   </label>
-  <label>Aluno <input name="aluno" value="{{ filtros.aluno }}" placeholder="parte do nome"></label>
+  <label>Aluno <input name="aluno" value="{{ filtros.aluno }}" placeholder="nome ou e-mail"></label>
   <label class="marcar"><input type="checkbox" name="suspeitas" value="1" {{ 'checked' if filtros.suspeitas }}> só as que pedem atenção</label>
   <button type="submit">Filtrar</button>
   <a class="botao secundario" href="{{ url_for('painel.sessoes') }}">Limpar</a>
@@ -32,12 +37,12 @@
 <p class="sub">{{ total }} sessão(ões){% if total > limite %}; mostrando as {{ limite }} mais recentes{% endif %}. Linhas em vermelho pedem atenção.</p>
 <div class="rolagem cartao tabela">
 <table>
-  <thead><tr><th>Aluno</th><th>Sala</th><th>Máquina</th><th>Entrada</th><th>Saída</th><th>Encerramento</th><th>Atenção</th></tr></thead>
+  <thead><tr><th>Aluno</th><th>Turma</th><th>Máquina</th><th>Entrada</th><th>Saída</th><th>Encerramento</th><th>Atenção</th></tr></thead>
   <tbody>
   {% for l in linhas %}
     <tr class="{{ 'alerta' if l.alerta }}">
-      <td>{{ l.aluno }}</td>
-      <td class="nowrap">{{ l.sala }}</td>
+      <td>{{ l.aluno }}{% if l.email %}<br><small>{{ l.email }}</small>{% endif %}</td>
+      <td class="nowrap">{{ l.turma }}</td>
       <td class="nowrap">{{ l.s.maquina_nome }}{% if l.s.numero_fisico %} <small>(nº {{ l.s.numero_fisico }})</small>{% endif %}</td>
       <td class="nowrap">{{ l.s.entrada|hora }}</td>
       <td class="nowrap">{{ l.s.saida|hora if l.s.saida else '—' }}</td>

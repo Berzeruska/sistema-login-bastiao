@@ -15,7 +15,7 @@ def test_pin_precisa_ter_exatamente_4_digitos(cenario, pin):
 def test_pin_numerico_nao_inteiro_e_recusado(cenario):
     cenario.liberar()
     r = cenario.nb("POST", "/api/notebook/cadastro-pin",
-                   {"nome": "Bruno Exemplo Lima", "sala": "2º B", "pin": 1234, "confirmacao": 1234})
+                   {"email": "bruno.lima@escola.example", "turma": "2º B", "pin": 1234, "confirmacao": 1234})
     assert r.json["erro"] == "pin_invalido"
 
 
@@ -39,9 +39,9 @@ def test_liberacao_de_outra_sala_nao_vale(cenario):
 def test_liberacao_dura_30_minutos(cenario):
     cenario.liberar()
     cenario.relogio.avancar(minutes=29, seconds=59)
-    assert cenario.cadastrar(nome="Ana Paula Ficticia").status_code == 201
+    assert cenario.cadastrar(email="ana.ficticia@escola.example").status_code == 201
     cenario.relogio.avancar(seconds=1)  # 30 min exatos: acabou
-    assert cenario.cadastrar(nome="Carla Teste Rocha").json["erro"] == "cadastro_nao_liberado"
+    assert cenario.cadastrar(email="carla.rocha@escola.example").json["erro"] == "cadastro_nao_liberado"
 
 
 def test_cadastro_recusado_se_aluno_ja_tem_pin(com_pin):
@@ -60,7 +60,7 @@ def test_confirmacao_diferente_e_recusada(cenario):
 
 def test_cadastro_de_aluno_fora_da_lista_e_recusado(cenario):
     cenario.liberar()
-    r = cenario.cadastrar(nome="Fulano Inexistente")
+    r = cenario.cadastrar(email="fulano.inexistente@escola.example")
     assert r.status_code == 403
     assert r.json["erro"] == "acesso_nao_autorizado"
 
@@ -88,8 +88,8 @@ def test_pin_nunca_fica_em_texto_puro(com_pin):
 
 def test_mesmo_pin_gera_hashes_diferentes(cenario):
     cenario.liberar()
-    cenario.cadastrar(nome="Ana Paula Ficticia", pin="1111")
-    cenario.cadastrar(nome="Carla Teste Rocha", pin="1111")
+    cenario.cadastrar(email="ana.ficticia@escola.example", pin="1111")
+    cenario.cadastrar(email="carla.rocha@escola.example", pin="1111")
     a = cenario.aluno("Ana Paula Ficticia", "2º B")["pin_hash"]
     c = cenario.aluno("Carla Teste Rocha", "2º B")["pin_hash"]
     assert a != c  # o sal é diferente

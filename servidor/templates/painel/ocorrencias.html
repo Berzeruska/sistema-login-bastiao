@@ -14,7 +14,7 @@
         <td class="nowrap">{{ l.o.horario|hora }}</td>
         <td><strong>{{ l.rotulo }}</strong><br><span class="instrucao">{{ instrucao_burla }}</span></td>
         <td class="nowrap">{{ l.o.maquina_nome }}{% if l.o.numero_fisico %} <small>(nº {{ l.o.numero_fisico }})</small>{% endif %}</td>
-        <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_sala }}{% else %}—{% endif %}</td>
+        <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_turma }}{% else %}—{% endif %}</td>
         <td class="mono">{{ l.detalhes }}</td>
         <td class="nowrap">
           {% if l.verificado_por %}
@@ -74,7 +74,7 @@
       <td class="nowrap">{{ l.o.horario|hora }}</td>
       <td>{{ l.rotulo }}</td>
       <td class="nowrap">{{ l.o.maquina_nome }}{% if l.o.numero_fisico %} <small>(nº {{ l.o.numero_fisico }})</small>{% endif %}</td>
-      <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_sala }}{% else %}—{% endif %}</td>
+      <td>{% if l.o.aluno_nome %}{{ l.o.aluno_nome }} — {{ l.o.aluno_turma }}{% else %}—{% endif %}</td>
       <td class="mono">{{ l.detalhes }}</td>
     </tr>
   {% else %}
@@ -85,16 +85,16 @@
 </div>
 
 <h2 id="acessos-nao-autorizados">Acessos não autorizados</h2>
-<p class="sub">Recusas de sala + nome que não estão na lista de alunos cadastrados. Não são sessões suspeitas: o notebook não foi liberado.</p>
+<p class="sub">E-mail não cadastrado, ou que não é da turma escolhida. Não são sessões suspeitas: o notebook não foi liberado.</p>
 <div class="rolagem cartao tabela">
 <table>
-  <thead><tr><th>Hora</th><th>Sala digitada</th><th>Nome digitado</th><th>Máquina</th><th>Onde</th></tr></thead>
+  <thead><tr><th>Hora</th><th>Turma</th><th>E-mail digitado</th><th>Máquina</th><th>Onde</th></tr></thead>
   <tbody>
   {% for r in recusas %}
     <tr>
       <td class="nowrap">{{ (r.horario or r.recebido_em)|hora }}</td>
-      <td>{{ r.sala_digitada or '—' }}</td>
-      <td>{{ r.nome_digitado or '—' }}</td>
+      <td>{{ r.turma_digitada or '—' }}</td>
+      <td>{{ r.email_digitado or '—' }}</td>
       <td class="nowrap">{{ r.maquina or '—' }}{% if r.numero_fisico %} <small>(nº {{ r.numero_fisico }})</small>{% endif %}</td>
       <td>{{ 'primeiro acesso' if r.etapa == 'primeiro_acesso' else 'login' }}</td>
     </tr>
