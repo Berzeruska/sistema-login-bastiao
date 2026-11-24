@@ -1,0 +1,33 @@
+# Implantação do Bastião. Copie para /etc/bastiao/implantacao.conf e preencha:
+# nada daqui fica no código, e este arquivo não leva segredo nenhum.
+# Formato: CHAVE=valor, sem aspas. Linha vazia ou com # é ignorada.
+
+# ---- Endereço (obrigatório)
+DOMINIO=
+# E-mail que a autoridade certificadora avisa se o certificado for vencer (opcional).
+EMAIL_CERTIFICADO=
+# automatico = certificado público (exige o domínio apontando para cá e as portas 80 e 443 abertas).
+# interno = certificado próprio do Caddy, SÓ para teste: navegador e notebooks o recusam.
+CERTIFICADO=automatico
+
+# ---- Servidor
+PORTA=8080
+USUARIO=bastiao
+PASTA_PROGRAMA=/opt/bastiao
+PASTA_DADOS=/var/lib/bastiao
+ARQUIVO_SERVIDOR_JSON=/etc/bastiao/servidor.json
+ARQUIVO_ANCORA=/var/lib/bastiao/ancoras/ancoras.jsonl
+ARQUIVO_CADDY=/etc/caddy/Caddyfile
+
+# ---- Backup diário: dois destinos DIFERENTES, fora deste servidor.
+# Cada um é uma pasta de outro disco já montado (/mnt/copias/banco)
+# ou um endereço de rsync por ssh (usuario@maquina:/pasta).
+# Vazios = o backup automático não é ligado, e o instalador avisa.
+BACKUP_BANCO=
+BACKUP_ANCORA=
+# Hora de Brasília.
+BACKUP_HORA=02:30
+# Chave do ssh, se o destino for remoto (só leitura para o USUARIO).
+BACKUP_CHAVE_SSH=
+# nao = recusa uma pasta no mesmo disco dos dados (ex.: o disco de backup não montou).
+BACKUP_MESMO_DISCO=nao

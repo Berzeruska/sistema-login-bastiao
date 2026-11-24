@@ -1,0 +1,4 @@
+#!/bin/sh
+# Comandos do Bastião como o usuário do serviço. Ex.: sudo @PASTA_PROGRAMA@/bastiao criar-adm
+exec runuser -u @USUARIO@ -- env BASTIAO_BANCO=@BANCO@ BASTIAO_CONFIG=@ARQUIVO_SERVIDOR_JSON@ \
+    PYTHONPATH=@PASTA_PROGRAMA@ PYTHONDONTWRITEBYTECODE=1 @PASTA_PROGRAMA@/.venv/bin/python -P -m servidor "$@"

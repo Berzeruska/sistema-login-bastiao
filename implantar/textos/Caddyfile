@@ -1,0 +1,12 @@
+# Gerado por "implantar" a partir do implantacao.conf. Não edite aqui: a próxima
+# instalação recria este arquivo. Feito para um VPS só do Bastião.
+@GLOBAL@@DOMINIO@ {
+	@TLS@
+	# O Bastião já limita o pedido a 2 MiB; isto barra antes o que for absurdo.
+	request_body {
+		max_size 3MB
+	}
+	# O Caddy redireciona http para https e informa ao Bastião o IP e o https de
+	# verdade, ignorando o que o cliente inventar nos cabeçalhos X-Forwarded-*.
+	reverse_proxy 127.0.0.1:@PORTA@
+}

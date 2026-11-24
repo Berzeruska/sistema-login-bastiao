@@ -1,0 +1,11 @@
+# Gerado por "implantar" a partir do implantacao.conf. Não edite aqui.
+[Unit]
+Description=Backup diario do Sistema Login Bastiao
+
+[Timer]
+OnCalendar=*-*-* @BACKUP_HORA@:00 America/Sao_Paulo
+# Se o servidor estava desligado na hora, faz assim que ligar.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

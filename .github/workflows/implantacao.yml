@@ -1,0 +1,20 @@
+# Instala o Bastião de verdade numa máquina descartável do GitHub (Caddy, serviço,
+# backup, restauração), com domínio e dados fictícios. Só à mão; sem segredos.
+name: implantacao
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  maquina-limpa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y python3-venv caddy rsync openssh-client openssh-server
+      - run: sudo BASTIAO_MAQUINA_DESCARTAVEL=sim python3 implantar/teste/maquina_limpa.py

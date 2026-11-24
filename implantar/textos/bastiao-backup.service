@@ -1,0 +1,28 @@
+# Gerado por "implantar" a partir do implantacao.conf. Não edite aqui.
+[Unit]
+Description=Backup do Sistema Login Bastiao (banco e ancora)
+After=network-online.target
+Wants=network-online.target
+@MONTAGENS@
+[Service]
+Type=oneshot
+User=@USUARIO@
+Group=@USUARIO@
+WorkingDirectory=@PASTA_PROGRAMA@
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=@PASTA_PROGRAMA@/.venv/bin/python -m implantar.backup --conf @CONF@
+UMask=0077
+TimeoutStartSec=1h
+
+ProtectSystem=strict
+ReadWritePaths=@PASTA_DADOS@ @PASTA_ANCORA@@DESTINOS_LOCAIS@
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes

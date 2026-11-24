@@ -1,0 +1,38 @@
+# Gerado por "implantar" a partir do implantacao.conf. Não edite aqui.
+[Unit]
+Description=Sistema Login Bastiao
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USUARIO@
+Group=@USUARIO@
+WorkingDirectory=@PASTA_PROGRAMA@
+Environment=BASTIAO_BANCO=@BANCO@ BASTIAO_CONFIG=@ARQUIVO_SERVIDOR_JSON@ PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Um processo só: o limite de tentativas fica na memória dele.
+ExecStart=@PASTA_PROGRAMA@/.venv/bin/python -m servidor rodar --porta @PORTA@
+Restart=on-failure
+RestartSec=2
+UMask=0077
+
+# Só escreve nos dados; não enxerga pastas pessoais; não ganha privilégio.
+ProtectSystem=strict
+ReadWritePaths=@PASTA_DADOS@
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Só conversa com a própria máquina (o Caddy).
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

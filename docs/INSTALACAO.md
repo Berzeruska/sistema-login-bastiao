@@ -4,7 +4,7 @@ São duas partes: **hospedar o site** (uma vez) e **baixar o `.exe` em cada note
 
 > **Antes de qualquer dado real:** autorização por escrito da escola/TI para hospedar dados de alunos, em boa parte menores, e aviso aos alunos. Até lá, use só a demonstração (seção 9).
 
-**Decidido (23/11/2026):** hospedagem num **VPS da escola/Núcleo** (nunca pessoal), com disco persistente e Caddy; repositório **privado**, com todo segredo fora dele; download do `.exe` pelo painel, com login. **Ainda falta:** o VPS e a primeira geração do `.exe` no GitHub. O que depende disso está marcado com **[etapa 7]**.
+**Decidido (23/11/2026):** hospedagem num **VPS da escola/Núcleo** (nunca pessoal), com disco persistente e Caddy; repositório **privado**, com todo segredo fora dele; download do `.exe` pelo painel, com login. **Ainda falta:** o VPS e o domínio. O que depende disso está marcado com **[etapa 7]**. A instalação da seção 2 foi provada em máquinas descartáveis (Ubuntu 24.04 e Debian 12, em contêiner), com domínio e dados fictícios; **não num VPS real, nem com certificado público**.
 
 ## 1. O que é preciso
 
@@ -20,30 +20,54 @@ Hospedagem que apaga o disco a cada atualização não serve: o banco se perderi
 
 ## 2. Hospedar o site
 
-Para um VPS Ubuntu ou Debian, com Caddy. **[etapa 7]** Ainda não executado num VPS real.
+Para um VPS **só do Bastião**, Ubuntu 24.04 ou Debian 12. Domínio, caminhos, porta e destinos de backup ficam num arquivo só, o `implantacao.conf`; nada disso está no código.
 
-### 2.1 Programa
+### 2.1 Preparar
 
 ```
 sudo apt update
-sudo apt install python3 python3-venv
-sudo adduser --system --group --home /opt/bastiao bastiao
-sudo cp -r <pasta do programa>/. /opt/bastiao/
-sudo chown -R bastiao:bastiao /opt/bastiao
-cd /opt/bastiao
-sudo -u bastiao python3 -m venv .venv
-sudo -u bastiao .venv/bin/pip install -r requirements.txt
+sudo apt install python3-venv caddy
+sudo install -d -m 755 /etc/bastiao
+sudo install -m 644 implantar/implantacao.conf.exemplo /etc/bastiao/implantacao.conf
+sudo nano /etc/bastiao/implantacao.conf
 ```
 
-Daqui em diante, `python` quer dizer `sudo -u bastiao .venv/bin/python`, rodado dentro de `/opt/bastiao`.
+Com backup por ssh, instale também `rsync` e `openssh-client`. **[etapa 7]** O domínio precisa apontar para o VPS, e o firewall deve abrir só 80, 443 e o acesso de administração; **nunca a porta interna** (8080, no padrão).
 
-### 2.2 Configuração (uma vez só)
+| Chave do `implantacao.conf` | Para quê | Padrão |
+| --- | --- | --- |
+| `DOMINIO` | Nome do site, sem `https://`. **Obrigatório** | (vazio) |
+| `EMAIL_CERTIFICADO` | Quem recebe aviso de certificado a vencer | (vazio) |
+| `CERTIFICADO` | `automatico` (público) ou `interno` (só teste) | `automatico` |
+| `PORTA` | Porta interna, só em 127.0.0.1 | `8080` |
+| `USUARIO` | Usuário do sistema que roda o serviço | `bastiao` |
+| `PASTA_PROGRAMA` | Código (trocado a cada atualização) | `/opt/bastiao` |
+| `PASTA_DADOS` | Banco e o `.exe` publicado | `/var/lib/bastiao` |
+| `ARQUIVO_SERVIDOR_JSON` | Segredos; fora da pasta de dados | `/etc/bastiao/servidor.json` |
+| `ARQUIVO_ANCORA` | Âncoras, numa pasta só delas ou dentro dos dados | `/var/lib/bastiao/ancoras/ancoras.jsonl` |
+| `ARQUIVO_CADDY` | Onde escrever o Caddyfile | `/etc/caddy/Caddyfile` |
+| `BACKUP_BANCO`, `BACKUP_ANCORA` | Dois destinos diferentes (seção 4) | (vazio: sem backup) |
+| `BACKUP_HORA` | Hora de Brasília | `02:30` |
+| `BACKUP_CHAVE_SSH` | Chave, para destino remoto | (vazio) |
+| `BACKUP_MESMO_DISCO` | `sim` aceita pasta no mesmo disco dos dados | `nao` |
+
+### 2.2 Instalar
+
+Na pasta do programa:
 
 ```
-python -m servidor instalar
+python3 -m implantar conferir --conf /etc/bastiao/implantacao.conf
+python3 -m implantar gerar --conf /etc/bastiao/implantacao.conf --saida /tmp/ver
+sudo python3 -m implantar instalar --conf /etc/bastiao/implantacao.conf --substituir-caddyfile
 ```
 
-Cria o `config/servidor.json`, com o **pepper dos PINs** e a chave dos logins, e calibra o PIN para esta máquina. Não sobrescreve um arquivo existente, porque isso invalidaria todos os PINs. **Faça já a cópia dele (seção 4).**
+`gerar` só escreve os arquivos numa pasta, para o TI ler antes. `instalar` cria o usuário e as pastas, gera o `servidor.json` (uma vez só), escreve o Caddyfile e os serviços, liga tudo e confere se responde. O `--substituir-caddyfile` é só para a primeira vez: o Caddyfile anterior fica guardado ao lado. Se o `implantacao.conf` mudar, rode `instalar` de novo.
+
+O serviço roda sem privilégio: não altera o próprio código nem o `servidor.json`, só escreve nos dados e só conversa com a própria máquina.
+
+**Daqui em diante, `python -m servidor` quer dizer `sudo /opt/bastiao/bastiao`**, que roda como o usuário do serviço e já sabe os caminhos (ex.: `sudo /opt/bastiao/bastiao criar-adm`). No desenvolvimento, sem instalar, é `python -m servidor` mesmo, com `config/servidor.json` (criado por `python -m servidor instalar`).
+
+O `servidor.json` tem o **pepper dos PINs** e a chave dos logins, e calibra o PIN para esta máquina. Nunca é sobrescrito, porque isso invalidaria todos os PINs. **Faça já a cópia dele (seção 4).**
 
 | Campo do `servidor.json` | Para quê | Padrão |
 | --- | --- | --- |
@@ -56,21 +80,13 @@ Cria o `config/servidor.json`, com o **pepper dos PINs** e a chave dos logins, e
 | `turnos` | Turnos do filtro de sessões | manhã, tarde e noite |
 | `arquivo_ancora` | Onde gravar as âncoras (caminho absoluto) | `ancoras/ancoras.jsonl` |
 
-Depois de mudar o arquivo, reinicie o serviço.
+Depois de mudar o arquivo: `sudo systemctl restart bastiao`.
 
 ### 2.3 HTTPS
 
-O Bastião escuta **só em `127.0.0.1:8080`** e recusa todo pedido que não tenha chegado por HTTPS. Quem cuida do certificado é um proxy na frente dele.
+O Bastião escuta **só em 127.0.0.1** e recusa todo pedido que não tenha chegado por HTTPS. O **Caddy** fica na frente: obtém e renova o certificado sozinho (modelo em `implantar/textos/Caddyfile`).
 
-**Caddy** (obtém e renova o certificado sozinho), em `/etc/caddy/Caddyfile`:
-
-```
-bastiao.exemplo {
-    reverse_proxy 127.0.0.1:8080
-}
-```
-
-**nginx:** dentro do `server` com o certificado:
+Se o TI preferir **nginx**, o instalador não o configura; dentro do `server` com o certificado:
 
 ```
 location / {
@@ -81,35 +97,13 @@ location / {
 }
 ```
 
-Use `$remote_addr`, e não `$proxy_add_x_forwarded_for`. No firewall, abra só 80, 443 e o acesso de administração; **nunca a 8080**.
+Use `$remote_addr`, e não `$proxy_add_x_forwarded_for`.
 
-### 2.4 Serviço
+### 2.4 Conferir
 
-`/etc/systemd/system/bastiao.service`:
+`https://<domínio>/painel/` abre o login; no próprio servidor, `curl http://127.0.0.1:8080/painel/login` responde "https_obrigatorio". O estado e o registro: `systemctl status bastiao` e `journalctl -u bastiao`.
 
-```
-[Unit]
-Description=Sistema Login Bastiao
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=bastiao
-WorkingDirectory=/opt/bastiao
-ExecStart=/opt/bastiao/.venv/bin/python -m servidor rodar
-UMask=0077
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```
-sudo systemctl daemon-reload
-sudo systemctl enable --now bastiao
-```
-
-Confira: `https://bastiao.exemplo/painel/` abre o login; `http://127.0.0.1:8080/painel/`, direto no servidor, responde "https_obrigatorio".
+**Ensaio numa máquina descartável** (instala, usa, faz backup, restaura): `implantar/teste/no_docker.sh`, ou o workflow *implantacao* no GitHub, à mão. Nunca rode o ensaio no VPS.
 
 ## 3. Cadastros
 
@@ -128,40 +122,44 @@ Os mesmos cadastros por comando: `python -m servidor criar-professor` (com `--pa
 
 ## 4. Backup
 
-### 4.1 O `config/servidor.json`, separado do banco
+### 4.1 O `servidor.json`, separado do banco
 
 - **Se ele se perder, nenhum PIN confere** e todos refazem o cadastro.
 - **Se vazar junto com o banco,** quem tiver os dois consegue testar os PINs.
 
-Copie-o para **dois lugares fora do servidor**, nunca no mesmo destino do backup do banco. Só muda quando você o edita.
+Copie-o **à mão** para **dois lugares fora do servidor**, nunca no mesmo destino do backup do banco. Só muda quando você o edita. O backup automático não o leva, de propósito.
 
 ### 4.2 Banco e âncora, todo dia
 
+Preencha `BACKUP_BANCO` e `BACKUP_ANCORA` e rode `instalar` de novo. Cada destino é:
+
+- **uma pasta de outro disco, já montado** (o usuário do serviço precisa poder escrever nela); ou
+- **`usuario@maquina:/pasta`**, por rsync sobre ssh. A chave (`BACKUP_CHAVE_SSH`) precisa ser do usuário do serviço, e a máquina de destino precisa estar no `.ssh/known_hosts` dentro de `PASTA_DADOS`. Servidor desconhecido é recusado.
+
+O destino do banco guarda **dados de alunos**: tem de ser protegido e autorizado pela escola. O programa não cifra a cópia.
+
 ```
-#!/bin/sh
-# /opt/bastiao/backup_diario.sh
-set -e
-cd /opt/bastiao
-PY=/opt/bastiao/.venv/bin/python
-$PY -m servidor gravar-ancora
-$PY -m servidor copiar-banco --destino /mnt/backup/bastiao/banco/
+sudo systemctl start bastiao-backup
+journalctl -u bastiao-backup -n 10
+systemctl list-timers bastiao-backup.timer
 ```
 
-Agende no cron da conta `bastiao`. Depois, leve para **fora do servidor**: a cópia do banco, para um destino protegido (são dados de alunos); e o `ancoras/ancoras.jsonl`, para **outro** destino.
+- A cada dia: grava a âncora, copia o banco com o site no ar (o mesmo que `python -m servidor copiar-banco`), confere a cadeia **na cópia**, envia e confere o que chegou.
+- **Nunca sobrescreve nem apaga** uma cópia. **Guarde-as por mais de 1 mês** (a retenção mínima); apagar as antigas é decisão da escola. Acompanhe o espaço do destino.
+- Disco de backup que não montou: o backup **falha**, em vez de gravar no disco errado.
+- Cadeia quebrada: a cópia é feita (é a prova), a âncora não, e o backup termina com erro.
+- **Ninguém é avisado de uma falha por e-mail:** olhe o registro toda semana.
+- A âncora anota o último hash de cada cadeia, e vai datada para um destino separado. Sem ela, quem tivesse acesso total ao banco poderia reescrever o fim da cadeia. Para gravar uma na hora: `python -m servidor gravar-ancora`.
 
-- `copiar-banco` é seguro com o site no ar e nunca sobrescreve uma cópia anterior.
-- **Guarde as cópias por mais de 1 mês** (a retenção mínima). Nenhum comando do Bastião apaga registro; apagar cópias antigas é decisão da escola.
-- A âncora anota o último hash de cada cadeia. Sem ela, quem tivesse acesso total ao banco poderia reescrever o fim da cadeia.
-
-## 5. Conferir e restaurar
+## 5. Conferir, restaurar e atualizar
 
 ```
 python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl
 ```
 
-**Restaurar:** reinstale o programa, **não** rode o `instalar`; devolva o `config/servidor.json`, ponha a cópia do banco em `dados/bastiao.sqlite3` (dono `bastiao`) e rode o `verificar-cadeia`.
+**Restaurar numa máquina nova:** siga a seção 2 até antes do `instalar`. Devolva o `servidor.json` ao lugar dele, crie as pastas, ponha a cópia do banco em `PASTA_DADOS`, com o nome `bastiao.sqlite3`, e a da âncora em `ARQUIVO_ANCORA` (tudo do usuário do serviço; se ele não existir: `sudo useradd --system --user-group --shell /usr/sbin/nologin bastiao`). Rode `instalar` e depois o `verificar-cadeia`. Com banco e sem o `servidor.json`, o instalador se recusa a gerar outro.
 
-**Atualizar:** faça o backup, pare o serviço, troque o programa (preservando `config/`, `dados/` e `ancoras/`) e ligue. Um banco de outra versão de esquema é recusado, e não alterado.
+**Atualizar:** faça o backup, baixe a versão nova numa pasta à parte e rode `instalar` de lá. Ele troca só o código; o site fica fora do ar por alguns segundos. Um banco de outra versão de esquema é recusado, e não alterado.
 
 ## 6. Antes do piloto: liberar o `.exe` no antivírus e no SmartScreen
 
@@ -183,10 +181,10 @@ Assinar o `.exe` com um certificado de código resolveria a maior parte disto; �
 
 ### 6.1 Gerar e publicar o `.exe` (quem cuida do servidor)
 
-O `.exe` é gerado e testado num Windows do **GitHub Actions** (`.github/workflows/exe.yml`), a cada envio ao repositório. **[etapa 7]** Só funciona depois do primeiro push.
+O `.exe` é gerado e testado num Windows do **GitHub Actions** (`.github/workflows/exe.yml`), a cada envio ao repositório.
 
 1. No GitHub: *Actions → exe → a execução → Artifacts → Bastiao*. Baixe e descompacte; o `Bastiao.exe.sha256` vem junto.
-2. Copie o `.exe` para o VPS e publique:
+2. **[etapa 7]** Copie o `.exe` para o VPS, num lugar que o usuário do serviço possa ler (ex.: `/srv`), e publique:
 
    ```
    python -m servidor publicar-cliente /caminho/Bastiao.exe --versao 1.0.0
