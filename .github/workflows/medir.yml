@@ -1,4 +1,4 @@
-# Mede a reabertura da trava nos dois formatos do PyInstaller. Só à mão
+# Mede a reabertura da trava num Windows de verdade. Só à mão
 # (Actions → medir → Run workflow); não entrega nada e não usa segredos.
 name: medir
 
@@ -21,13 +21,8 @@ jobs:
           python-version: "3.12"
           architecture: x64
       - run: pip install -r empacotar/requirements.txt
-      - name: Arquivo único (o que vai aos notebooks)
-        run: pyinstaller --noconfirm --clean --workpath build/unico empacotar/Bastiao.spec
-      - name: Pasta (só para comparar)
-        run: pyinstaller --noconfirm --clean --workpath build/pasta empacotar/Bastiao.spec
-        env:
-          BASTIAO_FORMATO: pasta
+      - run: pyinstaller --noconfirm --clean empacotar/Bastiao.spec
       - name: Medir
-        run: python empacotar/medir_reabertura.py dist/Bastiao.exe dist/Bastiao/Bastiao.exe
+        run: python empacotar/medir_reabertura.py dist/Bastiao/Bastiao.exe
         env:
           PYTHONUTF8: "1"

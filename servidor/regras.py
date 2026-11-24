@@ -1071,51 +1071,57 @@ def registrar_versao_cliente(con, agora, senha_adm, hash_versao: str, descricao:
                             {"hash": hash_versao, "descricao": descricao})
 
 
-TAMANHO_DO_EXE = (1_000_000, 100_000_000)
-NOME_DO_EXE = "Bastiao.exe"
+NOME_DO_PACOTE = "Bastiao.zip"
 
 
-def _pasta_do_exe(banco: str | Path) -> Path:
+def _pasta_do_pacote(banco: str | Path) -> Path:
     return Path(banco).resolve().parent / "cliente"
 
 
-def publicar_cliente(con, agora, senha_adm, banco, arquivo, versao: str) -> str:
-    """Põe um .exe para download no painel e registra o hash dele como oficial.
-    Devolve o SHA-256. As versões anteriores continuam reconhecidas."""
+def publicar_cliente(con, agora, senha_adm, banco, arquivo, versao: str) -> dict:
+    """Põe o .zip do programa para download no painel e registra como oficial o hash
+    da pasta que sai dele. Devolve o que foi publicado. As versões anteriores
+    continuam reconhecidas."""
+    from . import pacote
     exigir_adm(con, agora, senha_adm, "publicar_cliente")
     versao = _limpar(versao)
     if not re.fullmatch(r"[0-9A-Za-z.-]{1,30}", versao):
         raise ErroRegra("versao_invalida", "Informe a versão, ex.: 1.0.0")
     try:
-        conteudo = Path(arquivo).read_bytes()
+        with Path(arquivo).open("rb") as aberto:
+            conteudo = aberto.read(pacote.MAXIMO_ZIP + 1)
     except OSError as erro:
         raise ErroRegra("arquivo_ilegivel", f"Não consegui ler {arquivo}: {erro}") from erro
-    if not conteudo.startswith(b"MZ") or not TAMANHO_DO_EXE[0] <= len(conteudo) <= TAMANHO_DO_EXE[1]:
-        raise ErroRegra("nao_e_exe", f"{arquivo} não parece um programa do Windows.")
-    sha256 = hashlib.sha256(conteudo).hexdigest()
-    pasta = _pasta_do_exe(banco)
+    try:
+        conferido = pacote.conferir(conteudo)
+    except pacote.ErroPacote as erro:
+        raise ErroRegra("pacote_invalido", f"{arquivo} não é o pacote do Bastião: {erro}.") from erro
+    pasta = _pasta_do_pacote(banco)
     pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temporario = pasta / (NOME_DO_EXE + ".tmp")
+    temporario = pasta / (NOME_DO_PACOTE + ".tmp")
     temporario.write_bytes(conteudo)
-    temporario.replace(pasta / NOME_DO_EXE)  # quem está baixando recebe um ou outro, nunca a metade
-    registrar_versao_cliente(con, agora, ADM_AUTENTICADO, sha256, f"v{versao}")
-    gravar_valor(con, "cliente_publicado", json.dumps(
-        {"versao": versao, "sha256": sha256, "tamanho": len(conteudo), "publicado_em": para_texto(agora)}))
+    temporario.replace(pasta / NOME_DO_PACOTE)  # quem está baixando recebe um ou outro, nunca a metade
+    registrar_versao_cliente(con, agora, ADM_AUTENTICADO, conferido.versao_hash, f"v{versao}")
+    publicado = {"versao": versao, **vars(conferido), "publicado_em": para_texto(agora)}
+    gravar_valor(con, "cliente_publicado", json.dumps(publicado))
     with transacao(con):
-        registrar_auditoria(con, agora, "adm", 1, "publicar_cliente", f"versao:{versao}", {"sha256": sha256})
-    return sha256
+        registrar_auditoria(con, agora, "adm", 1, "publicar_cliente", f"versao:{versao}", {
+            "sha256": conferido.sha256, "exe_sha256": conferido.exe_sha256, "versao_hash": conferido.versao_hash})
+    return publicado
 
 
 def cliente_publicado(con) -> dict | None:
     valor = obter_valor(con, "cliente_publicado")
-    return json.loads(valor) if valor else None
+    publicado = json.loads(valor) if valor else None
+    # O formato antigo (um .exe só) não tem o hash da pasta: precisa publicar o .zip.
+    return publicado if publicado and "versao_hash" in publicado else None
 
 
 def ler_cliente_publicado(con, banco) -> bytes:
-    """O .exe, só se for exatamente o publicado (arquivo trocado no disco é recusado)."""
+    """O .zip, só se for exatamente o publicado (arquivo trocado no disco é recusado)."""
     publicado = cliente_publicado(con)
     try:
-        conteudo = (_pasta_do_exe(banco) / NOME_DO_EXE).read_bytes() if publicado else b""
+        conteudo = (_pasta_do_pacote(banco) / NOME_DO_PACOTE).read_bytes() if publicado else b""
     except OSError:
         conteudo = b""
     if not publicado or hashlib.sha256(conteudo).hexdigest() != publicado["sha256"]:

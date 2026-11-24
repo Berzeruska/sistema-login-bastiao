@@ -71,7 +71,13 @@ kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CreateMutexW.restype = wintypes.HANDLE
 kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
 
+kernel32.CreateFileW.restype = wintypes.HANDLE
+kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                 wintypes.DWORD, wintypes.HANDLE]
+
 ERROR_ALREADY_EXISTS = 183
+GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING = 0x80000000, 1, 3
+INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION = 0x00100000, 0x1000
 WAIT_TIMEOUT = 0x102
 
@@ -116,6 +122,7 @@ class ProcessoAdotado:
 class PlataformaWindows(Plataforma):
     def __init__(self):
         self._funcoes = []
+        self._seguros: list[int] = []  # handles abertos até o processo terminar
         self._janela_oculta = None
         self._proc = None  # referência mantida para o callback não ser coletado
 
@@ -192,3 +199,12 @@ class PlataformaWindows(Plataforma):
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
                                 0, winreg.KEY_SET_VALUE) as chave:
             winreg.SetValueEx(chave, "BastiaoCliente", 0, winreg.REG_SZ, comando)
+
+    def segurar_arquivos(self, pasta) -> int:
+        from .integridade import arquivos_instalados
+        for arquivo in arquivos_instalados(pasta):
+            # Aberto só para leitura e deixando os outros só lerem: gravar, apagar e renomear são negados.
+            handle = kernel32.CreateFileW(str(arquivo), GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING, 0, None)
+            if handle not in (None, INVALID_HANDLE_VALUE):
+                self._seguros.append(handle)
+        return len(self._seguros)

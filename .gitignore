@@ -29,6 +29,7 @@ docs/referencias/
 build/
 dist/
 *.exe
+*.zip
 
 # Segredos, em qualquer lugar
 .env

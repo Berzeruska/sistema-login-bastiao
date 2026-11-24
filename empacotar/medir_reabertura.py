@@ -1,9 +1,9 @@
-"""Mede quanto a trava leva para voltar depois de fechada: arquivo único x pasta.
+"""Mede quanto a trava leva para voltar depois de fechada (notebook já configurado).
 
 Só no GitHub Actions (Windows): trava a tela e mata processos. Não muda nada do
-que é entregue; serve para decidir o formato com números.
+que é entregue. A comparação que levou ao formato de pasta está no CLAUDE.md.
 
-    python empacotar/medir_reabertura.py dist/Bastiao.exe dist/Bastiao/Bastiao.exe
+    python empacotar/medir_reabertura.py dist/Bastiao/Bastiao.exe
 """
 
 import ctypes
@@ -11,13 +11,12 @@ import os
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-BLOCOS = 2            # alterna os formatos, para um não se aproveitar do cache do outro
-REABERTURAS = 5       # por bloco: 10 de cada formato
+BLOCOS = 2
+REABERTURAS = 5       # por bloco: 10 ao todo
 # A vigia freia (2 s) uma tela que cai várias vezes logo ao abrir. Fechar depressa
 # demais mediria o freio, e não a reabertura.
 ENTRE_REABERTURAS_S = 5.0
@@ -39,9 +38,7 @@ def tabela(linhas) -> str:
 
 
 def tamanho_mb(exe: Path) -> float:
-    unico = exe.parent.name != "Bastiao"
-    arquivos = [exe] if unico else [a for a in exe.parent.rglob("*") if a.is_file()]
-    return sum(a.stat().st_size for a in arquivos) / 1e6
+    return sum(a.stat().st_size for a in exe.parent.rglob("*") if a.is_file()) / 1e6
 
 
 def terminar(pid: int) -> None:
@@ -62,43 +59,33 @@ def esperar_janela(janelas, inicio, menos=None, limite=60.0) -> float:
     raise SystemExit("a tela não voltou")
 
 
-def fechar_tudo(processos) -> None:
-    for _ in range(20):
-        subprocess.run(["taskkill", "/F", "/T", "/IM", "Bastiao.exe"], capture_output=True)
-        if not processos(None):
-            return
-    raise SystemExit("sobrou Bastiao.exe aberto")
-
-
 def um_bloco(exe: Path):
-    from empacotar.fumaca_windows import janelas, processos
-    config = Path(tempfile.mkdtemp()) / "cliente.json"
+    from empacotar.fumaca_windows import fechar_tudo, janelas, notebook_configurado
+    config = notebook_configurado()
     inicio = time.perf_counter()
     subprocess.Popen([str(exe), "--config", str(config)])
     try:
         primeira, tempos = esperar_janela(janelas, inicio), []
         for _ in range(REABERTURAS):
             time.sleep(ENTRE_REABERTURAS_S)
-            (antiga,) = janelas()
+            (antiga,) = janelas("Bastião — identificação")
             inicio = time.perf_counter()
             terminar(antiga)
             tempos.append(esperar_janela(janelas, inicio, menos=antiga))
-            print(f"  {exe.parent.name}: {tempos[-1]:.2f} s", flush=True)
+            print(f"  {tempos[-1]:.2f} s", flush=True)
         return primeira, tempos
     finally:
-        fechar_tudo(processos)
+        fechar_tudo(None)
 
 
-def main(arquivo_unico: Path, pasta: Path) -> None:
+def main(exe: Path) -> None:
     import winreg
     from empacotar.fumaca_windows import CHAVE_RUN
-    formatos = [("arquivo único", arquivo_unico), ("pasta", pasta)]
-    medidas = {nome: ([], []) for nome, _ in formatos}
+    primeiras, tempos = [], []
     for _ in range(BLOCOS):
-        for nome, exe in formatos:
-            primeira, tempos = um_bloco(exe)
-            medidas[nome][0].append(primeira)
-            medidas[nome][1].extend(tempos)
+        primeira, do_bloco = um_bloco(exe)
+        primeiras.append(primeira)
+        tempos.extend(do_bloco)
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE_RUN, 0, winreg.KEY_SET_VALUE) as chave:
             winreg.DeleteValue(chave, "BastiaoCliente")
@@ -106,7 +93,7 @@ def main(arquivo_unico: Path, pasta: Path) -> None:
         pass
     defender = subprocess.run(["powershell", "-NoProfile", "-Command",
                                "(Get-MpComputerStatus).RealTimeProtectionEnabled"], capture_output=True, text=True)
-    texto = tabela([(nome, *medidas[nome], tamanho_mb(exe)) for nome, exe in formatos])
+    texto = tabela([("pasta", primeiras, tempos, tamanho_mb(exe))])
     texto += f"\n\nProteção em tempo real do Defender: {defender.stdout.strip() or 'não informada'}"
     print(texto, flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -117,4 +104,4 @@ def main(arquivo_unico: Path, pasta: Path) -> None:
 if __name__ == "__main__":
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("Só roda no GitHub Actions (Windows): ele trava a tela e mata processos.")
-    main(*(Path(a).resolve() for a in sys.argv[1:3]))
+    main(Path(sys.argv[1]).resolve())

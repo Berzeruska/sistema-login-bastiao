@@ -38,14 +38,6 @@ def comando(argumentos: list[str]) -> list[str]:
     return [sys.executable, "-m", "cliente", *argumentos]
 
 
-def exe_de_arquivo_unico() -> bool:
-    """No .exe de arquivo único são dois processos: o de fora, que descompacta, e
-    o Python. No formato de pasta (ou no código-fonte) é um só."""
-    pasta = getattr(sys, "_MEIPASS", None)
-    return bool(getattr(sys, "frozen", False) and pasta
-                and not Path(pasta).is_relative_to(Path(sys.executable).parent))
-
-
 class _Filho:
     def __init__(self, popen: subprocess.Popen):
         self._popen, self.pid = popen, popen.pid
@@ -74,8 +66,7 @@ class Processos:
     """Abrir e acompanhar processos. Os testes usam um dublê."""
 
     def iniciar(self, argumentos: list[str]) -> _Filho:
-        # O .exe de arquivo único do PyInstaller herdaria o ambiente do pai e
-        # usaria a pasta temporária dele; isto o faz começar do zero.
+        # Sem isto, o programa do PyInstaller herdaria o ambiente do processo pai.
         ambiente = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
         opcoes = {}
         if os.name == "nt":
@@ -172,24 +163,17 @@ class Guarda(threading.Thread):
     """Dentro da tela: se a vigia sumir, abre outra, que adota esta tela."""
 
     ESPERA_ENTRE_VIGIAS_S = 5.0
-    sair = staticmethod(os._exit)
 
     def __init__(self, processos, config: str, vigia_pid: int, desligando=lambda: False, meu_pid: int | None = None,
-                 relogio=time.monotonic, pid_de_fora: int | None = None):
+                 relogio=time.monotonic):
         super().__init__(name="bastiao-guarda", daemon=True)
         self.processos, self.config, self.desligando, self.relogio = processos, config, desligando, relogio
         self.meu_pid = meu_pid if meu_pid is not None else os.getpid()
         self.parar = threading.Event()
         self._vigia = processos.adotar(vigia_pid)
         self._ultima: float | None = None
-        self._de_fora = processos.adotar(pid_de_fora) if pid_de_fora else None
 
     def passo(self) -> None:
-        if self._de_fora is not None and self._de_fora.codigo() is not None and not self.desligando():
-            # Mataram só o processo de fora do .exe: para a vigia, a tela morreu.
-            # Sai de vez, para ela abrir uma tela inteira (em vez de ficarem duas).
-            self.sair(1)
-            return
         if self._vigia.codigo() is None or self.desligando():
             return
         agora = self.relogio()

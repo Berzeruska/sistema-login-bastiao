@@ -92,13 +92,14 @@ O Bastião roda sem administrador do Windows. É um **impedimento forte e um reg
 1. **Matar os dois processos juntos** (no Gerenciador de Tarefas, "Finalizar árvore de processos") **passa sem registro até o próximo logon** do Windows. Não há caso preto, ocorrência nem aviso, porque não sobrou nada rodando para avisar. Se havia sessão aberta, o site a encerra como "sem aviso", e o uso depois disso não aparece. **A defesa nesse caso é a entrega física pela operadora**: os notebooks só saem para as turmas autorizadas, e quem recebeu está anotado.
 2. **Fechar a tela de propósito, sem parar,** a cada poucos segundos: a tela volta, e relançar nunca gera preto. Uso em intervalos menores que a tolerância não é marcado.
 3. **Impedir a abertura no logon:** a inicialização automática pode ser desativada pelo próprio usuário do Windows.
-4. **Só a tela principal é coberta.** Com segundo monitor ou projetor, a outra tela fica de fora, por ora. Usar uma janela nela por 5 segundos contínuos pode gerar caso preto; olhar, não.
-5. **Mexer no arquivo de configuração:** apagá-lo leva à tela de configuração, que também trava. Trocar o endereço por um site próprio, com certificado válido, enganaria aquele notebook, e nada chegaria ao Bastião.
-6. **Copiar o token** de um notebook permite se passar por aquela máquina diante do site, mas ainda exige o PIN de um aluno. O adm revoga e reemite.
-7. **Outro usuário do Windows, outro sistema ou modo de segurança:** fora do alcance.
-8. **A detecção é aproximada.** O flagrante certo dependeria dos eventos de logon do Windows, que exigem administrador.
-9. **PIN contado a um colega:** os dois ficam indistinguíveis, a não ser que entrem em notebooks diferentes.
-10. **O registro diz quem usou e quando,** não quando o dano ocorreu.
+4. **Apagar ou alterar a pasta do programa:** com a trava aberta, a vigia não deixa. Com os dois processos mortos, e se o aluno puder escrever na pasta, ele pode apagá-la, e o programa não abre mais, sem registro. Alterada, a máquina aparece como suspeita na próxima conexão. Em `C:\Program Files` (o TI instala uma vez) o aluno não altera nada.
+5. **Só a tela principal é coberta.** Com segundo monitor ou projetor, a outra tela fica de fora, por ora. Usar uma janela nela por 5 segundos contínuos pode gerar caso preto; olhar, não.
+6. **Mexer no arquivo de configuração:** apagá-lo leva à tela de configuração, que também trava. Trocar o endereço por um site próprio, com certificado válido, enganaria aquele notebook, e nada chegaria ao Bastião.
+7. **Copiar o token** de um notebook permite se passar por aquela máquina diante do site, mas ainda exige o PIN de um aluno. O adm revoga e reemite.
+8. **Outro usuário do Windows, outro sistema ou modo de segurança:** fora do alcance.
+9. **A detecção é aproximada.** O flagrante certo dependeria dos eventos de logon do Windows, que exigem administrador.
+10. **PIN contado a um colega:** os dois ficam indistinguíveis, a não ser que entrem em notebooks diferentes.
+11. **O registro diz quem usou e quando,** não quando o dano ocorreu.
 
 Ajuda muito, se o TI puder: contas de aluno como **usuário padrão**, Gerenciador de Tarefas bloqueado por política e, onde a edição do Windows permitir, modo **quiosque**. Nada disso é exigido.
 

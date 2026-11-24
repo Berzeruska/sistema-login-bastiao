@@ -40,6 +40,11 @@ class Plataforma:
         """Faz o cliente abrir sozinho quando este usuário entra no Windows (sem administrador)."""
         raise NotImplementedError
 
+    def segurar_arquivos(self, pasta) -> int:
+        """Enquanto este processo viver, ninguém altera nem apaga os arquivos do
+        programa (senão bastaria apagar um para a tela não voltar). Devolve quantos segurou."""
+        raise NotImplementedError
+
 
 class PlataformaFalsa(Plataforma):
     def __init__(self):
@@ -63,6 +68,10 @@ class PlataformaFalsa(Plataforma):
 
     def configurar_inicio_automatico(self, comando: str) -> None:
         self.inicio_automatico = comando
+
+    def segurar_arquivos(self, pasta) -> int:
+        self.segurada = pasta
+        return 0
 
     # usado pelos testes
     def simular_desligamento(self, cancelar: bool = False) -> None:

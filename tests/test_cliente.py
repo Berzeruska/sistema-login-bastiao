@@ -662,7 +662,7 @@ def test_arquivo_do_cliente_alterado_muda_o_hash(tmp_path):
 
 
 def test_cliente_alterado_deixa_a_maquina_suspeita(amb):
-    amb.nucleo.servidor.versao_hash = "f" * 64
+    amb.nucleo.servidor._versao = "f" * 64
     entrar(amb)
     assert "versao_desconhecida" in amb.ocorrencias()
     assert [m["nome"] for m in regras.maquinas_suspeitas(amb.con)] == ["NB-ESC-01"]

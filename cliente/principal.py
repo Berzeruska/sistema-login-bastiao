@@ -17,20 +17,20 @@ import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 from .armazenamento import Armazenamento
 from .configuracao import CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, main_configurar
-from .integridade import hash_da_versao
+from .integridade import hash_para_o_site
 from .interface import Interface, InterfaceTk
 from .nucleo import Nucleo, Sentinela, Trabalhador
 from .plataforma import plataforma_atual
 from .rede import Servidor
-from .vigia import (SAIDA_AUTORIZADA, SAIDA_JA_ABERTA, Guarda, Processos, Vigia, comando, exe_de_arquivo_unico,
-                    instancia_unica)
+from .vigia import SAIDA_AUTORIZADA, SAIDA_JA_ABERTA, Guarda, Processos, Vigia, comando, instancia_unica
 
 
 def montar(cfg, dev: bool = False) -> Nucleo:
-    servidor = Servidor(cfg.servidor, cfg.token, hash_da_versao(), cfg.timeout_s, permitir_local=dev)
+    servidor = Servidor(cfg.servidor, cfg.token, hash_para_o_site, cfg.timeout_s, permitir_local=dev)
     plataforma = plataforma_atual()
     nucleo = Nucleo(cfg, servidor, Armazenamento(), plataforma)
     plataforma.ao_desligar(nucleo.desligamento_comecou, nucleo.desligamento, nucleo.desligamento_cancelado)
@@ -46,7 +46,7 @@ def _carregar_ou_configurar(caminho, interface: Interface, dev: bool):
 
     def tentar(servidor: str, numero: str, token: str) -> str:
         try:
-            configurar(caminho, servidor, numero, token, hash_da_versao(), permitir_local=dev)
+            configurar(caminho, servidor, numero, token, hash_para_o_site, permitir_local=dev)
         except ErroConfiguracaoCliente as erro:
             return str(erro)
         return ""
@@ -92,6 +92,8 @@ def rodar_vigia(args) -> int:
             plataforma.configurar_inicio_automatico(subprocess.list2cmdline(comando([])))
         except OSError:
             pass  # sem permissão para o registro: a trava funciona, só não abre sozinha no próximo logon
+        # Em segundo plano, para não atrasar a tela.
+        threading.Thread(target=plataforma.segurar_arquivos, args=(Path(sys.executable).parent,), daemon=True).start()
     try:
         return vigia.rodar(args.adotar)
     finally:
@@ -109,7 +111,6 @@ def rodar_tela(args, interface: Interface) -> int:
     nucleos: list[Nucleo] = []  # ainda não existe durante a configuração
     if args.vigia_pid:
         Guarda(Processos(), args.config, args.vigia_pid,
-               pid_de_fora=os.getppid() if exe_de_arquivo_unico() else None,
                desligando=lambda: bool(nucleos) and nucleos[0].desligando()).start()
     cfg = _carregar_ou_configurar(args.config, interface, args.dev)
     if cfg is None:

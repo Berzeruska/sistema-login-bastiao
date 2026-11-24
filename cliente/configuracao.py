@@ -86,7 +86,7 @@ def validar_token(texto) -> str:
     return texto
 
 
-def confirmar_no_site(cfg: ConfiguracaoCliente, versao_hash: str, permitir_local: bool = False) -> None:
+def confirmar_no_site(cfg: ConfiguracaoCliente, versao_hash, permitir_local: bool = False) -> None:
     """O site aceita o token, e o número é o daquela máquina?"""
     servidor = Servidor(cfg.servidor, cfg.token, versao_hash, cfg.timeout_s, permitir_local)
     try:
@@ -119,7 +119,7 @@ def gravar(caminho: str | Path, cfg: ConfiguracaoCliente) -> None:
     os.replace(temporario, caminho)  # nunca fica pela metade
 
 
-def configurar(caminho: str | Path, servidor, numero, token, versao_hash: str,
+def configurar(caminho: str | Path, servidor, numero, token, versao_hash,
                permitir_local: bool = False) -> ConfiguracaoCliente:
     cfg = ConfiguracaoCliente(validar_endereco(servidor, permitir_local), validar_numero(numero), validar_token(token))
     confirmar_no_site(cfg, versao_hash, permitir_local)
@@ -146,7 +146,7 @@ def carregar(caminho: str | Path = CAMINHO_PADRAO, permitir_local: bool = False)
 def main_configurar(argv=None) -> int:
     import argparse
 
-    from .integridade import hash_da_versao
+    from .integridade import hash_para_o_site
     parser = argparse.ArgumentParser(prog="python -m cliente configurar")
     parser.add_argument("--servidor", required=True, help="endereço do site, ex.: https://bastiao.exemplo")
     parser.add_argument("--numero", required=True, help="número escrito atrás do notebook")
@@ -157,7 +157,7 @@ def main_configurar(argv=None) -> int:
     try:
         if Path(args.config).exists():
             raise ErroConfiguracaoCliente(f"{args.config} já existe. Apague-o para configurar de novo.")
-        cfg = configurar(args.config, args.servidor, args.numero, args.token, hash_da_versao(), args.dev)
+        cfg = configurar(args.config, args.servidor, args.numero, args.token, hash_para_o_site, args.dev)
     except ErroConfiguracaoCliente as erro:
         print(f"Erro: {erro}", file=sys.stderr)
         return 1

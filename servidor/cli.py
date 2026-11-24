@@ -210,9 +210,11 @@ def cmd_registrar_versao_cliente(con, args):
 
 def cmd_publicar_cliente(con, args):
     senha_adm = pedir_senha("Senha do adm: ")
-    sha256 = regras.publicar_cliente(con, agora_utc(), senha_adm, args.banco, args.arquivo, args.versao)
+    publicado = regras.publicar_cliente(con, agora_utc(), senha_adm, args.banco, args.arquivo, args.versao)
     print(f"Versão {args.versao} publicada no painel (Baixar o programa).")
-    print(f"SHA-256: {sha256}")
+    print(f"SHA-256 do Bastiao.zip: {publicado['sha256']}")
+    print(f"SHA-256 do Bastiao.exe: {publicado['exe_sha256']}")
+    print(f"Versão (pasta inteira): {publicado['versao_hash']}")
 
 
 def cmd_semear_demo(con, args):
@@ -359,8 +361,8 @@ def montar_parser() -> argparse.ArgumentParser:
     p.add_argument("--descricao", help="ex.: v1.0 piloto")
     p.set_defaults(func=cmd_registrar_versao_cliente)
 
-    p = sub.add_parser("publicar-cliente", help="põe o .exe para download no painel e registra o hash dele")
-    p.add_argument("arquivo", help="o Bastiao.exe gerado pelo GitHub Actions")
+    p = sub.add_parser("publicar-cliente", help="põe o .zip do programa para download no painel e registra o hash dele")
+    p.add_argument("arquivo", help="o Bastiao.zip gerado pelo GitHub Actions")
     p.add_argument("--versao", required=True, help="ex.: 1.0.0")
     p.set_defaults(func=cmd_publicar_cliente)
 

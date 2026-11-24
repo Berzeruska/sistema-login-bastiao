@@ -10,7 +10,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 - **Site (backend + API + banco):** hospedado, em HTTPS. Guarda turmas, alunos, PINs (hash), máquinas e todos os registros. É a única fonte da verdade; nenhum dado de aluno fica no PC.
 - **Painel web do admin:** a gestão, no mesmo site. Operador, professor e adm entram pelo navegador.
-- **Cliente (`.exe`):** baixado do site, roda em cada notebook como usuário comum. É a tela de bloqueio; pergunta ao site e obedece.
+- **Cliente (`.exe`):** baixado do site (num `.zip`, formato de pasta), roda em cada notebook como usuário comum. É a tela de bloqueio; pergunta ao site e obedece.
 
 ## Identidade e login
 

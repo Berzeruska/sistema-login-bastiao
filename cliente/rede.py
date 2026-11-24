@@ -10,6 +10,7 @@ não libera a tela e não descarta registro da fila.
 import http.client
 import ipaddress
 import json
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -76,15 +77,28 @@ class Resposta:
 
 
 class Servidor:
-    def __init__(self, url: str, token: str, versao_hash: str, timeout: float = 8.0, permitir_local: bool = False):
+    def __init__(self, url: str, token: str, versao_hash, timeout: float = 8.0, permitir_local: bool = False):
         if not url.startswith("https://") and not (permitir_local and url.startswith("http://") and e_local(url)):
             raise ValueError("o endereço do site precisa ser https://")
         self.url = url.rstrip("/")
         self.token = token
-        self.versao_hash = versao_hash
+        # Texto, ou uma função: assim o hash da pasta é calculado aqui, em segundo
+        # plano, no primeiro pedido, e não atrasa a abertura da tela.
+        self._versao = versao_hash
+        self._trava_da_versao = threading.Lock()
         self.timeout = timeout
         # O contexto TLS padrão confere o certificado e o nome do site.
         self._abridor = urllib.request.build_opener(_SemRedirecionar)
+
+    @property
+    def versao_hash(self) -> str:
+        with self._trava_da_versao:
+            if callable(self._versao):
+                valor = self._versao()
+                if not valor:  # não conseguiu ler: tenta de novo no próximo pedido
+                    return ""
+                self._versao = valor
+            return self._versao
 
     def pedir(self, metodo: str, caminho: str, corpo: dict | None = None) -> Resposta:
         pedido = urllib.request.Request(

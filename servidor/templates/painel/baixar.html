@@ -5,16 +5,19 @@
 {% if publicado %}
 <div class="cartao">
   <p><strong>Versão {{ publicado.versao }}</strong> — publicada em {{ publicado.publicado_em|hora }}, {{ '%.1f'|format(publicado.tamanho / 1048576) }} MB.</p>
-  <p class="sub">SHA-256 (o TI confere antes de liberar no antivírus):</p>
+  <p class="sub">SHA-256 do <span class="mono">Bastiao.zip</span> (para conferir o que foi baixado):</p>
   <code class="token">{{ publicado.sha256 }}</code>
-  <p><a class="botao" href="{{ url_for('painel.baixar_exe') }}">Baixar o Bastiao.exe</a></p>
+  <p class="sub">SHA-256 do <span class="mono">Bastiao.exe</span> que está dentro (para o TI liberar no antivírus):</p>
+  <code class="token">{{ publicado.exe_sha256 }}</code>
+  <p><a class="botao" href="{{ url_for('painel.baixar_zip') }}">Baixar o Bastiao.zip</a></p>
 </div>
 <div class="cartao">
   <h2 class="sem-topo">Em cada notebook</h2>
   <ol>
-    <li>O TI já liberou este arquivo no antivírus e no SmartScreen? Se não, fale com ele antes.</li>
-    <li>Ponha o arquivo numa pasta fixa (por exemplo <span class="mono">%LOCALAPPDATA%\Bastiao</span>). Não deixe em Downloads.</li>
-    <li>Abra. Na primeira vez, informe o endereço deste site, o número escrito atrás do notebook e o token da máquina.</li>
+    <li>O TI já liberou este programa no antivírus e no SmartScreen? Se não, fale com ele antes.</li>
+    <li>No <span class="mono">Bastiao.zip</span>: botão direito, <em>Propriedades</em>, <em>Desbloquear</em>. Depois, <em>Extrair tudo</em>, numa pasta fixa (por exemplo <span class="mono">%LOCALAPPDATA%</span>). Não deixe em Downloads nem abra de dentro do .zip.</li>
+    <li>A pasta <span class="mono">Bastiao</span> fica inteira: não apague, não separe e não ponha nada nela. Senão o notebook aparece como suspeito ou não abre.</li>
+    <li>Abra o <span class="mono">Bastiao.exe</span> de dentro dela. Na primeira vez, informe o endereço deste site, o número escrito atrás do notebook e o token da máquina.</li>
   </ol>
 </div>
 {% else %}

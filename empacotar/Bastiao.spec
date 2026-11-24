@@ -1,7 +1,7 @@
-# Receita do PyInstaller: um arquivo só, sem console e sem administrador.
+# Receita do PyInstaller: uma PASTA (dist/Bastiao), sem console e sem administrador.
 #   pyinstaller empacotar/Bastiao.spec
-# BASTIAO_FORMATO=pasta gera dist/Bastiao/ em vez do arquivo único: só para MEDIR
-# (empacotar/medir_reabertura.py). O que vai aos notebooks é o arquivo único.
+# Pasta, e não arquivo único: nada a descompactar a cada abertura, e a trava volta
+# em décimos de segundo. O empacotar/zipar.py faz dela o Bastiao.zip.
 import os
 import re
 from pathlib import Path
@@ -29,12 +29,10 @@ analise = Analysis([str(raiz / "empacotar" / "entrada.py")], pathex=[str(raiz)],
                    hiddenimports=["cliente.tela"] + (["cliente.plataforma_windows"] if os.name == "nt" else []),
                    excludes=["servidor", "tests", "flask", "waitress", "pytest"])
 pyz = PYZ(analise.pure)
-opcoes = dict(name="Bastiao", console=False,
-              upx=False,          # compactar faz o antivírus desconfiar mais
-              uac_admin=False,    # nunca pede administrador
-              version=informacoes)
-if os.environ.get("BASTIAO_FORMATO") == "pasta":
-    exe = EXE(pyz, analise.scripts, [], exclude_binaries=True, **opcoes)
-    pasta = COLLECT(exe, analise.binaries, analise.datas, name="Bastiao", upx=False)
-else:
-    exe = EXE(pyz, analise.scripts, analise.binaries, analise.datas, **opcoes)
+# Fusos do Tcl: centenas de arquivos que a tela não usa (a hora vem do Python).
+dados = [d for d in analise.datas if "/tzdata/" not in d[0].replace("\\", "/")]
+exe = EXE(pyz, analise.scripts, [], exclude_binaries=True, name="Bastiao", console=False,
+          upx=False,          # compactar faz o antivírus desconfiar mais
+          uac_admin=False,    # nunca pede administrador
+          version=informacoes)
+pasta = COLLECT(exe, analise.binaries, dados, name="Bastiao", upx=False)

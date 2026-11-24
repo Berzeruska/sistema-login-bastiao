@@ -662,7 +662,7 @@ def registrar_versao():
     return redirect(url_for("painel.maquinas"))
 
 
-# ============================================================ baixar o .exe
+# ============================================================ baixar o programa
 
 @painel.get("/baixar")
 @exigir_login()
@@ -670,15 +670,15 @@ def baixar():
     return render_template("painel/baixar.html", publicado=regras.cliente_publicado(banco()))
 
 
-@painel.get("/baixar/Bastiao.exe")
+@painel.get("/baixar/Bastiao.zip")
 @exigir_login()
-def baixar_exe():
+def baixar_zip():
     conteudo, ok = executar(regras.ler_cliente_publicado, banco(), current_app.config["BANCO"])
     if not ok:
         return redirect(url_for("painel.baixar"))
     # Envia os mesmos bytes que acabaram de ser conferidos.
-    return sem_cache(send_file(io.BytesIO(conteudo), mimetype="application/octet-stream", as_attachment=True,
-                               download_name=regras.NOME_DO_EXE))
+    return sem_cache(send_file(io.BytesIO(conteudo), mimetype="application/zip", as_attachment=True,
+                               download_name=regras.NOME_DO_PACOTE))
 
 
 # =========================================================== importar (adm)

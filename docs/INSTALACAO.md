@@ -165,45 +165,48 @@ python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl
 
 > **Aviso ao TI — fazer ANTES do piloto.** O `.exe` **não tem assinatura digital** e se comporta de um jeito que antivírus costuma estranhar: dois processos que se reabrem, janela que cobre a tela e abertura automática no logon. É o funcionamento esperado da trava. Sem a liberação, ele pode ser bloqueado, posto em quarentena ou apagado.
 
-1. **Confira o arquivo.** O SHA-256 do `.exe` tem de ser igual ao mostrado no painel, em *Baixar o programa*:
+1. **Confira os arquivos.** O painel mostra, em *Baixar o programa*, dois SHA-256: o do `Bastiao.zip` (o que se baixa) e o do `Bastiao.exe` que está dentro:
 
    ```
+   certutil -hashfile Bastiao.zip SHA256
    certutil -hashfile Bastiao.exe SHA256
    ```
 
-2. **Antivírus (Microsoft Defender ou outro):** libere **por esse hash**. Evite liberar uma pasta inteira, que abriria caminho para outros programas. **Não desative o antivírus.**
-3. **SmartScreen:** libere pela política da rede. Num notebook isolado: *Propriedades → Desbloquear* no arquivo, e "Mais informações → Executar assim mesmo" na primeira abertura.
-4. **AppLocker, WDAC ou Smart App Control,** se existirem: inclua a regra para o mesmo hash. O Smart App Control (Windows 11) pode não aceitar exceção por programa; confirme nos notebooks.
-5. **Teste:** abra, feche a tela (ela deve voltar), reinicie o notebook e confira, um dia depois, se o arquivo continua lá.
-6. **Repita a cada versão:** o hash muda.
+2. **Antivírus (Microsoft Defender ou outro):** libere **pelo hash do `Bastiao.exe`**. Se ele barrar também alguma `.dll` da pasta `_internal`, libere-a pelo hash dela. Evite liberar uma pasta inteira, que abriria caminho para outros programas. **Não desative o antivírus.**
+3. **SmartScreen:** libere pela política da rede. Num notebook isolado: *Propriedades → Desbloquear* **no `.zip`, antes de extrair** (senão cada arquivo extraído fica marcado), e "Mais informações → Executar assim mesmo" na primeira abertura.
+4. **AppLocker, WDAC ou Smart App Control,** se existirem: inclua a regra para o `.exe` e as `.dll` da pasta. O Smart App Control (Windows 11) pode não aceitar exceção por programa; confirme nos notebooks.
+5. **Teste:** abra, feche a tela (ela deve voltar), reinicie o notebook e confira, um dia depois, se a pasta continua inteira.
+6. **Repita a cada versão:** os hashes mudam.
 
 Assinar o `.exe` com um certificado de código resolveria a maior parte disto; é decisão da escola/TI.
 
-### 6.1 Gerar e publicar o `.exe` (quem cuida do servidor)
+### 6.1 Gerar e publicar o programa (quem cuida do servidor)
 
-O `.exe` é gerado e testado num Windows do **GitHub Actions** (`.github/workflows/exe.yml`), a cada envio ao repositório.
+O programa é uma **pasta** (o `Bastiao.exe` e a `_internal`), entregue num `.zip`; reabre bem mais rápido do que um `.exe` único. É gerado e testado num Windows do **GitHub Actions** (`.github/workflows/exe.yml`), a cada envio ao repositório.
 
-1. No GitHub: *Actions → exe → a execução → Artifacts → Bastiao*. Baixe e descompacte; o `Bastiao.exe.sha256` vem junto.
-2. **[etapa 7]** Copie o `.exe` para o VPS, num lugar que o usuário do serviço possa ler (ex.: `/srv`), e publique:
+1. No GitHub: *Actions → exe → a execução → Artifacts → Bastiao*. O GitHub entrega um `.zip` com dois arquivos dentro: o `Bastiao.zip` e o `Bastiao.zip.sha256`.
+2. **[etapa 7]** Copie o `Bastiao.zip` (sem extrair) para o VPS, num lugar que o usuário do serviço possa ler (ex.: `/srv`), e publique:
 
    ```
-   python -m servidor publicar-cliente /caminho/Bastiao.exe --versao 1.0.0
+   python -m servidor publicar-cliente /caminho/Bastiao.zip --versao 1.0.0
    ```
 
-   O comando põe o arquivo para download no painel e registra o hash como versão oficial; um notebook com outro hash fica suspeito. As versões anteriores continuam reconhecidas até todos atualizarem.
+   O comando confere o pacote, põe-no para download no painel e registra a **versão: um hash da pasta inteira**. Um notebook com arquivo alterado, a mais ou a menos fica suspeito. As versões anteriores continuam reconhecidas até todos atualizarem.
 
 O painel só entrega o arquivo se ele for exatamente o publicado: trocado no disco, é recusado.
 
 ## 7. Notebooks
 
-1. Entre no painel, *Baixar o programa*, e ponha numa pasta fixa, por exemplo `%LOCALAPPDATA%\Bastiao\`. Não use Downloads: é desse lugar que ele abrirá em cada logon.
-2. Abra. Na primeira vez, ele pede o **endereço do site** (`https://...`), o **número da máquina** e o **token**. O site confirma que o número é o daquele token.
+1. Entre no painel, *Baixar o programa*. No `Bastiao.zip`: *Propriedades → Desbloquear*, e depois *Extrair tudo* numa pasta fixa, por exemplo `%LOCALAPPDATA%` (fica `%LOCALAPPDATA%\Bastiao\`). Não use Downloads nem abra de dentro do `.zip`: é desse lugar que ele abrirá em cada logon.
+   - **Melhor, se o TI puder:** extrair como administrador em `C:\Program Files\Bastiao`, onde o aluno não altera nada. O programa continua rodando sem administrador.
+   - A pasta fica inteira: não apague, não separe e não ponha nada nela.
+2. Abra o `Bastiao.exe`. Na primeira vez, ele pede o **endereço do site** (`https://...`), o **número da máquina** e o **token**. O site confirma que o número é o daquele token.
 3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows. Havendo mais de um usuário, abra uma vez em cada.
 
 No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e token. Nenhum dado de aluno, fila ou log.
 
 - **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
-- **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar o `.exe`.
+- **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar: apague a pasta antiga e extraia a nova no mesmo lugar.
 - **Token perdido ou notebook extraviado:** no painel, *Máquinas → Revogar*, depois *Reemitir*. Apague o `cliente.json` e configure de novo.
 
 ### 7.1 A trava: cortina, não porta
@@ -212,6 +215,7 @@ Sem administrador, o Bastião é um **impedimento forte e um registro, não uma 
 
 - **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon.** Nada aparece no painel. **A defesa nesse caso é a entrega física pela operadora**, só para as turmas autorizadas, com anotação de quem recebeu.
 - **Só a tela principal é coberta:** segundo monitor e projetor ficam de fora, por ora. No piloto, prefira notebooks sem tela externa.
+- **Os arquivos da pasta:** com a trava aberta, a vigia não deixa alterá-los nem apagá-los. Com os dois processos mortos, quem puder escrever na pasta pode apagá-la, e aí o programa não abre mais. `C:\Program Files` resolve.
 - A inicialização automática pode ser desativada pelo usuário do Windows.
 - Fechar a tela, sozinho, não aparece no painel: relançar é normal e nunca é burla.
 
@@ -253,7 +257,7 @@ Abra `http://127.0.0.1:8080/painel/` na mesma máquina. O comando mostra as senh
 
 ## 10. Conferir no piloto (nada disto foi testado num Windows real)
 
-- [ ] Antivírus e SmartScreen liberados; o `.exe` continua lá no dia seguinte.
+- [ ] Antivírus e SmartScreen liberados; a pasta continua inteira no dia seguinte, e o painel não mostra o notebook como suspeito.
 - [ ] A tela cobre tudo; a lista de turmas funciona com mouse e teclado.
 - [ ] Fechar a tela: volta em instantes, e nada aparece no painel.
 - [ ] 2 minutos parado: pede o PIN. 30 minutos: encerrada por inatividade.
