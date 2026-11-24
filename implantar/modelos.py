@@ -34,7 +34,6 @@ def gerar(conf: Conf, arquivo_conf: str) -> dict[str, tuple[str, int]]:
         "BACKUP_HORA": conf.backup_hora,
         # o "-" deixa o serviço começar mesmo sem a pasta: quem explica a falta é o backup
         "DESTINOS_LOCAIS": "".join(f" -{p}" for p in locais),
-        "MONTAGENS": "".join(f"RequiresMountsFor={p}\n" for p in locais),
     }
     arquivos = {
         conf.arquivo_caddy: (caddyfile(conf), 0o644),

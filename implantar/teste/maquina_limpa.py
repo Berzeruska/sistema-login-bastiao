@@ -23,7 +23,7 @@ CONF = Path("/etc/registro-notebooks/implantacao.conf")
 JSON = Path("/etc/registro-notebooks/segredos/servidor.json")
 PROGRAMA, DADOS = Path("/srv/registro/programa"), Path("/srv/registro/dados")
 ANCORA = Path("/srv/registro/provas/ancoras.jsonl")
-COPIAS, COPIAS_ANCORA = Path("/mnt/copias-banco"), Path("/mnt/copias-ancora")
+COPIAS, COPIAS_ANCORA = Path("/copias-banco"), Path("/copias-ancora")  # (/mnt já é outro disco em alguns servidores)
 REMOTO = "copias"
 VALORES = {"DOMINIO": DOMINIO, "CERTIFICADO": "interno", "PORTA": PORTA, "USUARIO": USUARIO,
            "PASTA_PROGRAMA": PROGRAMA, "PASTA_DADOS": DADOS, "ARQUIVO_SERVIDOR_JSON": JSON, "ARQUIVO_ANCORA": ANCORA}
@@ -55,7 +55,7 @@ def rodar(*comando, certo=True, **opcoes):
 def conferir(certo, texto):
     print(("  ok   " if certo else "  FALHA ") + texto, flush=True)
     if not certo:
-        rodar("sh", "-c", "journalctl -n 40 --no-pager >&2", certo=False)
+        print(rodar("journalctl", "-n", "40", "--no-pager", certo=False).stdout, flush=True)
         raise SystemExit(1)
 
 
@@ -219,9 +219,16 @@ def backup_local():
     titulo("Backup em pasta")
     proxima = rodar("systemctl", "show", "bastiao-backup.timer", "-P", "NextElapseUSecRealtime").stdout.strip()
     conferir("06:15" in proxima or "03:15" in proxima, f"agendado: {proxima}")
+    # Um disco de backup que está no fstab, mas sumiu: o backup tem de COMEÇAR, e explicar.
+    fstab = Path("/etc/fstab")
+    original = fstab.read_bytes() if fstab.exists() else b""
+    fstab.write_bytes(original + f"\n/disco-que-sumiu {COPIAS} ext4 loop,nofail 0 0\n".encode())
+    rodar("systemctl", "daemon-reload")
     codigo, registro = backup(certo=False)
     conferir(codigo != 0 and "mesmo disco" in registro and not list(COPIAS.iterdir()),
-             "disco de backup não montado: falha, e não grava no disco errado")
+             "disco de backup sumido: o backup começa, falha e não grava no disco errado")
+    fstab.write_bytes(original)
+    rodar("systemctl", "daemon-reload")
     for pasta in (COPIAS, COPIAS_ANCORA):
         rodar("mount", "-t", "tmpfs", "-o", f"size=64m,mode=0700,uid={pwd.getpwnam(USUARIO).pw_uid}", "tmpfs", pasta)
     backup()

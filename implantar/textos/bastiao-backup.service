@@ -1,9 +1,11 @@
 # Gerado por "implantar" a partir do implantacao.conf. Não edite aqui.
 [Unit]
 Description=Backup do Sistema Login Bastiao (banco e ancora)
-After=network-online.target
+# Espera os discos, mas NÃO depende deles: um que falhe não pode impedir a cópia
+# para o outro destino. Quem confere se a pasta está montada é o próprio backup.
+After=network-online.target local-fs.target remote-fs.target
 Wants=network-online.target
-@MONTAGENS@
+
 [Service]
 Type=oneshot
 User=@USUARIO@

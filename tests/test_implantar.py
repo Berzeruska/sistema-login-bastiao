@@ -121,7 +121,9 @@ def test_backup_agendado_na_hora_de_brasilia():
     arquivos = modelos.gerar(_conf(**OUTROS), "/etc/r/implantacao.conf")
     assert "03:15:00 America/Sao_Paulo" in arquivos["/etc/systemd/system/bastiao-backup.timer"][0]
     servico = arquivos["/etc/systemd/system/bastiao-backup.service"][0]
-    assert "RequiresMountsFor=/mnt/x/banco\n" in servico and " -/mnt/x/banco\n" in servico
+    assert " -/mnt/x/banco\n" in servico
+    # um disco que não monta não pode impedir o backup de começar (achado no ensaio do Actions)
+    assert "RequiresMountsFor" not in servico and "remote-fs.target" in servico
     assert "outro.dev.br" not in servico  # o destino remoto é lido do conf na hora
 
 
