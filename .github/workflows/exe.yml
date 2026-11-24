@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python -m pytest -q -p no:cacheprovider
+      - run: python -m pytest -q -p no:cacheprovider -W error::pytest.PytestUnhandledThreadExceptionWarning
 
   exe:
     needs: testes

@@ -5,7 +5,6 @@ Nenhum teste abre janela."""
 import dataclasses
 import http.client
 import json
-import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from servidor.cli import main, opcoes_do_waitress
 from servidor.configuracao import ErroConfiguracao
 from servidor.limites import LIMITES_PADRAO, Limitador, Limite, chave_de_ip
 from tests.conftest import INICIO, SENHA_ADM, SENHA_PROF, Cenario
+from tests.site_de_teste import SiteDeTeste
 from tests.test_cliente import amb, entrar  # noqa: F401 (amb é fixture)
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -152,17 +152,15 @@ def _pedir_ao_waitress(caminho_banco, cfg, relogio, cabecalhos):
     def espiao(environ, start_response):
         vistos.append(environ["REMOTE_ADDR"])
         return app(environ, start_response)
-    servidor = waitress.create_server(espiao, host="127.0.0.1", port=0, threads=2, **opcoes_do_waitress(cfg))
-    fio = threading.Thread(target=servidor.run, daemon=True)
-    fio.start()
+    site = SiteDeTeste(espiao, **opcoes_do_waitress(cfg))
     try:
-        conexao = http.client.HTTPConnection("127.0.0.1", servidor.effective_port, timeout=10)
+        conexao = http.client.HTTPConnection("127.0.0.1", site.porta, timeout=10)
         conexao.request("GET", "/painel/login", headers=cabecalhos)
         status = conexao.getresponse().status
         conexao.close()
         return status, vistos
     finally:
-        servidor.close()
+        site.fechar()
 
 
 def test_proxy_confiavel_diz_que_e_https_e_qual_o_ip(con, caminho_banco, relogio, cfg):

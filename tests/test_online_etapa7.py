@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cliente import VERSAO, vigia as V
+from empacotar import medir_reabertura as medir
 from servidor import cadeia, regras
 from servidor.cli import main
 from servidor.regras import ErroRegra
@@ -24,6 +25,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 EXE = b"MZ" + bytes(range(256)) * 5000
 OUTRO_EXE = b"MZ" + b"x" * 1_500_000
 WORKFLOW = (RAIZ / ".github" / "workflows" / "exe.yml").read_text(encoding="utf-8")
+WORKFLOWS = {a.name: a.read_text(encoding="utf-8") for a in (RAIZ / ".github" / "workflows").glob("*.yml")}
 SPEC = (RAIZ / "empacotar" / "Bastiao.spec").read_text(encoding="utf-8")
 
 
@@ -207,12 +209,14 @@ def test_erro_nao_tratado_no_exe_encerra_em_vez_de_abrir_caixa_de_dialogo():
     assert "os._exit(1)" in entrada and "from cliente.principal import main" in entrada
 
 
-def test_workflow_sem_segredos_e_com_o_minimo_de_permissao():
-    assert "secrets." not in WORKFLOW and "GITHUB_TOKEN" not in WORKFLOW
-    assert re.search(r"^permissions:\n  contents: read\n", WORKFLOW, re.M)
-    assert "pull_request" not in WORKFLOW
-    assert WORKFLOW.count("persist-credentials: false") == WORKFLOW.count("actions/checkout@")
-    for uso in re.findall(r"uses: (\S+)", WORKFLOW):
+@pytest.mark.parametrize("nome", sorted(WORKFLOWS))
+def test_workflow_sem_segredos_e_com_o_minimo_de_permissao(nome):
+    texto = WORKFLOWS[nome]
+    assert "secrets." not in texto and "GITHUB_TOKEN" not in texto
+    assert re.search(r"^permissions:\n  contents: read\n", texto, re.M)
+    assert "pull_request" not in texto
+    assert texto.count("persist-credentials: false") == texto.count("actions/checkout@")
+    for uso in re.findall(r"uses: (\S+)", texto):
         assert re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", uso), uso  # só ações oficiais, fixadas por SHA
 
 
@@ -223,10 +227,30 @@ def test_workflow_testa_antes_e_prova_o_exe_no_windows():
     assert ordem == sorted(ordem)  # só publica o que passou no teste
 
 
-def test_fumaca_se_recusa_a_rodar_fora_do_actions():
-    r = subprocess.run([sys.executable, str(RAIZ / "empacotar" / "fumaca_windows.py"), "x.exe"], capture_output=True,
+@pytest.mark.parametrize("programa", ["fumaca_windows.py", "medir_reabertura.py"])
+def test_so_rodam_no_actions(programa):
+    r = subprocess.run([sys.executable, str(RAIZ / "empacotar" / programa), "x.exe", "y.exe"], capture_output=True,
                        text=True)
     assert r.returncode == 1 and "GitHub Actions" in r.stderr
+
+
+# ========================================== a medição dos dois formatos
+
+def test_o_entregue_continua_sendo_o_arquivo_unico():
+    assert "BASTIAO_FORMATO" not in WORKFLOW  # só a medição gera a pasta
+    assert "upload-artifact" not in WORKFLOWS["medir.yml"]
+    assert re.search(r"^on:\n  workflow_dispatch:\n\n", WORKFLOWS["medir.yml"], re.M)
+
+
+def test_a_medicao_nao_mede_o_freio_da_vigia():
+    assert medir.BLOCOS * medir.REABERTURAS == 10
+    assert medir.ENTRE_REABERTURAS_S > V.MORREU_CEDO_S + 2.5  # a tela já conta como estável ao ser fechada
+
+
+def test_resumo_da_medicao():
+    assert medir.resumo([2.0, 1.0, 4.0]) == {"vezes": 3, "menor": 1.0, "mediana": 2.0, "maior": 4.0}
+    linha = medir.tabela([("pasta", [3.0, 1.5], [1.0, 2.0], 25.04)]).splitlines()[-1]
+    assert linha == "| pasta | 25.0 MB | 3.00 s e 1.50 s | 1.00 s | 1.50 s | 2.00 s | 2 |"
 
 
 # ========================================== nada sensível vai para o repositório

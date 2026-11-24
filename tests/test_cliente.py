@@ -15,7 +15,6 @@ from datetime import timedelta, timezone
 from pathlib import Path
 
 import pytest
-import waitress
 
 from cliente import nucleo as N
 from cliente.armazenamento import Armazenamento
@@ -29,6 +28,7 @@ from servidor import cadeia, regras
 from servidor.api import criar_app
 from servidor.banco import conectar
 from tests.conftest import CSV_EXEMPLO, SENHA_ADM, SENHA_PROF, Relogio
+from tests.site_de_teste import SiteDeTeste
 
 FORA_DO_AR = "http://127.0.0.1:1"  # porta fechada: recusa na hora
 
@@ -51,9 +51,8 @@ class Ambiente:
         regras.cadastrar_pin(self.con, agora, cfg_servidor, "ana.ficticia@escola.example", "2B", "4321", "4321")
 
         app = criar_app(self.caminho, cfg_servidor, relogio=self.relogio)
-        self.http = waitress.create_server(app, host="127.0.0.1", port=0, threads=4)
-        threading.Thread(target=self.http.run, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.http.effective_port}"
+        self.http = SiteDeTeste(app, threads=4)
+        self.url = self.http.url
         self.desvio_relogio_cliente = timedelta()
         self.plataforma = PlataformaFalsa()
         self.nucleo = self.novo_nucleo()
@@ -107,7 +106,7 @@ class Ambiente:
         return [o["tipo"] for o in self.con.execute("SELECT tipo FROM ocorrencias ORDER BY id")]
 
     def fechar(self):
-        self.http.close()
+        self.http.fechar()
         self.con.close()
 
 
@@ -918,9 +917,8 @@ class _SiteFalso:
             self.pedidos.append((environ["PATH_INFO"], environ.get("HTTP_AUTHORIZATION")))
             start_response(f"{status} X", [("Content-Type", "text/html"), *cabecalhos])
             return [corpo]
-        self.http = waitress.create_server(app, host="127.0.0.1", port=0, threads=2)
-        threading.Thread(target=self.http.run, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.http.effective_port}"
+        self.http = SiteDeTeste(app)
+        self.url = self.http.url
 
 
 @pytest.mark.parametrize("status,corpo", [
@@ -934,7 +932,7 @@ def test_resposta_que_nao_e_do_bastiao_nao_libera_o_login(amb, status, corpo):
     r = entrar(amb)
     assert not r.ok and amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None
     assert amb.nucleo.desbloquear_adm("x").ok is (corpo == b'{"ok": true}')  # (forjar o site todo exige o certificado)
-    falso.http.close()
+    falso.http.fechar()
 
 
 @pytest.mark.parametrize("status,corpo", [
@@ -948,7 +946,7 @@ def test_resposta_que_nao_e_do_bastiao_nao_tira_da_tela_bloqueada(amb, status, c
     amb.nucleo.servidor.url = falso.url
     assert not amb.nucleo.voltar_da_tela_apagada("1234").ok
     assert amb.nucleo.modo == N.TELA_APAGADA
-    falso.http.close()
+    falso.http.fechar()
 
 
 def test_pagina_de_erro_da_hospedagem_nao_descarta_registro_da_fila(amb):
@@ -957,7 +955,7 @@ def test_pagina_de_erro_da_hospedagem_nao_descarta_registro_da_fila(amb):
         falso = _SiteFalso(status, corpo)
         amb.nucleo.servidor.url = falso.url
         amb.passar_minutos(1)
-        falso.http.close()
+        falso.http.fechar()
     assert len(amb.nucleo.arm) == 4
     amb.voltar_rede()
     amb.avancar(seconds=11)
@@ -971,8 +969,8 @@ def test_redirecionamento_e_recusado_e_o_token_nao_vai_junto(amb, status):
     amb.nucleo.servidor.url = falso.url
     assert not entrar(amb).ok
     assert falso.pedidos and outro.pedidos == []
-    falso.http.close()
-    outro.http.close()
+    falso.http.fechar()
+    outro.http.fechar()
 
 
 def test_certificado_invalido_nao_conecta(amb, tmp_path):
