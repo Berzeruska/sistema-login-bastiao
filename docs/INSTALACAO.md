@@ -4,13 +4,13 @@ São duas partes: **hospedar o site** (uma vez) e **baixar o `.exe` em cada note
 
 > **Antes de qualquer dado real:** autorização por escrito da escola/TI para hospedar dados de alunos, em boa parte menores, e aviso aos alunos. Até lá, use só a demonstração (seção 9).
 
-**Decidido (23/11/2026):** hospedagem num **VPS da escola/Núcleo** (nunca pessoal), com disco persistente e Caddy; repositório **privado**, com todo segredo fora dele; download do `.exe` pelo painel, com login. **Ainda falta:** o VPS e o domínio. O que depende disso está marcado com **[etapa 7]**. A instalação da seção 2 foi provada em máquinas descartáveis (Ubuntu 24.04 e Debian 12, em contêiner), com domínio e dados fictícios; **não num VPS real, nem com certificado público**.
+**Decidido (30/11/2026, substitui o de 23/11):** hospedagem numa conta do **PythonAnywhere** (plano gratuito, com renovação a cada 3 meses aceita pelo TI), que será repassada à escola: veja a seção 2.5. O caminho do VPS, com Caddy (seções 2.1 a 2.4), continua valendo se a escola mudar de ideia. Repositório **público**, com todo segredo fora dele; download do `.exe` pelo painel, com login. O que depende do site no ar está marcado com **[etapa 7]**. A instalação das seções 2.1 a 2.4 foi provada em máquinas descartáveis (Ubuntu 24.04 e Debian 12, em contêiner), com domínio e dados fictícios; **não num VPS real, nem com certificado público**. A da seção 2.5 só foi provada nos testes automáticos, **ainda não no PythonAnywhere**.
 
 ## 1. O que é preciso
 
 | Item | Requisito |
 | --- | --- |
-| Hospedagem | VPS da escola/Núcleo, Linux com Python 3.11 ou superior, **disco persistente** (o banco é um arquivo SQLite) e 1 GB livre |
+| Hospedagem | PythonAnywhere (seção 2.5) ou um VPS Linux, com Python 3.11 ou superior, **disco persistente** (o banco é um arquivo SQLite) e espaço para o banco e o programa (o plano gratuito do PythonAnywhere tem 512 MB) |
 | Endereço | Um nome (domínio) com **HTTPS** |
 | Processo | **Um só.** O limite de tentativas fica na memória dele; dois processos dobrariam o limite |
 | Notebooks | Windows, com internet. Não precisa de administrador para usar, mas o TI precisa **liberar o `.exe`** (seção 6) |
@@ -104,6 +104,61 @@ Use `$remote_addr`, e não `$proxy_add_x_forwarded_for`.
 `https://<domínio>/painel/` abre o login; no próprio servidor, `curl http://127.0.0.1:8080/painel/login` responde "https_obrigatorio". O estado e o registro: `systemctl status bastiao` e `journalctl -u bastiao`.
 
 **Ensaio numa máquina descartável** (instala, usa, faz backup, restaura): `implantar/teste/no_docker.sh`, ou o workflow *implantacao* no GitHub, à mão. Nunca rode o ensaio no VPS.
+
+### 2.5 PythonAnywhere (a hospedagem escolhida em 30/11/2026)
+
+Em vez do VPS, o site roda numa conta do **PythonAnywhere**, que será repassada à escola. Lá não há Caddy nem waitress: o HTTPS é do próprio PythonAnywhere, e quem atende é o servidor WSGI deles. A entrada é `servidor/wsgi.py`, que confia nos cabeçalhos `X-Forwarded-*` como o waitress faz no VPS: os do proxy valem, e nenhum chega ao programa.
+
+- **Plano gratuito:** o site sai do ar se ninguém clicar em **"Run until 3 months from today"** (aba *Web*) a cada 3 meses. Ponha isso na agenda do TI.
+- Endereço: `https://USUARIO.pythonanywhere.com` (USUARIO = nome da conta). Disco persistente: o banco fica em `/home/USUARIO/bastiao/dados`.
+- **Um processo só:** o plano gratuito tem um *web worker*, então o limite de tentativas continua valendo.
+
+**1. Código e dependências** (aba *Consoles* → *Bash*):
+
+```
+git clone https://github.com/Berzeruska/sistema-login-bastiao.git
+python3.13 -m venv ~/bastiao/venv
+~/bastiao/venv/bin/pip install -r ~/sistema-login-bastiao/requirements-servidor.txt
+```
+
+**2. Configuração e adm** (no mesmo console, na pasta `~/sistema-login-bastiao`; o `*` diz que só o proxy do PythonAnywhere alcança o programa):
+
+```
+cd ~/sistema-login-bastiao
+~/bastiao/venv/bin/python -m servidor --banco ~/bastiao/dados/bastiao.sqlite3 --config ~/bastiao/config/servidor.json instalar --proxy-confiavel "*" --arquivo-ancora ~/bastiao/ancoras/ancoras.jsonl
+~/bastiao/venv/bin/python -m servidor --banco ~/bastiao/dados/bastiao.sqlite3 --config ~/bastiao/config/servidor.json criar-adm
+```
+
+Para o domínio dos e-mails, acrescente `--dominio-email` ao `instalar`. Guarde o `servidor.json` **fora do PythonAnywhere** (seção 4.1): baixe-o pela aba *Files*.
+
+**3. Site** (aba *Web*): *Add a new web app* → *Manual configuration* → Python 3.13. Em *Virtualenv*, `/home/USUARIO/bastiao/venv`. Ligue **Force HTTPS**. Abra o *WSGI configuration file*, apague tudo e deixe só:
+
+```
+import os, sys
+sys.path.insert(0, "/home/USUARIO/sistema-login-bastiao")
+os.environ["BASTIAO_CONFIG"] = "/home/USUARIO/bastiao/config/servidor.json"
+os.environ["BASTIAO_BANCO"] = "/home/USUARIO/bastiao/dados/bastiao.sqlite3"
+from servidor.wsgi import application
+```
+
+Salve e clique em **Reload**.
+
+**4. Conferir:** `https://USUARIO.pythonanywhere.com/painel/` abre o login. No *Error log* (aba *Web*) aparece, no 1º pedido, a linha "Bastião: 1º pedido. Esquema https, IP de origem …". O IP precisa ser **o seu** (compare com o que um site de "qual é meu IP" mostra). Se for um IP interno (10.x, 172.16–31.x ou 192.168.x), há mais de um proxy na frente: troque `"proxies": 1` por `2` no `servidor.json` e clique em *Reload*.
+
+**Backup:** crie o arquivo `~/bastiao/backup.sh` com o conteúdo abaixo. Ele grava a âncora e copia o banco:
+
+```
+set -e
+cd ~/sistema-login-bastiao
+~/bastiao/venv/bin/python -m servidor --banco ~/bastiao/dados/bastiao.sqlite3 --config ~/bastiao/config/servidor.json gravar-ancora
+~/bastiao/venv/bin/python -m servidor --banco ~/bastiao/dados/bastiao.sqlite3 --config ~/bastiao/config/servidor.json copiar-banco --destino ~/bastiao/backup
+```
+
+Na aba *Tasks*, crie uma tarefa diária (o plano gratuito tem uma) com o comando `bash /home/USUARIO/bastiao/backup.sh`. Antes, crie a pasta: `mkdir -p ~/bastiao/backup`.
+
+Essas cópias ficam **no mesmo disco** do banco: baixe as mais recentes e a âncora (aba *Files*) para um lugar da escola **toda semana**.
+
+**Atualizar:** baixe o banco, rode `git pull` em `~/sistema-login-bastiao` e clique em *Reload*.
 
 ## 3. Cadastros
 

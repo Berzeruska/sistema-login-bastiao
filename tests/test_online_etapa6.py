@@ -178,7 +178,7 @@ def test_proxy_do_guia_combina_com_o_programa():
 
 def test_o_que_depende_da_etapa_7_esta_marcado():
     assert INSTALA.count("**[etapa 7]**") >= 3
-    assert "não num VPS real, nem com certificado público" in INSTALA and "VPS da escola/Núcleo" in INSTALA
+    assert "não num VPS real, nem com certificado público" in INSTALA and "ainda não no PythonAnywhere" in INSTALA
     assert "Pedir autorização antes do push" in CLAUDE_ATUAL
 
 
