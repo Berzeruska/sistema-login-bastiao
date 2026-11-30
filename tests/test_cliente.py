@@ -1045,14 +1045,14 @@ def test_comando_configurar_gera_arquivo_protegido(amb, tmp_path, capsys):
     from cliente.principal import main
     caminho = tmp_path / "cliente.json"
     base = ["configurar", "--numero", "01", "--config", str(caminho)]
-    assert main([*base, "--servidor", amb.url, "--token", amb.token]) == 1  # http sem --dev
+    assert main([*base, "--servidor", amb.url, f"--token={amb.token}"]) == 1  # http sem --dev
     assert "https://" in capsys.readouterr().err and not caminho.exists()
-    assert main([*base, "--servidor", amb.url, "--token", "x" * 43, "--dev"]) == 1
-    assert main([*base, "--servidor", amb.url, "--token", amb.token, "--dev"]) == 0
+    assert main([*base, "--servidor", amb.url, "--token=" + "x" * 43, "--dev"]) == 1
+    assert main([*base, "--servidor", amb.url, f"--token={amb.token}", "--dev"]) == 0
     assert set(json.loads(caminho.read_text())) == {"servidor", "numero", "token"}
     if os.name == "posix":
         assert stat.S_IMODE(caminho.stat().st_mode) == 0o600
-    assert main([*base, "--servidor", amb.url, "--token", amb.token, "--dev"]) == 1  # não sobrescreve
+    assert main([*base, "--servidor", amb.url, f"--token={amb.token}", "--dev"]) == 1  # não sobrescreve
     assert "já existe" in capsys.readouterr().err
 
 
@@ -1160,3 +1160,29 @@ def test_painel_mostra_encerrada_por_inatividade(com_pin):
     com_pin.nb("POST", f"/api/notebook/sessoes/{sessao}/encerramento", {"motivo": "inatividade"})
     linha = com_pin.sessao(sessao)
     assert descrever_encerramento(linha) == "encerrada por inatividade" and marcas_da_sessao(linha, []) == []
+
+
+# ============================ token com "-" na frente (teste instável, 30/11)
+
+def test_token_gerado_nunca_comeca_com_hifen(monkeypatch):
+    from servidor import seguranca
+    sorteios = iter(["-comeca-com-hifen", "_bom"])
+    monkeypatch.setattr(seguranca.secrets, "token_urlsafe", lambda n: next(sorteios))
+    assert seguranca.gerar_token() == "_bom"
+    monkeypatch.undo()
+    assert not any(seguranca.gerar_token().startswith("-") for _ in range(2000))
+
+
+def test_configurar_aceita_token_com_igual_mesmo_com_hifen(amb, tmp_path, monkeypatch):
+    # Token antigo (de antes da correção) pode começar com "-": com "--token=" passa.
+    from cliente import configuracao
+    from cliente.principal import main
+    vistos = {}
+    monkeypatch.setattr(configuracao, "configurar",
+                        lambda caminho, servidor, numero, token, *a: vistos.setdefault("token", token) and
+                        configuracao.ConfiguracaoCliente(servidor, numero, token))
+    caminho = tmp_path / "cliente.json"
+    token = "-" + "a" * 42
+    assert main(["configurar", "--numero", "01", "--config", str(caminho), "--servidor", amb.url,
+                 f"--token={token}", "--dev"]) == 0
+    assert vistos["token"] == token

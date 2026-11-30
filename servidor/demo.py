@@ -9,11 +9,10 @@ uma faixa avisando.
 """
 
 import random
-import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import regras
+from . import regras, seguranca
 from .banco import FUSO_TELA, conectar, de_texto, gravar_valor, obter_valor, transacao
 from .configuracao import CAMINHO_PADRAO as CONFIG_PADRAO, carregar_configuracao, gerar_configuracao
 from .regras import ADM_AUTENTICADO, ErroRegra, Momento, momento_do_evento
@@ -45,7 +44,7 @@ def _email(nome: str) -> str:
 
 
 def _token() -> str:
-    return secrets.token_urlsafe(32)
+    return seguranca.gerar_token()
 
 
 class _Semeador:

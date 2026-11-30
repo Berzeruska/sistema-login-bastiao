@@ -73,7 +73,12 @@ def conferir_hash_pin(pin: str, pepper: bytes, guardado: str | None) -> bool:
 # ------------------------------------------------------------------- tokens
 
 def gerar_token() -> str:
-    return secrets.token_urlsafe(32)
+    # Nunca começa com "-": "--token -abc" seria lido como opção pelo argparse
+    # (o comando `configurar` do cliente), e 1 token em 64 falharia ao colar.
+    while True:
+        token = secrets.token_urlsafe(32)
+        if not token.startswith("-"):
+            return token
 
 
 def hash_token(token: str) -> str:
