@@ -145,7 +145,7 @@ def test_tela_cobre_no_login_e_no_bloqueio_e_some_na_sessao():
 def test_tela_tk_usa_a_trava_e_volta_quando_e_escondida():
     """Conferência no texto: o tkinter não é importado nos testes."""
     fonte = (RAIZ / "cliente" / "tela.py").read_text(encoding="utf-8")
-    assert "aplicar_trava(self.root)" in fonte and "reforcar_trava(self.root)" in fonte
+    assert "aplicar_trava(self.root)" in fonte and "reforcar_trava(self.root, self.plataforma)" in fonte
     assert '"<Unmap>"' in fonte and "self.root.after(0, self._voltar_para_frente)" in fonte
     assert "aviso_atual()" in fonte
 

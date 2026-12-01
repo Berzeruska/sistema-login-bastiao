@@ -45,6 +45,11 @@ class Plataforma:
         programa (senão bastaria apagar um para a tela não voltar). Devolve quantos segurou."""
         raise NotImplementedError
 
+    def trazer_para_area_atual(self, janela: int) -> bool:
+        """Se a janela ficou noutra área de trabalho virtual (Win+Ctrl+D), leva-a
+        para a que está à vista. Devolve True quando precisou levar."""
+        return False
+
 
 class PlataformaFalsa(Plataforma):
     def __init__(self):
@@ -53,6 +58,8 @@ class PlataformaFalsa(Plataforma):
         self.tela = NA_FRENTE
         self._ao_desligar: list[tuple] = []
         self.inicio_automatico: str | None = None
+        self.noutra_area = False  # a tela ficou numa área de trabalho virtual que não está à vista
+        self.trazidas: list[int] = []
 
     def segundos_ocioso(self) -> float:
         return self.ocioso
@@ -72,6 +79,13 @@ class PlataformaFalsa(Plataforma):
     def segurar_arquivos(self, pasta) -> int:
         self.segurada = pasta
         return 0
+
+    def trazer_para_area_atual(self, janela: int) -> bool:
+        if not self.noutra_area:
+            return False
+        self.noutra_area = False
+        self.trazidas.append(janela)
+        return True
 
     # usado pelos testes
     def simular_desligamento(self, cancelar: bool = False) -> None:

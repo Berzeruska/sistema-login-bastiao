@@ -11,6 +11,7 @@ import threading
 import tkinter as tk
 
 from . import nucleo as N
+from .plataforma import plataforma_atual
 from .trava import aplicar_trava, configurar_janela, deve_cobrir, deve_reforcar, reforcar_trava
 
 log = logging.getLogger("bastiao.tela")
@@ -76,6 +77,7 @@ class TelaDeConfiguracao:
 
     def __init__(self, motivo: str, tentar, dev: bool = False):
         self.tentar, self.dev, self.configurou = tentar, dev, False
+        self.plataforma = None if dev else plataforma_atual()  # só para a trava seguir a área de trabalho
         self._resultados: "queue.Queue[str]" = queue.Queue()
         self._ocupado = False
         self.root = tk.Tk()
@@ -132,7 +134,7 @@ class TelaDeConfiguracao:
                 return
             self.msg.config(text=mensagem)
         if not self.dev:
-            reforcar_trava(self.root)
+            reforcar_trava(self.root, self.plataforma)
         self.root.after(250, self._laco)
 
     def rodar(self) -> bool:
@@ -144,6 +146,7 @@ class App:
     def __init__(self, nucleo: N.Nucleo, dev: bool = False):
         self.nucleo = nucleo
         self.dev = dev
+        self.plataforma = nucleo.plataforma
         self.root = tk.Tk()
         self.root.title("Bastião — identificação")
         self.root.configure(bg=FUNDO)
@@ -284,7 +287,7 @@ class App:
     def _voltar_para_frente(self):
         if deve_reforcar(self.nucleo.modo, self.dev):
             self.root.deiconify()
-            reforcar_trava(self.root)
+            reforcar_trava(self.root, self.plataforma)
 
     def _aplicar_modo(self, modo, mensagem):
         if modo == N.AVISO:
@@ -428,7 +431,7 @@ class App:
         if deve_reforcar(self.nucleo.modo, self.dev):
             if self.root.state() in ("withdrawn", "iconic"):  # devia cobrir e está escondida: mostra
                 self.root.deiconify()
-            reforcar_trava(self.root)
+            reforcar_trava(self.root, self.plataforma)
 
     def rodar(self):
         self.root.mainloop()

@@ -74,7 +74,7 @@ O registro diz quem usou e quando. Para atribuir um dano, ele precisa vir junto 
 
 ## Trava e BURLA DO LOGIN
 
-**A trava.** Tela cheia, sempre por cima, sem botão de fechar. Dois processos do mesmo programa (a tela e a vigia) se reabrem. Relançar é normal e **nunca** gera ocorrência. Só param com a senha do adm, conferida no site ("Fechar o Bastião", na manutenção), ou com o Windows desligando. Começa sozinha no logon do Windows, sem administrador.
+**A trava.** Tela cheia, sempre por cima, sem botão de fechar. Dois processos do mesmo programa (a tela e a vigia) se reabrem. Relançar é normal e **nunca** gera ocorrência. Só param com a senha do adm, conferida no site ("Fechar o Bastião", na manutenção), ou com o Windows desligando. Começa sozinha no logon do Windows, sem administrador. **Áreas de trabalho virtuais** (Win+Ctrl+D): "sempre por cima" só vale na área em que a tela está, então ela vai para a área à vista assim que aparece nela uma janela qualquer (numa área nova e vazia, só se vê o fundo e a barra de tarefas até o aluno abrir algo).
 
 **BURLA DO LOGIN ("preto").** Só quando a máquina é usada de verdade, sem sessão válida. É preciso, ao mesmo tempo e de forma contínua por **5 segundos**:
 

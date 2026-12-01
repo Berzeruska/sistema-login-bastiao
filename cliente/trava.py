@@ -25,9 +25,16 @@ def aplicar_trava(janela) -> None:
     janela.protocol("WM_DELETE_WINDOW", lambda: None)
 
 
-def reforcar_trava(janela) -> None:
+def reforcar_trava(janela, plataforma=None) -> None:
     """Chamado a cada 250 ms enquanto a tela deve cobrir tudo: se alguém
-    tirou a janela de cima ou da tela cheia, ela volta."""
+    tirou a janela de cima ou da tela cheia, ela volta. Se o aluno abriu outra
+    área de trabalho virtual (Win+Ctrl+D), ela vai para lá: "sempre por cima"
+    só vale dentro da área em que a janela está."""
+    if plataforma is not None:
+        try:
+            plataforma.trazer_para_area_atual(int(janela.wm_frame(), 16))
+        except (ValueError, TypeError):
+            pass  # sem o número da janela, fica o resto da trava
     for nome, valor in ATRIBUTOS_DA_TRAVA:
         janela.attributes(nome, valor)
     janela.lift()

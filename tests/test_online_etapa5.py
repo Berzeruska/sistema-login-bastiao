@@ -635,7 +635,7 @@ def windows(monkeypatch):
     import ctypes
     import importlib
     from unittest.mock import MagicMock
-    dlls = {"user32": MagicMock(), "kernel32": MagicMock()}
+    dlls = {"user32": MagicMock(), "kernel32": MagicMock(), "ole32": MagicMock()}
     monkeypatch.setattr(ctypes, "WinDLL", lambda nome, **k: dlls[nome], raising=False)
     monkeypatch.setattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
     monkeypatch.setattr(ctypes, "set_last_error", lambda n: None, raising=False)

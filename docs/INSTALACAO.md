@@ -310,10 +310,13 @@ python -m servidor --banco demo/demo.sqlite3 --config demo/servidor.json rodar
 
 Abra `http://127.0.0.1:8080/painel/` na mesma máquina. O comando mostra as senhas. Ele se recusa a rodar no banco real ou num banco com dados; para refazer, apague a pasta `demo/`.
 
-## 10. Conferir no piloto (nada disto foi testado num Windows real)
+## 10. Conferir no piloto
+
+Numa **VM com Windows 11 Enterprise LTSC 2024** (01/12/2026; usuário padrão, programa em `C:\Program Files\Bastiao`, site de teste em HTTPS) já passaram: configuração na 1ª abertura; o hash da pasta igual ao publicado; primeiro acesso e login; a tela fechada voltando em 0,13 s, pedindo login de novo, sem ocorrência; Bloco de Notas e Gerenciador de Tarefas abertos por trás da tela; o menu Iniciar aparece por cima, mas o que se abre por ele fica atrás; janela "sempre visível" usada por cima: caso preto e faixa vermelha no painel; área de trabalho virtual nova (corrigido no mesmo dia: a tela vai junto); 2 minutos parado pedindo só o PIN; PIN errado ("Dados não conferem."); reiniciar encerra a sessão como normal e o programa abre sozinho; Ctrl+Alt+Del mostra o ícone de rede; um segundo usuário do Windows lê a configuração. Falta no notebook real: antivírus/SmartScreen, Wi-Fi, desligar e cancelar, 30 minutos, tela externa.
 
 - [ ] Antivírus e SmartScreen liberados; a pasta continua inteira no dia seguinte, e o painel não mostra o notebook como suspeito.
 - [ ] A tela cobre tudo; a lista de turmas funciona com mouse e teclado.
+- [ ] Win+Ctrl+D (área de trabalho nova) e abrir um programa: a tela vai junto e cobre de novo.
 - [ ] Fechar a tela: volta em instantes, e nada aparece no painel.
 - [ ] 2 minutos parado: pede o PIN. 30 minutos: encerrada por inatividade.
 - [ ] Reiniciar: abre sozinho no logon.
