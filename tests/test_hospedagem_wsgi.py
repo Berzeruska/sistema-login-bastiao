@@ -101,3 +101,27 @@ def test_banco_relativo_e_recusado(tmp_path, monkeypatch):
     gerar_configuracao(caminho_cfg, iteracoes_pin=20_000, arquivo_ancora=tmp_path / "a.jsonl", proxy_confiavel="*")
     with pytest.raises(ValueError, match="absoluto"):
         wsgi.criar_aplicacao("dados/bastiao.sqlite3", str(caminho_cfg))
+
+
+def test_sem_x_forwarded_proto_vale_o_https_do_servidor_wsgi(caminho_banco, cfg, relogio):
+    # PythonAnywhere: o proxy não manda X-Forwarded-Proto; o uWSGI já põe https no environ.
+    app, vistos = _app(caminho_banco, cfg, relogio, proxy_confiavel="*")
+    cliente = app.test_client()
+    resposta = cliente.get("/painel/login", base_url="https://bastiao.exemplo",
+                           headers={"X-Forwarded-For": "200.160.2.3"})
+    assert resposta.status_code == 200
+    assert vistos == [("https", "200.160.2.3", [])]
+
+
+def test_x_forwarded_proto_http_vence_o_servidor(caminho_banco, cfg, relogio):
+    app, _ = _app(caminho_banco, cfg, relogio, proxy_confiavel="*")
+    resposta = app.test_client().get("/painel/login", base_url="https://bastiao.exemplo",
+                                     headers={"X-Forwarded-Proto": "http"})
+    assert resposta.status_code == 403
+
+
+def test_proxy_nao_confiavel_nunca_herda_https_do_servidor(caminho_banco, cfg, relogio):
+    app, _ = _app(caminho_banco, cfg, relogio, proxy_confiavel="10.9.9.9")
+    resposta = app.test_client().get("/painel/login", base_url="https://bastiao.exemplo",
+                                     environ_base={"REMOTE_ADDR": "10.0.0.5"})
+    assert resposta.status_code == 403

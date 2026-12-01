@@ -57,11 +57,21 @@ class ProxyConfiavel:
         confiavel = self.cfg.proxy_confiavel == "*" or environ.get("REMOTE_ADDR") == self.cfg.proxy_confiavel
         proto = environ.get("HTTP_X_FORWARDED_PROTO", "")
         ip = environ.get("HTTP_X_FORWARDED_FOR", "")
+        presentes = sorted(n[5:] for n in CABECALHOS_DE_PROXY if n in environ)
+        # O que o próprio servidor WSGI (uWSGI) diz do esquema. Vem do proxy da
+        # hospedagem pelo protocolo interno dele, não de cabeçalho do cliente.
+        do_servidor = ("https" if str(environ.get("HTTPS", "")).lower() in ("on", "1")
+                       else str(environ.get("wsgi.url_scheme", "http")).lower())
         for nome in CABECALHOS_DE_PROXY:
             environ.pop(nome, None)
         if confiavel:
-            esquema = _valor_do_proxy(proto, self.cfg.proxies).lower()
-            # Sem o cabeçalho, fica http: o programa recusa (403), nunca supõe https.
+            if proto:
+                esquema, fonte = _valor_do_proxy(proto, self.cfg.proxies).lower(), "X-Forwarded-Proto"
+            else:
+                # O PythonAnywhere não manda X-Forwarded-Proto: ele avisa o
+                # https ao uWSGI, que já põe no environ. Se nem ele disser
+                # https, fica http e o programa recusa (403), nunca supõe.
+                esquema, fonte = do_servidor, "servidor WSGI"
             environ["wsgi.url_scheme"] = "https" if esquema == "https" else "http"
             if esquema == "https":
                 environ["HTTPS"] = "on"
@@ -69,6 +79,7 @@ class ProxyConfiavel:
             if origem:
                 environ["REMOTE_ADDR"] = origem
         else:
+            fonte = "proxy não confiável"
             environ["wsgi.url_scheme"] = "http"
             environ.pop("HTTPS", None)
         if not self._avisou:
@@ -76,7 +87,9 @@ class ProxyConfiavel:
             # conferir se o IP visto é o de quem acessou (e não o do proxy).
             self._avisou = True
             print(f"Bastião: 1º pedido. Esquema {environ['wsgi.url_scheme']}, IP de origem "
-                  f"{environ.get('REMOTE_ADDR')}, proxy confiável: {'sim' if confiavel else 'não'}.",
+                  f"{environ.get('REMOTE_ADDR')}, proxy confiável: {'sim' if confiavel else 'não'}. "
+                  f"Esquema veio de: {fonte} (servidor WSGI disse {do_servidor}). "
+                  f"Cabeçalhos de proxy recebidos: {', '.join(presentes) or 'nenhum'}.",
                   file=self.saida, flush=True)
         return self.app(environ, start_response)
 
