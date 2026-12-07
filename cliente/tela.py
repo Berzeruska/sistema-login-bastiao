@@ -216,7 +216,7 @@ class App:
 
     def _montar_primeiro_acesso(self):
         q = self._quadro("Primeiro acesso: criar o seu PIN")
-        self._rotulo(q, "Só funciona com o professor presente e a turma liberada.").pack(anchor="w")
+        self._rotulo(q, "Só funciona com a turma liberada, ou depois de excluírem o seu PIN no painel.").pack(anchor="w")
         self.pa_turma = ListaDeTurmas(q, self.nucleo.turmas)
         self.pa_email = self._campo(q, "E-mail escolar")
         self.pa_pin = self._campo(q, "Escolha um PIN de 4 dígitos", oculto=True, largura=8)
