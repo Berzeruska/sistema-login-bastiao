@@ -4,6 +4,23 @@
 <h1>Máquinas</h1>
 <p class="sub">Cada notebook tem um token próprio, mostrado uma única vez ao registrar ou reemitir.</p>
 
+<div class="cartao">
+  <h2>Senha do dia</h2>
+  <p>Libera qualquer notebook: digite no campo do PIN da tela de login (precisa de internet). Muda à meia-noite. Toda entrada com ela fica registrada.</p>
+  <p class="mono senha-do-dia">{{ senha_do_dia }}</p>
+  {% if entradas_senha_do_dia %}
+  <table>
+    <thead><tr><th>Quando</th><th>Máquina</th><th>Resultado</th></tr></thead>
+    <tbody>
+    {% for e in entradas_senha_do_dia %}
+      <tr><td class="nowrap">{{ e.horario|hora }}</td><td>{{ e.nome or '—' }}{% if e.numero_fisico %} (nº {{ e.numero_fisico }}){% endif %}</td>
+        <td>{% if e.acao == 'entrada_senha_do_dia' %}<span class="selo bom">entrou</span>{% else %}<span class="selo ruim">senha errada</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="sub">Nenhuma entrada com a senha do dia.</p>{% endif %}
+</div>
+
 <form class="linha cartao" method="post" action="{{ url_for('painel.registrar_maquina') }}">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <label>Nome <input name="nome" placeholder="NB-ESC-07" required size="14"></label>

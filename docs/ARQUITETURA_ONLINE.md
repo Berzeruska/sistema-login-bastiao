@@ -22,7 +22,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 - Criado uma única vez, no primeiro acesso, e guardado como hash no site.
 - Só se recria depois que o **operador** (ou o professor, ou o adm) clica em **"Excluir PIN"** no painel, com confirmação que nomeia o aluno. Toda exclusão vai para a auditoria.
-- **Liberação:** o cadastro **inicial** é liberado por **turma** (30 min). O **reset** de PIN esquecido é liberado por **aluno**: só quem teve o PIN excluído, sem abrir a turma (e a turma aberta não vale para ele). Quem libera é o professor ou o operador, **com o login próprio**; a conta adm, compartilhada, nunca libera.
+- **Liberação:** o cadastro **inicial** é liberado por **turma** (30 min). Quem libera a turma é o professor ou o operador, **com o login próprio**; a conta adm, compartilhada, nunca libera a turma. O **reset** de PIN esquecido não tem liberação à parte: **excluir o PIN já deixa aquele aluno** criar outro na hora (desde 07/12/2026).
 
 ## Fluxo do aluno
 
@@ -85,9 +85,9 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 
 ## Papéis
 
-- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e **libera o PIN** (turma e aluno), igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
-- **Professor:** libera PIN (turma e aluno), vê o painel, exclui PIN, marca "Verificado", zera a contagem de erros.
-- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica. O adm exclui PIN, mas **não libera**.
+- **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e libera o cadastro da turma, igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
+- **Professor:** libera o cadastro da turma, vê o painel, exclui PIN, marca "Verificado", zera a contagem de erros.
+- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica. O adm exclui PIN (o que já libera o aluno), mas **não libera a turma**. Só o adm vê a **senha do dia**, que libera qualquer notebook pelo campo do PIN e fica registrada.
 
 ## Ordem sugerida
 

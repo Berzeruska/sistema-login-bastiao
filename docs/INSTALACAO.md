@@ -261,7 +261,7 @@ O painel só entrega o arquivo se ele for exatamente o publicado: trocado no dis
 No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e token. Nenhum dado de aluno, fila ou log.
 
 - **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
-- **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar: apague a pasta antiga e extraia a nova no mesmo lugar.
+- **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, ou a **senha do dia** (painel, *Máquinas*) no campo do PIN; as duas **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar: apague a pasta antiga e extraia a nova no mesmo lugar.
 - **Token perdido ou notebook extraviado:** no painel, *Máquinas → Revogar*, depois *Reemitir*. Apague o `cliente.json` e configure de novo.
 
 ### 7.1 A trava: cortina, não porta
@@ -285,7 +285,8 @@ Sem administrador, o Bastião é um **impedimento forte e um registro, não uma 
 | Situação | Quem | Onde |
 | --- | --- | --- |
 | Turma nova criando PIN | Professor ou operador | *Turmas e PINs → Liberar cadastro de PIN* (30 min) |
-| Aluno esqueceu o PIN | Professor ou operador | *Excluir PIN* → *Liberar novo PIN* (só aquele aluno). O adm só exclui |
+| Aluno esqueceu o PIN | Professor, operador ou adm | *Excluir PIN*; o aluno cria outro na hora em "Primeiro acesso" |
+| Liberar um notebook sem a senha do adm | Adm | *Máquinas → Senha do dia*; digitar no campo do PIN. Muda à meia-noite; cada uso aparece ali |
 | Faixa amarela | Professor ou operador | Falar com o aluno; se preciso, excluir o PIN |
 | Faixa vermelha (BURLA) | Qualquer um | Ir à sala, checar o notebook e marcar **Verificado** |
 | Aluno mudou de turma ou saiu | Adm | *Editar* ou *Desativar* |

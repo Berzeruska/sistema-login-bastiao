@@ -298,12 +298,6 @@ def registrar_rotas(app: Flask) -> None:
         fim = regras.liberar_cadastro(banco(), agora(), prof["id"], turma)
         return jsonify({"turma": turma, "liberado_ate": para_texto(fim)}), 201
 
-    @app.post("/api/professor/alunos/<int:aluno_id>/liberar-pin")
-    def professor_liberar_aluno(aluno_id):
-        prof = professor_autenticado()
-        fim = regras.liberar_pin_do_aluno(banco(), agora(), prof["id"], aluno_id)
-        return jsonify({"liberado_ate": para_texto(fim)}), 201
-
     @app.delete("/api/professor/alunos/<int:aluno_id>/pin")
     def professor_apagar_pin(aluno_id):
         prof = professor_autenticado()
@@ -415,4 +409,14 @@ def registrar_rotas(app: Flask) -> None:
         senha = str(corpo_json().get("senha", ""))
         with tentativa_de_senha(f"maquina:{maquina['id']}"):
             regras.desbloqueio_maquina_pelo_adm(banco(), agora(), maquina, senha)
+        return jsonify({"ok": True, "maquina": maquina["nome"]})
+
+    @app.post("/api/notebook/senha-do-dia")
+    def notebook_senha_do_dia():
+        # A senha do dia, digitada no campo do PIN da tela de login. Libera o
+        # notebook como o desbloqueio do adm; certa ou errada, vai para a auditoria.
+        maquina = maquina_em_login()
+        senha = str(corpo_json().get("senha", ""))
+        with tentativa_de_senha(f"maquina:{maquina['id']}"):
+            regras.entrar_com_senha_do_dia(banco(), agora(), cfg(), maquina, senha)
         return jsonify({"ok": True, "maquina": maquina["nome"]})

@@ -50,6 +50,7 @@ class Ambiente:
         regras.cadastrar_pin(self.con, agora, cfg_servidor, "bruno.lima@escola.example", "2B", "1234", "1234")
         regras.cadastrar_pin(self.con, agora, cfg_servidor, "ana.ficticia@escola.example", "2B", "4321", "4321")
 
+        self.cfg_servidor = cfg_servidor
         app = criar_app(self.caminho, cfg_servidor, relogio=self.relogio)
         self.http = SiteDeTeste(app, threads=4)
         self.url = self.http.url

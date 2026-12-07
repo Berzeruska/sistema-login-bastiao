@@ -59,6 +59,8 @@ INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
 VALIDADE_DO_DESLIGAMENTO_S = 60
 
 _PIN = re.compile(r"[0-9]{4}")
+# A senha do dia (do painel do adm), no campo do PIN: 8 letras/números, com ou sem hífen.
+_SENHA_DO_DIA = re.compile(r"\s*[A-Za-z0-9]{4}[\s-]?[A-Za-z0-9]{4}\s*")
 
 
 @dataclass
@@ -331,6 +333,8 @@ class Nucleo:
         self._mudar_modo(LOGIN, mensagem)
 
     def entrar(self, turma: str, email: str, pin: str) -> Resultado:
+        if _SENHA_DO_DIA.fullmatch(pin or ""):
+            return self.entrar_com_senha_do_dia(pin)  # o adm (ou quem ele mandou) liberando
         turma, email = " ".join((turma or "").split()), chave_email(email)
         if not turma or not email:
             return Resultado(False, "Escolha a turma e digite o e-mail.")
@@ -492,6 +496,26 @@ class Nucleo:
                 return Resultado(False, ADM_SEM_CONEXAO)
             if not resposta.ok or resposta.dados.get("ok") is not True:
                 return Resultado(False, resposta.dados.get("mensagem") or "Senha incorreta.")
+            self._mudar_modo(MANUTENCAO)
+            return Resultado(True)
+
+    def entrar_com_senha_do_dia(self, senha: str) -> Resultado:
+        """Senha do dia no campo do PIN: libera como o desbloqueio do adm (manutenção).
+        Só online; o site confere e registra a entrada."""
+        with self._trava:
+            if self.modo != LOGIN:
+                return Resultado(False, "Já existe uma sessão aberta.")
+            try:
+                resposta = self._pedir("POST", "/api/notebook/senha-do-dia", {"senha": senha})
+            except TokenRecusado:
+                return Resultado(False, MAQUINA_RECUSADA)
+            except LimiteDePedidos:
+                return self._sem_servidor()
+            except SemRede:
+                return Resultado(False, SEM_CONEXAO)
+            if not resposta.ok or resposta.dados.get("ok") is not True:
+                return Resultado(False, "Dados não conferem." if resposta.erro == "senha_incorreta"
+                                 else resposta.dados.get("mensagem") or "Dados não conferem.")
             self._mudar_modo(MANUTENCAO)
             return Resultado(True)
 

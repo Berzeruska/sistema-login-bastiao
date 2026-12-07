@@ -66,14 +66,12 @@ def test_cadastro_de_aluno_fora_da_lista_e_recusado(cenario):
 
 
 def test_aceite_pin_so_recriado_depois_que_professor_apaga(com_pin):
-    """Critério: o PIN só é criado com liberação e não é recriado sem o professor apagar."""
+    """Critério: o PIN não é recriado sem alguém excluí-lo no painel; excluído, o aluno cria outro na hora."""
     aluno_id = com_pin.aluno_id("Bruno Exemplo Lima", "2º B")
     assert com_pin.cadastrar(pin="5555").json["erro"] == "pin_ja_cadastrado"
 
     r = com_pin.prof("DELETE", f"/api/professor/alunos/{aluno_id}/pin")
     assert r.status_code == 200
-    assert com_pin.cadastrar(pin="5555").json["erro"] == "cadastro_nao_liberado"  # falta liberar este aluno
-    com_pin.prof("POST", f"/api/professor/alunos/{aluno_id}/liberar-pin")
     assert com_pin.cadastrar(pin="5555").status_code == 201
     assert com_pin.login(pin="1234").json["erro"] == "dados_nao_conferem"
     assert com_pin.login(pin="5555").status_code == 201

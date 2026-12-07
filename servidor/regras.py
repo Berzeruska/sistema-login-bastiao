@@ -13,6 +13,7 @@ import csv
 import hashlib
 import io
 import json
+import hmac
 import math
 import re
 import sqlite3
@@ -22,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import cadeia, seguranca
-from .banco import de_texto, gravar_valor, obter_valor, para_texto, transacao
+from .banco import FUSO_TELA, de_texto, gravar_valor, obter_valor, para_texto, transacao
 from .configuracao import DOMINIOS_PADRAO, Configuracao
 
 TAMANHO_MINIMO_SENHA_PROFESSOR = 10  # sem bloqueio por erros, a senha é a defesa
@@ -436,22 +437,9 @@ def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
                              f"turma:{linha['nome']}")
 
 
-def liberar_pin_do_aluno(con, agora, professor_id, aluno_id) -> datetime:
-    """Reset de PIN esquecido: só este aluno, que teve o PIN excluído. A turma não abre."""
-    _exigir_login_proprio(professor_id)
-    aluno = _aluno(con, aluno_id)
-    if not aluno["ativo"]:
-        raise ErroRegra("aluno_desativado", f"{aluno['nome']} está desativado.", 409)
-    if not aluno["pin_excluido_em"]:
-        raise ErroRegra("pin_nao_excluido", "Só se libera um aluno depois de excluir o PIN dele. O primeiro PIN é "
-                                            "criado com a turma liberada.", 409)
-    return _gravar_liberacao(con, agora, professor_id, aluno["turma_id"], aluno_id, "liberar_pin_do_aluno",
-                             _alvo_aluno(aluno))
-
-
 def apagar_pin(con, agora, professor_id, aluno_id) -> None:
-    """"Excluir PIN" no painel (adm, professor ou operador). Só depois disso o aluno
-    recria o PIN, e com a liberação DELE (liberar_pin_do_aluno). Na auditoria a ação
+    """"Excluir PIN" no painel (adm, professor ou operador). Já libera: o aluno cria
+    outro na hora, em "Primeiro acesso", sem outra liberação. Na auditoria a ação
     continua gravada como "apagar_pin" (a chave entra no hash e não muda)."""
     with transacao(con):
         aluno = _aluno(con, aluno_id)
@@ -582,6 +570,53 @@ def desbloqueio_maquina_pelo_adm(con, agora, maquina, senha) -> None:
     with transacao(con):
         registrar_auditoria(con, agora, "adm", 1, "desbloquear_maquina", f"maquina:{maquina['nome']}",
                             {"numero_fisico": maquina["numero_fisico"]})
+
+
+# ------------------------------------------------------------ senha do dia
+
+# Sem letras e números que se confundem (O/0, I/1, L).
+_ALFABETO_SENHA_DO_DIA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+TAMANHO_SENHA_DO_DIA = 8
+
+
+def senha_do_dia(chave_secreta: str, agora: datetime) -> str:
+    """Senha que libera qualquer notebook, digitada no campo do PIN. Muda à meia-noite
+    (horário da escola). Não fica guardada: sai da chave secreta do servidor.json e
+    da data. Só o painel do adm a mostra. Formato: "ABCD-EFGH"."""
+    dia = agora.astimezone(FUSO_TELA).date().isoformat()
+    bruto = hmac.new(chave_secreta.encode(), f"senha-do-dia:{dia}".encode(), hashlib.sha256).digest()
+    letras = "".join(_ALFABETO_SENHA_DO_DIA[b % len(_ALFABETO_SENHA_DO_DIA)] for b in bruto[:TAMANHO_SENHA_DO_DIA])
+    return f"{letras[:4]}-{letras[4:]}"
+
+
+def normalizar_senha_do_dia(texto) -> str:
+    """Aceita minúsculas, espaço e hífen: "abcd efgh" vale "ABCD-EFGH"."""
+    limpo = "".join(c for c in str(texto or "").upper() if c.isalnum())
+    return f"{limpo[:4]}-{limpo[4:]}" if len(limpo) == TAMANHO_SENHA_DO_DIA else ""
+
+
+def entrar_com_senha_do_dia(con, agora, cfg: Configuracao, maquina, senha) -> None:
+    """Libera o notebook (modo manutenção, como o desbloqueio do adm). Certa ou
+    errada, fica na auditoria (cadeia de hash) com a máquina."""
+    digitada = normalizar_senha_do_dia(senha)
+    certa = hmac.compare_digest(digitada, senha_do_dia(cfg.chave_secreta, agora))
+    alvo = f"maquina:{maquina['nome']}"
+    with transacao(con):
+        registrar_auditoria(con, agora, "maquina", maquina["id"],
+                            "entrada_senha_do_dia" if certa else "senha_do_dia_errada", alvo,
+                            {"numero_fisico": maquina["numero_fisico"]})
+    if not certa:
+        raise ErroRegra("senha_incorreta", "Senha incorreta.", 403)
+
+
+def entradas_com_senha_do_dia(con, limite: int = 30) -> list[dict]:
+    """Últimas entradas (e tentativas erradas) com a senha do dia, para o painel do adm."""
+    linhas = con.execute(
+        "SELECT a.horario, a.acao, m.nome, m.numero_fisico FROM auditoria a "
+        "LEFT JOIN maquinas m ON m.id = a.ator_id "
+        "WHERE a.ator_tipo = 'maquina' AND a.acao IN ('entrada_senha_do_dia', 'senha_do_dia_errada') "
+        "ORDER BY a.id DESC LIMIT ?", (limite,)).fetchall()
+    return [dict(l) for l in linhas]
 
 
 # -------------------------------------------------------------------- turmas
@@ -844,16 +879,6 @@ def liberacao_ativa(con, agora, turma_id) -> str | None:
     return linha["fim"]
 
 
-def liberacao_do_aluno(con, agora, aluno) -> str | None:
-    """Até quando ESTE aluno pode recriar o PIN (ou None). Uma liberação anterior
-    à última exclusão não vale: cada exclusão pede uma liberação nova."""
-    momento = para_texto(agora)
-    linha = con.execute("SELECT MAX(fim) AS fim FROM liberacoes_cadastro WHERE aluno_id = ? AND inicio >= ? "
-                        "AND inicio <= ? AND fim > ?",
-                        (aluno["id"], aluno["pin_excluido_em"] or momento, momento, momento)).fetchone()
-    return linha["fim"]
-
-
 def turma_liberada(con, agora, turma) -> bool:
     linha = buscar_turma(con, turma)
     return linha is not None and liberacao_ativa(con, agora, linha["id"]) is not None
@@ -865,10 +890,7 @@ def cadastrar_pin(con, agora, cfg: Configuracao, email, turma, pin, confirmacao,
         raise ErroRegra("pin_nao_confere", "Os dois PINs digitados são diferentes.")
     aluno = _buscar_aluno(con, email, turma)
     if aluno is not None and aluno["pin_excluido_em"]:
-        # PIN esquecido: a turma aberta não basta, precisa da liberação dele.
-        if liberacao_do_aluno(con, agora, aluno) is None:
-            raise ErroRegra("cadastro_nao_liberado", "Seu PIN foi excluído. Peça ao professor ou ao operador para "
-                                                     "liberar você.", 403)
+        pass  # PIN excluído no painel: a exclusão já libera este aluno a criar outro
     elif not turma_liberada(con, agora, turma):
         raise ErroRegra("cadastro_nao_liberado", "O cadastro de PIN desta turma não está liberado.", 403)
     if aluno is None:
@@ -881,9 +903,7 @@ def cadastrar_pin(con, agora, cfg: Configuracao, email, turma, pin, confirmacao,
             raise ErroRegra("acesso_nao_autorizado", MENSAGEM_ACESSO_NAO_AUTORIZADO, 403)
         if aluno["pin_hash"] is not None:
             raise ErroRegra("pin_ja_cadastrado",
-                            "Este aluno já tem PIN. Se esqueceu, peça ao professor ou ao operador.", 409)
-        if aluno["pin_excluido_em"] and liberacao_do_aluno(con, agora, aluno) is None:
-            raise ErroRegra("cadastro_nao_liberado", "Seu PIN foi excluído agora. Peça para liberarem você.", 403)
+                            "Este aluno já tem PIN. Se esqueceu, peça para excluírem o PIN no painel.", 409)
         con.execute("UPDATE alunos SET pin_hash = ?, tentativas_erradas = 0, pin_excluido_em = NULL WHERE id = ?",
                     (pin_hash, aluno["id"]))
 

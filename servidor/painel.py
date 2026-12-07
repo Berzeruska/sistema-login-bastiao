@@ -440,8 +440,7 @@ def turmas():
     alunos, liberada_ate = [], None
     if escolhida:
         for a in con.execute("SELECT * FROM alunos WHERE turma_id = ? ORDER BY ativo DESC, nome", (escolhida["id"],)):
-            alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora()),
-                           "liberado_ate": regras.liberacao_do_aluno(con, agora(), a) if a["pin_excluido_em"] else None})
+            alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
         liberada_ate = regras.liberacao_ativa(con, agora(), escolhida["id"])
     return render_template("painel/turmas.html", turmas=regras.listar_turmas(con), alunos=alunos,
                            amarelos=regras.alunos_para_redefinir_pin(con), maximo=regras.MAXIMO_PINS_ERRADOS,
@@ -475,19 +474,8 @@ def apagar_pin(aluno_id):
     if request.method == "GET" or request.form.get("confirmado") != "sim":
         return render_template("painel/confirmar_apagar_pin.html", aluno=aluno)
     executar(regras.apagar_pin, banco(), agora(), ator_id(), aluno_id,
-             sucesso=f"PIN de {aluno['nome']} excluído. Para ele criar outro, use “Liberar novo PIN” na linha dele.")
+             sucesso=f"PIN de {aluno['nome']} excluído. Ele já pode criar outro em “Primeiro acesso”.")
     return redirect(url_for("painel.turmas", turma=aluno["turma_id"]))
-
-
-@painel.post("/alunos/<int:aluno_id>/liberar-pin")
-@exigir_login("professor", "operador")
-def liberar_pin_do_aluno(aluno_id):
-    fim, ok = executar(regras.liberar_pin_do_aluno, banco(), agora(), ator_id(), aluno_id)
-    aluno, existe = executar(regras._aluno, banco(), aluno_id) if ok else (None, False)
-    if ok:
-        flash(f"{aluno['nome']} pode criar o PIN novo até {para_tela(para_texto(fim))[-8:-3]}, em “Primeiro acesso”. "
-              "Só este aluno.", "ok")
-    return redirect(url_for("painel.turmas", turma=aluno["turma_id"] if existe else request.form.get("turma")))
 
 
 @painel.post("/alunos/<int:aluno_id>/zerar-tentativas")
@@ -611,7 +599,10 @@ def maquinas():
         hash_local = hash_da_versao()
     except Exception:  # noqa: BLE001 — o servidor pode estar instalado sem a pasta do cliente
         hash_local = None
-    return render_template("painel/maquinas.html", maquinas=lista, versoes=versoes, hash_local=hash_local)
+    return sem_cache(render_template("painel/maquinas.html", maquinas=lista, versoes=versoes, hash_local=hash_local,
+                                     senha_do_dia=regras.senha_do_dia(current_app.config["BASTIAO"].chave_secreta,
+                                                                      agora()),
+                                     entradas_senha_do_dia=regras.entradas_com_senha_do_dia(con)))
 
 
 def _mostrar_token(nome, token, titulo):

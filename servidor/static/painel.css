@@ -137,3 +137,6 @@ code.token { display: block; font-size: 17px; padding: 14px; background: #111a24
 .amarela p { margin: 0 0 12px; }
 tr.amarelo td { background: #fff4c2; }
 .selo.amarelo { background: #ffd54a; color: #3d2f00; }
+
+/* Senha do dia (Máquinas, só adm): grande, para ditar ou copiar. */
+.senha-do-dia { font-size: 2em; letter-spacing: .1em; margin: .3em 0; }

@@ -157,7 +157,7 @@ def test_comandos_e_opcoes_do_guia_existem():
 
 def test_botoes_e_telas_citados_existem_no_painel():
     html = "\n".join(p.read_text(encoding="utf-8") for p in (RAIZ / "servidor" / "templates").rglob("*.html"))
-    for rotulo in ("Liberar cadastro de PIN", "Excluir PIN", "Liberar novo PIN", "Verificado", "Turmas e PINs",
+    for rotulo in ("Liberar cadastro de PIN", "Excluir PIN", "Senha do dia", "Verificado", "Turmas e PINs",
                    "Professores e operadores", "Importar alunos", "Editar", "Desativar", "Revogar", "Reemitir"):
         assert rotulo in INSTALA or rotulo in ESPEC, rotulo
         assert rotulo in html, rotulo

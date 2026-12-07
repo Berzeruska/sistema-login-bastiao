@@ -36,11 +36,12 @@ O registro diz quem usou e quando. Para atribuir um dano, ele precisa vir junto 
 | Papel | Credencial | Pode | Não pode |
 | --- | --- | --- | --- |
 | Aluno | Turma + e-mail + PIN de 4 dígitos | Entrar, voltar da tela bloqueada, sair | Ver registros; trocar o PIN sozinho |
-| Operador (leigo, sala dos PCs) | Usuário + senha (mín. 10) | Ver registros e alertas; marcar "Verificado"; excluir PIN; liberar PIN (turma e aluno) | Zerar contagem de erros; cadastros; máquinas |
+| Operador (leigo, sala dos PCs) | Usuário + senha (mín. 10) | Ver registros e alertas; marcar "Verificado"; excluir PIN; liberar o cadastro inicial da turma | Zerar contagem de erros; cadastros; máquinas |
 | Professor | Usuário + senha (mín. 10) | O mesmo que o operador; zerar contagem de erros | Cadastros; máquinas |
-| Adm | Usuário fixo `adm` + senha (mín. 12) | Turmas, alunos, máquinas, professores e operadores; importar lista; excluir PIN; zerar contagem; desbloquear notebook; ver tudo | **Liberar PIN** |
+| Adm | Usuário fixo `adm` + senha (mín. 12) | Turmas, alunos, máquinas, professores e operadores; importar lista; excluir PIN; zerar contagem; desbloquear notebook; ver a senha do dia; ver tudo | **Liberar o cadastro da turma** |
 
-- A conta adm é compartilhada. Por isso ela **nunca libera PIN**: liberar é ato de uma pessoa, com login próprio, e a auditoria diz quem foi.
+- A conta adm é compartilhada. Por isso ela **nunca libera a turma** para o cadastro inicial: liberar é ato de uma pessoa, com login próprio, e a auditoria diz quem foi. Excluir o PIN de um aluno ela pode, e a exclusão já deixa aquele aluno criar outro.
+- **Senha do dia:** o painel do adm (*Máquinas*) mostra uma senha de 8 letras e números (ex.: `ABCD-EFGH`) que muda à meia-noite, horário de Brasília. Digitada **no campo do PIN** da tela de login, com internet, ela libera **qualquer notebook** como o desbloqueio do adm (manutenção: "Voltar ao login" ou "Fechar o Bastião"). Não fica guardada em lugar nenhum: sai da chave secreta do `servidor.json` e da data. Toda entrada com ela, e toda tentativa errada, vai para a auditoria (cadeia de hash) com a máquina, e aparece em *Máquinas*. Erros seguidos têm a mesma espera crescente da senha do adm.
 - O adm do software não é o administrador do Windows.
 - Professor e operador trocam a senha inicial no primeiro acesso; o adm não conhece a definitiva.
 
@@ -55,7 +56,7 @@ O registro diz quem usou e quando. Para atribuir um dano, ele precisa vir junto 
 
 1. **Criado uma vez**, em "Primeiro acesso", no notebook, digitado duas vezes. O site guarda só o hash.
 2. **Cadastro inicial:** professor ou operador libera a **turma** por 30 minutos.
-3. **PIN esquecido:** professor, operador ou adm clica em **"Excluir PIN"**, com uma confirmação que nomeia o aluno. Depois, professor ou operador clica em **"Liberar novo PIN"**: vale só para **aquele aluno**, por 30 minutos, e uma vez por exclusão. A turma aberta não vale para quem teve o PIN excluído.
+3. **PIN esquecido:** professor, operador ou adm clica em **"Excluir PIN"**, com uma confirmação que nomeia o aluno. **A exclusão já libera:** o aluno cria outro na hora, em "Primeiro acesso", sem outro passo. Vale só para **aquele aluno** (a turma continua fechada) e uma vez: criado o PIN novo, só outra exclusão abre de novo.
 4. **Erros:** a partir do 5º PIN errado seguido, cada nova tentativa só é aceita **30 segundos** depois da anterior, em qualquer notebook. Não há bloqueio permanente.
 5. **Marca amarela** ("precisa de reset de PIN"): aparece com 5 erros seguidos. É aviso, não incidente. Some com o PIN certo, o PIN excluído ou a contagem zerada; não some com o tempo.
 
@@ -132,7 +133,8 @@ Ajuda muito, se o TI puder: contas de aluno como **usuário padrão**, Gerenciad
 
 - [ ] Aluno cadastrado entra; e-mail desconhecido, turma errada ou aluno desativado não passa.
 - [ ] Sem internet, o notebook não libera.
-- [ ] PIN inicial só com a turma liberada; PIN excluído só volta com a liberação daquele aluno.
+- [ ] PIN inicial só com a turma liberada; com o PIN excluído no painel, aquele aluno cria outro na hora.
+- [ ] A senha do dia, no campo do PIN, libera o notebook e a entrada aparece em *Máquinas*; a de ontem não libera.
 - [ ] A sessão aparece no painel em até 1 minuto, com e-mail, turma e número da máquina.
 - [ ] 2 minutos parado → pede só o PIN do mesmo aluno; "Outro aluno" pede tudo.
 - [ ] 30 minutos bloqueado → encerrada por inatividade, com a saída no momento do bloqueio.
