@@ -22,7 +22,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 - Criado uma única vez, no primeiro acesso, e guardado como hash no site.
 - Só se recria depois que o **operador** (ou o professor, ou o adm) clica em **"Excluir PIN"** no painel, com confirmação que nomeia o aluno. Toda exclusão vai para a auditoria.
-- **Liberação:** o cadastro **inicial** é liberado por **turma** (30 min). Quem libera a turma é o professor ou o operador, **com o login próprio**; a conta adm, compartilhada, nunca libera a turma. O **reset** de PIN esquecido não tem liberação à parte: **excluir o PIN já deixa aquele aluno** criar outro na hora (desde 07/12/2026).
+- **Liberação:** o cadastro **inicial** é liberado por **turma** (30 min). Quem libera a turma é o professor, o operador ou o adm (o adm desde 09/12/2026). O **reset** de PIN esquecido não tem liberação à parte: **excluir o PIN já deixa aquele aluno** criar outro na hora (desde 07/12/2026).
 
 ## Fluxo do aluno
 

@@ -492,11 +492,12 @@ def test_lista_de_turmas_vem_do_servidor_ao_iniciar(amb):
     assert (N.TURMAS, "") in list(amb.nucleo.eventos.queue)
 
 
-def test_turma_nova_chega_em_ate_30_min_ou_quando_a_rede_volta(amb):
+def test_turma_nova_chega_em_ate_1_min_ou_quando_a_rede_volta(amb):
+    amb.avancar(seconds=1)
     regras.criar_turma(amb.con, amb.relogio(), SENHA_ADM, "1º DS")
-    amb.avancar(minutes=29)
+    amb.avancar(seconds=30)
     assert "1º DS" not in amb.nucleo.turmas
-    amb.avancar(minutes=1)
+    amb.avancar(seconds=30)
     assert amb.nucleo.turmas == ["1º DS", "2º B", "3º A"]
     regras.criar_turma(amb.con, amb.relogio(), SENHA_ADM, "2º DS")
     amb.cair_rede()

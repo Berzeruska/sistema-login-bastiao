@@ -53,7 +53,7 @@
       {% if liberada_ate %}<span class="selo bom">Cadastro de PIN liberado até {{ (liberada_ate|hora)[-8:-3] }}</span>
       {% else %}<span class="selo">Cadastro de PIN fechado</span>{% endif %}
     </div>
-    {% if usuario.tipo != 'adm' %}<button type="submit">Liberar cadastro de PIN por 30 min</button>{% endif %}
+    <button type="submit">Liberar cadastro de PIN por 30 min</button>
   </form>
 </div>
 <div class="rolagem cartao tabela">

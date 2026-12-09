@@ -408,13 +408,6 @@ def _recusar_operador(con, professor_id) -> None:
         raise ErroRegra("sem_permissao", "O operador não pode fazer isto. Peça a um professor ou ao adm.", 403)
 
 
-def _exigir_login_proprio(professor_id) -> None:
-    """Liberar PIN é ato de uma pessoa: professor ou operador, com o login dele."""
-    if professor_id is None:
-        raise ErroRegra("use_login_proprio", "A liberação de PIN é feita pelo professor ou pelo operador, com o "
-                                             "login próprio. A conta adm não libera.", 403)
-
-
 def _gravar_liberacao(con, agora, professor_id, turma_id, aluno_id, acao, alvo) -> datetime:
     fim = agora + DURACAO_LIBERACAO
     with transacao(con):
@@ -426,13 +419,29 @@ def _gravar_liberacao(con, agora, professor_id, turma_id, aluno_id, acao, alvo) 
     return fim
 
 
+def _chave_liberacao_adm(turma_id) -> str:
+    return f"liberacao_adm:turma:{turma_id}"
+
+
 def liberar_cadastro(con, agora, professor_id, turma) -> datetime:
-    """Cadastro INICIAL: a turma inteira, para quem nunca teve PIN."""
-    _exigir_login_proprio(professor_id)
+    """Cadastro INICIAL: a turma inteira, para quem nunca teve PIN.
+
+    Professor, operador ou o adm (desde 09/12/2026). A do adm fica na tabela de
+    configuração (a de liberações só aceita professor e operador) e na auditoria.
+    """
     linha = buscar_turma(con, turma)
     if linha is None or not con.execute("SELECT 1 FROM alunos WHERE turma_id = ? AND ativo = 1",
                                         (linha["id"],)).fetchone():
         raise ErroRegra("turma_nao_encontrada", f"Não há alunos na turma {_limpar(turma)!r}.", 404)
+    if professor_id is None:
+        fim = agora + DURACAO_LIBERACAO
+        with transacao(con):
+            con.execute("INSERT INTO configuracao (chave, valor) VALUES (?, ?) "
+                        "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+                        (_chave_liberacao_adm(linha["id"]), para_texto(fim)))
+            registrar_auditoria(con, agora, "adm", 1, "liberar_cadastro_pin", f"turma:{linha['nome']}",
+                                {"ate": para_texto(fim)})
+        return fim
     return _gravar_liberacao(con, agora, professor_id, linha["id"], None, "liberar_cadastro_pin",
                              f"turma:{linha['nome']}")
 
@@ -529,6 +538,50 @@ def reemitir_token(con, agora, senha_adm, nome) -> str:
         registrar_auditoria(con, agora, "adm", 1, "reemitir_token", f"maquina:{nome}",
                             {"revogada_em": maquina["revogada_em"], "numero_fisico": maquina["numero_fisico"]})
     return token
+
+
+# ------------------------------------------------- desligar o bloqueio (adm)
+
+_CHAVE_BLOQUEIO = "bloqueio_desligado"  # {"todas": bool, "maquinas": [id, ...]}
+
+
+def estado_do_bloqueio(con) -> dict:
+    try:
+        dados = json.loads(obter_valor(con, _CHAVE_BLOQUEIO) or "{}")
+    except ValueError:
+        dados = {}
+    maquinas = dados.get("maquinas") if isinstance(dados, dict) else None
+    return {"todas": bool(isinstance(dados, dict) and dados.get("todas") is True),
+            "maquinas": sorted({m for m in (maquinas or []) if type(m) is int})}
+
+
+def bloqueio_desligado(con, maquina) -> bool:
+    """O adm desligou o bloqueio deste notebook (ou de todos)? Então o programa se fecha sozinho."""
+    estado = estado_do_bloqueio(con)
+    return estado["todas"] or maquina["id"] in estado["maquinas"]
+
+
+def mudar_bloqueio(con, agora, senha_adm, ligado: bool, nome_maquina: str | None = None) -> None:
+    """Desliga (ou religa) o bloqueio de todos os notebooks, ou de um só.
+
+    Desligado, o programa do notebook se fecha sozinho em até 1 minuto (com
+    internet), e ao abrir de novo também se fecha: dá para testar, configurar
+    e até apagar a pasta. Religado, volta a travar na próxima abertura (logon).
+    """
+    exigir_adm(con, agora, senha_adm, "mudar_bloqueio")
+    with transacao(con):
+        estado = estado_do_bloqueio(con)
+        if nome_maquina is None:
+            estado = {"todas": not ligado, "maquinas": [] if ligado else estado["maquinas"]}
+            alvo = "maquinas:todas"
+        else:
+            maquina = _maquina_por_nome(con, nome_maquina)
+            ids = set(estado["maquinas"]) - {maquina["id"]} if ligado else set(estado["maquinas"]) | {maquina["id"]}
+            estado = {"todas": estado["todas"], "maquinas": sorted(ids)}
+            alvo = f"maquina:{maquina['nome']}"
+        con.execute("INSERT INTO configuracao (chave, valor) VALUES (?, ?) "
+                    "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor", (_CHAVE_BLOQUEIO, json.dumps(estado)))
+        registrar_auditoria(con, agora, "adm", 1, "ligar_bloqueio" if ligado else "desligar_bloqueio", alvo)
 
 
 _NUMERO_DA_MAQUINA = re.compile(r"[A-Za-z0-9-]{1,20}")
@@ -912,7 +965,9 @@ def liberacao_ativa(con, agora, turma_id) -> str | None:
     momento = para_texto(agora)
     linha = con.execute("SELECT MAX(fim) AS fim FROM liberacoes_cadastro WHERE turma_id = ? AND aluno_id IS NULL "
                         "AND inicio <= ? AND fim > ?", (turma_id, momento, momento)).fetchone()
-    return linha["fim"]
+    do_adm = obter_valor(con, _chave_liberacao_adm(turma_id))
+    fins = [f for f in (linha["fim"], do_adm if do_adm and do_adm > momento else None) if f]
+    return max(fins) if fins else None
 
 
 def turma_liberada(con, agora, turma) -> bool:

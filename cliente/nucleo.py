@@ -54,7 +54,8 @@ MAQUINA_RECUSADA = "Este notebook não está autorizado no servidor — chame o 
 
 ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
 LIMITE_TELA_BLOQUEADA = timedelta(minutes=30)
-INTERVALO_TURMAS = timedelta(minutes=30)
+# Também traz o aviso de "bloqueio desligado pelo adm": por isso, a cada minuto.
+INTERVALO_TURMAS = timedelta(minutes=1)
 INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
 VALIDADE_DO_DESLIGAMENTO_S = 60
 
@@ -93,6 +94,7 @@ class Nucleo:
         self._ultimo_sinal: datetime | None = None
         self._ultimas_turmas: datetime | None = None
         self.turmas: list[str] = []  # só na memória; vem do servidor
+        self.bloqueio_desligado = False  # o adm desligou no painel: o programa se fecha
         self._ultimo_uso_sem_sessao: datetime | None = None
         # False no modo --dev: janela comum, que perde a frente o tempo todo
         # sem que isso seja burla. E durante o desligamento, nada é burla.
@@ -519,6 +521,16 @@ class Nucleo:
             self._mudar_modo(MANUTENCAO)
             return Resultado(True)
 
+    def sair_porque_o_adm_desligou(self) -> bool:
+        """O adm desligou o bloqueio no painel: encerra a sessão aberta (se houver)
+        e autoriza a saída, para a vigia não reabrir. Só vale com o aviso do site."""
+        if not self.bloqueio_desligado:
+            return False
+        self.desligamento()
+        with self._trava:
+            self.saida_autorizada = True
+        return True
+
     def precisa_reconfigurar(self) -> bool:
         """O site recusou o token (o número foi configurado em outro notebook, ou a
         máquina foi revogada) e ninguém está usando: volta a pedir o número."""
@@ -547,6 +559,8 @@ class Nucleo:
         if isinstance(vigia, dict):  # o site ajusta, dentro de uma faixa segura
             self.detector.limite_s = na_faixa(vigia.get("segundos"), FAIXA_LIMITE_S, LIMITE_S)
             self.detector.tolerancia_s = na_faixa(vigia.get("tolerancia"), FAIXA_TOLERANCIA_S, TOLERANCIA_S)
+        if resposta.ok:
+            self.bloqueio_desligado = resposta.dados.get("bloqueio_desligado") is True
         if isinstance(turmas, list) and turmas != self.turmas:
             self.turmas = [str(t) for t in turmas]
             self.eventos.put((TURMAS, ""))

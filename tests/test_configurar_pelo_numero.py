@@ -9,6 +9,7 @@ import pytest
 
 from servidor import cadeia, regras
 from tests.test_online_etapa7 import OUTRO_ZIP, ZIP
+from tests.test_cliente import amb  # noqa: F401 (fixture)
 from tests.test_painel import Navegador, adm, app, nav, prof  # noqa: F401 (fixtures)
 
 
@@ -92,3 +93,53 @@ def test_zip_grande_passa_so_para_o_adm(adm, app):  # noqa: F811
 def test_professor_nao_publica(prof, con):  # noqa: F811
     assert "Programa novo" not in prof.texto("/painel/baixar")
     assert _enviar_zip(prof, ZIP).status_code == 403 and regras.cliente_publicado(con) is None
+
+
+# ================================================ desligar o bloqueio (adm)
+
+def _desligado(cenario, token=None):
+    return cenario.nb("GET", "/api/notebook/turmas", token=token).json["bloqueio_desligado"]
+
+
+def test_adm_desliga_e_religa_o_bloqueio_de_todos_pelo_painel(adm, con, cenario):  # noqa: F811
+    assert _desligado(cenario) is False
+    texto = adm.enviar("/painel/bloqueio", {"ligado": "0"}).get_data(as_text=True)
+    assert "Bloqueio DESLIGADO em todos os notebooks" in texto and "Ligar o bloqueio em todos" in texto
+    assert _desligado(cenario) is True and _desligado(cenario, cenario.token_nb2) is True
+    adm.enviar("/painel/bloqueio", {"ligado": "1"})
+    assert _desligado(cenario) is False
+    acoes = [a["acao"] for a in cenario.auditoria() if a["acao"].endswith("_bloqueio")]
+    assert acoes == ["desligar_bloqueio", "ligar_bloqueio"] and cadeia.verificar_tudo(con) == []
+
+
+def test_desligar_so_um_notebook(adm, cenario):  # noqa: F811
+    nome = cenario.con.execute("SELECT nome FROM maquinas ORDER BY id LIMIT 1").fetchone()["nome"]
+    adm.enviar("/painel/bloqueio", {"ligado": "0", "maquina": nome})
+    assert _desligado(cenario) is True and _desligado(cenario, cenario.token_nb2) is False
+    adm.enviar("/painel/bloqueio", {"ligado": "1", "maquina": nome})
+    assert _desligado(cenario) is False
+
+
+def test_professor_nao_desliga_o_bloqueio(prof, cenario):  # noqa: F811
+    assert prof.enviar("/painel/bloqueio", {"ligado": "0"}).status_code == 403
+    assert _desligado(cenario) is False
+
+
+def test_notebook_fecha_sozinho_quando_o_adm_desliga(amb, cfg):  # noqa: F811
+    from cliente import nucleo as N
+    from tests.conftest import SENHA_ADM
+    assert amb.nucleo.entrar("2º B", "bruno.lima@escola.example", "1234").ok  # aluno usando
+    assert not amb.nucleo.sair_porque_o_adm_desligou()
+    regras.mudar_bloqueio(amb.con, amb.relogio(), SENHA_ADM, False)
+    amb.avancar(seconds=61)  # o aviso chega na consulta de cada minuto
+    assert amb.nucleo.bloqueio_desligado and amb.nucleo.sair_porque_o_adm_desligou()
+    assert amb.nucleo.saida_autorizada and amb.nucleo.modo == N.LOGIN
+    amb.avancar(seconds=2)  # a sessão do aluno foi encerrada no site
+    assert amb.sessoes()[0]["saida"] is not None
+
+
+def test_sem_aviso_do_site_nao_fecha(amb):  # noqa: F811
+    amb.avancar(seconds=61)
+    amb.cair_rede()
+    amb.avancar(seconds=61)
+    assert not amb.nucleo.sair_porque_o_adm_desligou() and not amb.nucleo.saida_autorizada

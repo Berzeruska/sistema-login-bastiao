@@ -156,6 +156,7 @@ class App:
         self._ocupado = False
         self._manutencao = None
 
+        self._fechar_depois = False
         self._avisos = []  # um rótulo de BURLA DO LOGIN em cada tela que cobre o notebook
         self.quadros = {
             "login": self._montar_login(),
@@ -411,8 +412,11 @@ class App:
             self.root.after(250, self._laco)
 
     def _um_passo(self):
-        if self.nucleo.precisa_reconfigurar():
-            self.root.quit()  # rodar() fecha; quem abriu apaga a configuração e a vigia reabre pedindo o número
+        if self.nucleo.precisa_reconfigurar() or self.nucleo.sair_porque_o_adm_desligou():
+            # rodar() fecha a janela. Token recusado: quem abriu apaga a configuração e a
+            # vigia reabre pedindo o número. Bloqueio desligado: saída autorizada, nada reabre.
+            self._fechar_depois = True
+            self.root.quit()
             return
         while True:
             try:
@@ -436,5 +440,5 @@ class App:
 
     def rodar(self):
         self.root.mainloop()
-        if self.nucleo.precisa_reconfigurar():
+        if self._fechar_depois:
             self.root.destroy()

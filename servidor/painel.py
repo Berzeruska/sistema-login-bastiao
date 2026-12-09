@@ -452,7 +452,7 @@ def turmas():
 
 
 @painel.post("/turmas/liberar")
-@exigir_login("professor", "operador")
+@exigir_login("professor", "operador", "adm")
 def liberar_turma():
     turma = _turma_por_id(request.form.get("turma"))
     if turma is None:
@@ -606,7 +606,8 @@ def maquinas():
     return sem_cache(render_template("painel/maquinas.html", maquinas=lista, versoes=versoes, hash_local=hash_local,
                                      senha_do_dia=regras.senha_do_dia(current_app.config["BASTIAO"].chave_secreta,
                                                                       agora()),
-                                     entradas_senha_do_dia=regras.entradas_com_senha_do_dia(con)))
+                                     entradas_senha_do_dia=regras.entradas_com_senha_do_dia(con),
+                                     bloqueio=regras.estado_do_bloqueio(con)))
 
 
 def _mostrar_token(nome, token, titulo):
@@ -622,6 +623,18 @@ def registrar_maquina():
     if not ok:
         return redirect(url_for("painel.maquinas"))
     return _mostrar_token(nome, token, "Máquina registrada")
+
+
+@painel.post("/bloqueio")
+@exigir_login("adm")
+def mudar_bloqueio():
+    ligado = request.form.get("ligado") == "1"
+    nome = request.form.get("maquina") or None
+    quem = nome or "todos os notebooks"
+    executar(regras.mudar_bloqueio, banco(), agora(), ADM_AUTENTICADO, ligado, nome,
+             sucesso=f"Bloqueio LIGADO em {quem}: volta a travar na próxima abertura." if ligado else
+             f"Bloqueio DESLIGADO em {quem}: o programa se fecha sozinho em até 1 minuto (com internet).")
+    return redirect(url_for("painel.maquinas"))
 
 
 @painel.post("/maquinas/<nome>/revogar")

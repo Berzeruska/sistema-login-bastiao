@@ -258,6 +258,7 @@ No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e
 
 - **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
 - **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, ou a **senha do dia** (painel, *Máquinas*) no campo do PIN; as duas **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar: apague a pasta antiga e extraia a nova no mesmo lugar.
+- **Desligar o bloqueio** (testar, configurar, desinstalar): painel, *Máquinas → Bloqueio → Desligar* (todos) ou *Desligar* na linha do notebook. Com internet, o programa se fecha em até 1 minuto; aí dá para apagar a pasta. *Ligar* de novo: volta a travar no próximo logon.
 - **Trocar o número, ou notebook substituído:** digite o número no notebook novo; o antigo deixa de valer e volta a pedir o número. Notebook extraviado: *Máquinas → Revogar*.
 
 ### 7.1 A trava: cortina, não porta

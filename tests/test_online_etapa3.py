@@ -130,10 +130,12 @@ def test_rota_de_liberar_aluno_nao_existe_mais(com_pin):
     assert not hasattr(regras, "liberar_pin_do_aluno")
 
 
-def test_conta_adm_nunca_libera_a_turma(com_pin, operador_id):
+def test_adm_tambem_libera_a_turma(com_pin, operador_id):
+    # Desde 09/12/2026 o adm libera (antes, só professor e operador).
     con, agora = com_pin.con, com_pin.relogio()
-    _excluir(com_pin, None)  # excluir, o adm pode
-    assert _codigo(regras.liberar_cadastro, con, agora, None, "2B") == "use_login_proprio"
+    fim = regras.liberar_cadastro(con, agora, None, "2B")
+    assert regras.turma_liberada(con, agora, "2B") and fim == agora + regras.DURACAO_LIBERACAO
+    assert not regras.turma_liberada(con, fim, "2B")  # 30 min depois, fecha
 
 
 def test_operador_exclui_pelo_painel_e_o_aluno_ja_pode_criar(oper, con, relogio, cfg):

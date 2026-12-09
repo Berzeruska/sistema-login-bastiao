@@ -2,7 +2,24 @@
 {% block titulo %}Máquinas{% endblock %}
 {% block conteudo %}
 <h1>Máquinas</h1>
-<p class="sub">Cada notebook tem um token próprio, mostrado uma única vez ao registrar ou reemitir.</p>
+<p class="sub">Cada notebook se cadastra sozinho quando alguém digita o número dele na primeira abertura do programa.</p>
+
+<div class="cartao">
+  <h2>Bloqueio</h2>
+  {% if bloqueio.todas %}
+  <p><span class="selo ruim">DESLIGADO em todos os notebooks</span> O programa se fecha sozinho ao abrir (com internet). Dá para testar, configurar e apagar a pasta.</p>
+  <form method="post" action="{{ url_for('painel.mudar_bloqueio') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="ligado" value="1">
+    <button type="submit">Ligar o bloqueio em todos</button>
+  </form>
+  {% else %}
+  <p><span class="selo bom">Ligado</span> Desligar fecha o programa em todos os notebooks em até 1 minuto (precisa de internet). Religado, volta a travar na próxima abertura do Windows.</p>
+  <form method="post" action="{{ url_for('painel.mudar_bloqueio') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="ligado" value="0">
+    <button class="perigo" type="submit">Desligar o bloqueio em todos</button>
+  </form>
+  {% endif %}
+</div>
 
 <div class="cartao">
   <h2>Senha do dia</h2>
@@ -30,7 +47,7 @@
 
 <div class="rolagem cartao tabela">
 <table>
-  <thead><tr><th>Máquina</th><th>Número físico</th><th>Versão do cliente</th><th>Último uso</th><th>Token</th></tr></thead>
+  <thead><tr><th>Máquina</th><th>Número físico</th><th>Versão do cliente</th><th>Último uso</th><th>Bloqueio</th><th>Token</th></tr></thead>
   <tbody>
   {% for m in maquinas %}
     <tr class="{{ 'inativo' if m.revogada_em }}">
@@ -45,6 +62,16 @@
       <td>{% if m.versao_status == 'ok' %}<span class="selo bom">oficial</span>{% elif m.versao_status == 'desconhecida' %}<span class="selo ruim">desconhecida</span>{% elif m.versao_status == 'ausente' %}<span class="selo ruim">sem versão</span>{% else %}<span class="selo">ainda não conectou</span>{% endif %}</td>
       <td class="nowrap">{{ m.ultimo_uso|hora if m.ultimo_uso else '—' }}</td>
       <td class="nowrap">
+        {% set desligado = m.id in bloqueio.maquinas %}
+        {% if bloqueio.todas %}<span class="selo ruim">desligado (todos)</span>{% else %}
+        <form class="junto" method="post" action="{{ url_for('painel.mudar_bloqueio') }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="maquina" value="{{ m.nome }}">
+          <input type="hidden" name="ligado" value="{{ '1' if desligado else '0' }}">
+          {% if desligado %}<span class="selo ruim">desligado</span> <button class="pequeno" type="submit">Ligar</button>
+          {% else %}<button class="pequeno secundario" type="submit">Desligar</button>{% endif %}
+        </form>{% endif %}
+      </td>
+      <td class="nowrap">
         {% if m.revogada_em %}
           <span class="selo ruim">revogada {{ (m.revogada_em|hora)[:10] }}</span>
           <form class="junto" method="post" action="{{ url_for('painel.reemitir_token', nome=m.nome) }}">
@@ -58,7 +85,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="5" class="vazio">Nenhuma máquina registrada.</td></tr>
+    <tr><td colspan="6" class="vazio">Nenhuma máquina registrada.</td></tr>
   {% endfor %}
   </tbody>
 </table>

@@ -290,11 +290,12 @@ def test_professor_zera_a_contagem_de_erros(prof, con, relogio, cfg, maquina):
     assert regras.login_aluno(con, relogio(), cfg, maquina, "bruno.lima@escola.example", "2B", "1234")
 
 
-def test_adm_nao_libera_pin_pela_conta_compartilhada(adm, con):
+def test_adm_libera_o_cadastro_de_pin_pelo_painel(adm, con):
     texto = adm.texto("/painel/turmas?turma=1")
-    assert "Liberar cadastro de PIN por" not in texto and "Liberar novo PIN" not in texto
-    assert adm.enviar("/painel/turmas/liberar", {"turma": "1"}).status_code == 403
-    assert auditoria(con, "liberar_cadastro_pin") == []
+    assert "Liberar cadastro de PIN por" in texto
+    texto = adm.enviar("/painel/turmas/liberar", {"turma": "1"}).get_data(as_text=True)
+    assert "Cadastro de PIN liberado até" in texto
+    assert [a["ator_tipo"] for a in auditoria(con, "liberar_cadastro_pin")] == ["adm"]
     assert cadeia.verificar_tudo(con) == []
 
 
