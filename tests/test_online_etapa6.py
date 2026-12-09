@@ -158,7 +158,7 @@ def test_comandos_e_opcoes_do_guia_existem():
 def test_botoes_e_telas_citados_existem_no_painel():
     html = "\n".join(p.read_text(encoding="utf-8") for p in (RAIZ / "servidor" / "templates").rglob("*.html"))
     for rotulo in ("Liberar cadastro de PIN", "Excluir PIN", "Senha do dia", "Verificado", "Turmas e PINs",
-                   "Professores e operadores", "Importar alunos", "Editar", "Desativar", "Revogar", "Reemitir"):
+                   "Professores e operadores", "Importar alunos", "Editar", "Desativar", "Revogar", "Publicar"):
         assert rotulo in INSTALA or rotulo in ESPEC, rotulo
         assert rotulo in html, rotulo
     tela = (RAIZ / "cliente" / "tela.py").read_text(encoding="utf-8")
@@ -177,7 +177,7 @@ def test_proxy_do_guia_combina_com_o_programa():
 
 
 def test_o_que_depende_da_etapa_7_esta_marcado():
-    assert INSTALA.count("**[etapa 7]**") >= 3
+    assert INSTALA.count("**[etapa 7]**") >= 2  # a publicação do programa já não depende dela (09/12)
     assert "não num VPS real, nem com certificado público" in INSTALA and "ainda não no PythonAnywhere" in INSTALA
     assert "Pedir autorização antes do push" in CLAUDE_ATUAL
 

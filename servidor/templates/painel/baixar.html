@@ -17,10 +17,17 @@
     <li>O TI já liberou este programa no antivírus e no SmartScreen? Se não, fale com ele antes.</li>
     <li>No <span class="mono">Bastiao.zip</span>: botão direito, <em>Propriedades</em>, <em>Desbloquear</em>. Depois, <em>Extrair tudo</em>, numa pasta fixa (por exemplo <span class="mono">%LOCALAPPDATA%</span>). Não deixe em Downloads nem abra de dentro do .zip.</li>
     <li>A pasta <span class="mono">Bastiao</span> fica inteira: não apague, não separe e não ponha nada nela. Senão o notebook aparece como suspeito ou não abre.</li>
-    <li>Abra o <span class="mono">Bastiao.exe</span> de dentro dela. Na primeira vez, informe o endereço deste site, o número escrito atrás do notebook e o token da máquina.</li>
+    <li>Abra o <span class="mono">Bastiao.exe</span> de dentro dela. Na primeira vez, digite só o <strong>número escrito atrás do notebook</strong>. Pronto: daí em diante a tela pede o login do aluno.</li>
   </ol>
 </div>
 {% else %}
-<div class="msg aviso">O programa ainda não foi publicado. Quem cuida do servidor usa o comando <span class="mono">publicar-cliente</span>.</div>
+<div class="msg aviso">O programa ainda não foi publicado.</div>
+{% endif %}
+{% if usuario.tipo == 'adm' %}
+<form class="linha cartao" method="post" action="{{ url_for('painel.publicar_programa') }}" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label>Programa novo (o <span class="mono">Bastiao.zip</span> do GitHub) <input type="file" name="arquivo" accept=".zip,application/zip" required></label>
+  <button type="submit">Publicar</button>
+</form>
 {% endif %}
 {% endblock %}

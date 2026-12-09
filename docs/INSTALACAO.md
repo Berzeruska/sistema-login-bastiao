@@ -76,7 +76,7 @@ O `servidor.json` tem o **pepper dos PINs** e a chave dos logins, e calibra o PI
 | `proxies` | Quantos proxies em sequência | 1 |
 | `dominios_email` | Domínios aceitos no e-mail do aluno (exatos) | `["escola.pr.gov.br"]` |
 | `vigia` | BURLA DO LOGIN: `segundos` de uso contínuo (3 a 60) e `tolerancia` ao abrir (5 a 120) | 5 e 10 |
-| `limites` | Tentativas `[pedidos, segundos]`: `maquina`, `aluno`, `painel_ip`, `token_invalido_ip` | 30, 20, 60 e 120 por minuto |
+| `limites` | Tentativas `[pedidos, segundos]`: `maquina`, `aluno`, `painel_ip`, `token_invalido_ip`, `configurar_ip` | 30, 20, 60 e 120 por minuto; configurar pelo número, 20 por minuto |
 | `turnos` | Turnos do filtro de sessões | manhã, tarde e noite |
 | `arquivo_ancora` | Onde gravar as âncoras (caminho absoluto) | `ancoras/ancoras.jsonl` |
 
@@ -170,7 +170,7 @@ O resto é feito no painel, pelo adm (usuário `adm`):
 
 1. **Professores e operadores:** nome, usuário, senha inicial (mínimo 10) e papel. Cada um troca a senha no primeiro acesso.
 2. **Turmas e alunos:** *Importar alunos* (CSV) ou um a um, em *Turmas e PINs*. Confira na prévia as turmas que serão criadas.
-3. **Máquinas:** nome **e número** (o que está escrito atrás do notebook). O **token** aparece uma única vez; sem número no painel, o notebook não é configurado.
+3. **Máquinas:** não precisa cadastrar. Cada notebook se cadastra sozinho quando alguém digita o número dele na primeira abertura do programa.
 4. **Programa dos notebooks:** seção 6.
 
 Os mesmos cadastros por comando: `python -m servidor criar-professor` (com `--papel operador`), `python -m servidor importar-alunos`, `python -m servidor registrar-maquina`.
@@ -240,13 +240,9 @@ Assinar o `.exe` com um certificado de código resolveria a maior parte disto; �
 O programa é uma **pasta** (o `Bastiao.exe` e a `_internal`), entregue num `.zip`; reabre bem mais rápido do que um `.exe` único. É gerado e testado num Windows do **GitHub Actions** (`.github/workflows/exe.yml`), a cada envio ao repositório.
 
 1. No GitHub: *Actions → exe → a execução → Artifacts → Bastiao*. O GitHub entrega um `.zip` com dois arquivos dentro: o `Bastiao.zip` e o `Bastiao.zip.sha256`.
-2. **[etapa 7]** Copie o `Bastiao.zip` (sem extrair) para o VPS, num lugar que o usuário do serviço possa ler (ex.: `/srv`), e publique:
+2. Extraia só esse `.zip` de fora e, no painel (como adm), *Baixar o programa → Programa novo*: escolha o `Bastiao.zip` e *Publicar*. Sem console. (Pelo console também dá: `python -m servidor publicar-cliente /caminho/Bastiao.zip --versao 1.0.0`.)
 
-   ```
-   python -m servidor publicar-cliente /caminho/Bastiao.zip --versao 1.0.0
-   ```
-
-   O comando confere o pacote, põe-no para download no painel e registra a **versão: um hash da pasta inteira**. Um notebook com arquivo alterado, a mais ou a menos fica suspeito. As versões anteriores continuam reconhecidas até todos atualizarem.
+   A publicação confere o pacote, põe-no para download no painel e registra a **versão: um hash da pasta inteira**. Um notebook com arquivo alterado, a mais ou a menos fica suspeito. As versões anteriores continuam reconhecidas até todos atualizarem.
 
 O painel só entrega o arquivo se ele for exatamente o publicado: trocado no disco, é recusado.
 
@@ -255,14 +251,14 @@ O painel só entrega o arquivo se ele for exatamente o publicado: trocado no dis
 1. Entre no painel, *Baixar o programa*. No `Bastiao.zip`: *Propriedades → Desbloquear*, e depois *Extrair tudo* numa pasta fixa, por exemplo `%LOCALAPPDATA%` (fica `%LOCALAPPDATA%\Bastiao\`). Não use Downloads nem abra de dentro do `.zip`: é desse lugar que ele abrirá em cada logon.
    - **Melhor, se o TI puder:** extrair como administrador em `C:\Program Files\Bastiao`, onde o aluno não altera nada. O programa continua rodando sem administrador.
    - A pasta fica inteira: não apague, não separe e não ponha nada nela.
-2. Abra o `Bastiao.exe`. Na primeira vez, ele pede o **endereço do site** (`https://...`), o **número da máquina** e o **token**. O site confirma que o número é o daquele token.
+2. Abra o `Bastiao.exe`. Na primeira vez, ele pede **só o número da máquina** (o escrito atrás do notebook). O endereço do site já vem no programa, e o token o site entrega na hora.
 3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows. Havendo mais de um usuário, abra uma vez em cada.
 
 No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e token. Nenhum dado de aluno, fila ou log.
 
 - **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
 - **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, ou a **senha do dia** (painel, *Máquinas*) no campo do PIN; as duas **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar: apague a pasta antiga e extraia a nova no mesmo lugar.
-- **Token perdido ou notebook extraviado:** no painel, *Máquinas → Revogar*, depois *Reemitir*. Apague o `cliente.json` e configure de novo.
+- **Trocar o número, ou notebook substituído:** digite o número no notebook novo; o antigo deixa de valer e volta a pedir o número. Notebook extraviado: *Máquinas → Revogar*.
 
 ### 7.1 A trava: cortina, não porta
 

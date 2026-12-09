@@ -40,6 +40,7 @@ LIMITES_PADRAO = {
     "aluno": Limite(20, 60),           # login e cadastro de PIN, por aluno
     "painel_ip": Limite(60, 60),       # login do painel e da API de professor, por IP
     "token_invalido_ip": Limite(120, 60),  # pedidos com token de máquina recusado, por IP
+    "configurar_ip": Limite(20, 60),   # notebook se cadastrando pelo número, por IP (a escola é um IP só)
 }
 
 

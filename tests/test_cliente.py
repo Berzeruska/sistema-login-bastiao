@@ -710,14 +710,30 @@ def _main(amb, config, tela, *extra):
     return main(["--config", str(config), *extra], interface=tela)
 
 
-def test_primeira_abertura_pede_a_configuracao_e_segue_para_o_login(amb, tmp_path):
+@pytest.fixture
+def site(amb, monkeypatch):
+    """O endereço vem no programa; nos testes, aponta para o site de teste."""
+    monkeypatch.setenv("BASTIAO_SITE", amb.url)
+    return amb
+
+
+def _maquina(amb, numero):
+    return amb.con.execute("SELECT * FROM maquinas WHERE numero_fisico = ?", (numero,)).fetchone()
+
+
+def test_primeira_abertura_pede_so_o_numero_e_segue_para_o_login(site, tmp_path):
+    amb = site
     config = tmp_path / "pasta" / "cliente.json"
-    tela = InterfaceFalsa(digitar=[(amb.url, "01", amb.token)])
+    tela = InterfaceFalsa(digitar=[("07",)])
     assert _main(amb, config, tela, "--dev") == 0
     assert tela.motivos == ["Este notebook ainda não foi configurado."] and tela.mensagens == [""]
     assert tela.rodou_com is not None  # configurou e já abriu o login
-    assert json.loads(config.read_text()) == {"servidor": amb.url, "numero": "01", "token": amb.token}  # e só isso
+    gravado = json.loads(config.read_text())
+    assert set(gravado) == {"servidor", "numero", "token"} and gravado["servidor"] == amb.url  # e só isso
+    assert gravado["numero"] == "07" and _maquina(amb, "07")["nome"] == "NB-07"
     assert [p.name for p in config.parent.iterdir()] == ["cliente.json"]
+    acao = amb.con.execute("SELECT acao, alvo FROM auditoria ORDER BY id DESC LIMIT 1").fetchone()
+    assert tuple(acao) == ("notebook_configurado", "maquina:NB-07")
     # da segunda vez, não pergunta mais
     tela = InterfaceFalsa()
     assert _main(amb, config, tela, "--dev") == 0 and tela.motivos == []
@@ -729,29 +745,55 @@ def test_sem_configurar_nao_chega_ao_login(amb, tmp_path):
     assert tela.rodou_com is None
 
 
-@pytest.mark.parametrize("numero,token,trecho", [
-    ("", None, "número da máquina"), ("  ", None, "número da máquina"), ("1 2", None, "número da máquina"),
-    ("99", None, "Este token é da máquina NB-ESC-01, de número 01, e não 99"),
-    ("01", "", "token da máquina"), ("01", "curto", "token da máquina"), ("01", "x" * 43, "não aceitou este token"),
-])
-def test_configuracao_errada_nao_e_gravada(amb, tmp_path, numero, token, trecho):
+@pytest.mark.parametrize("numero", ["", "  ", "1 2", "x" * 21, "7/8"])
+def test_numero_errado_nao_e_gravado(site, tmp_path, numero):
     config = tmp_path / "cliente.json"
-    tela = InterfaceFalsa(digitar=[(amb.url, numero, amb.token if token is None else token)])
-    assert _main(amb, config, tela, "--dev") == 1
-    assert trecho in tela.mensagens[0] and not config.exists()
+    tela = InterfaceFalsa(digitar=[(numero,)])
+    assert _main(site, config, tela, "--dev") == 1
+    assert "número da máquina" in tela.mensagens[0] and not config.exists()
 
 
-def test_maquina_sem_numero_no_painel_nao_configura(amb, tmp_path):
-    tela = InterfaceFalsa(digitar=[(amb.url, "02", amb.token2)])
-    assert _main(amb, tmp_path / "c.json", tela, "--dev") == 1
-    assert "ainda não tem número no painel" in tela.mensagens[0]
+def test_numero_que_ja_existe_assume_a_maquina_e_o_token_antigo_para_de_valer(site, tmp_path):
+    amb = site
+    tela = InterfaceFalsa(digitar=[("01",)])
+    assert _main(amb, tmp_path / "c.json", tela, "--dev") == 0
+    assert json.loads((tmp_path / "c.json").read_text())["token"] != amb.token
+    assert amb.con.execute("SELECT COUNT(*) FROM maquinas WHERE numero_fisico = '01'").fetchone()[0] == 1
+    antigo = amb.novo_nucleo()  # o notebook que tinha o número 01 antes
+    antigo.iniciar()
+    assert antigo.token_recusado and antigo.precisa_reconfigurar()
 
 
-def test_site_fora_do_ar_nao_configura(amb, tmp_path):
+def test_token_recusado_apaga_a_configuracao_para_pedir_o_numero_de_novo(site, tmp_path):
+    amb = site
+    assert _main(amb, tmp_path / "novo.json", InterfaceFalsa(digitar=[("01",)]), "--dev") == 0  # outro pega o 01
+    velho = tmp_path / "velho.json"
+    velho.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
+    tela = InterfaceFalsa(acao=lambda nucleo: nucleo.iniciar())
+    assert _main(amb, velho, tela, "--dev") == 0
+    assert not velho.exists()  # na próxima abertura, a tela pede o número
+
+
+def test_site_fora_do_ar_nao_configura(amb, tmp_path, monkeypatch):
+    monkeypatch.setenv("BASTIAO_SITE", FORA_DO_AR)
     config = tmp_path / "c.json"
-    tela = InterfaceFalsa(digitar=[(FORA_DO_AR, "01", amb.token), (amb.url, "01", amb.token)])
-    assert _main(amb, config, tela, "--dev") == 0  # errou, corrigiu e configurou
-    assert "Não consegui falar com o site" in tela.mensagens[0] and tela.mensagens[1] == ""
+    tela = InterfaceFalsa(digitar=[("01",)])
+    assert _main(amb, config, tela, "--dev") == 1
+    assert "Não consegui falar com o site" in tela.mensagens[0] and not config.exists()
+
+
+def test_muitos_cadastros_do_mesmo_ip_esperam(site, tmp_path):
+    for i in range(20):
+        assert _main(site, tmp_path / f"{i}.json", InterfaceFalsa(digitar=[(f"N{i}",)]), "--dev") == 0
+    tela = InterfaceFalsa(digitar=[("N99",)])
+    assert _main(site, tmp_path / "x.json", tela, "--dev") == 1 and "Muitas tentativas" in tela.mensagens[0]
+
+
+def test_o_programa_ja_vem_com_o_site_da_escola(monkeypatch):
+    from cliente import configuracao
+    monkeypatch.delenv("BASTIAO_SITE", raising=False)
+    assert configuracao.site_do_programa() == configuracao.SITE_DO_PROGRAMA
+    assert configuracao.validar_endereco(configuracao.SITE_DO_PROGRAMA) == configuracao.SITE_DO_PROGRAMA
 
 
 @pytest.mark.parametrize("conteudo", ["", "{quebrado", "[]", "{}", '{"servidor": "https://x.example"}',
@@ -811,11 +853,11 @@ def test_http_so_no_dev_e_so_para_a_propria_maquina(url, aceita):
             Servidor(url, "t", "v", permitir_local=True)
 
 
-def test_sem_dev_a_configuracao_local_nao_vale(amb, tmp_path):
+def test_sem_dev_a_configuracao_local_nao_vale(site, tmp_path):
     config = tmp_path / "cliente.json"
-    config.write_text(json.dumps({"servidor": amb.url, "numero": "01", "token": amb.token}))
-    tela = InterfaceFalsa(digitar=[(amb.url, "01", amb.token)])
-    assert _main(amb, config, tela, "--tela") == 1
+    config.write_text(json.dumps({"servidor": site.url, "numero": "01", "token": site.token}))
+    tela = InterfaceFalsa(digitar=[("01",)])
+    assert _main(site, config, tela, "--tela") == 1
     assert "https://" in tela.motivos[0] and "https://" in tela.mensagens[0]
 
 
@@ -1045,15 +1087,14 @@ def test_comando_configurar_gera_arquivo_protegido(amb, tmp_path, capsys):
     import stat
     from cliente.principal import main
     caminho = tmp_path / "cliente.json"
-    base = ["configurar", "--numero", "01", "--config", str(caminho)]
-    assert main([*base, "--servidor", amb.url, f"--token={amb.token}"]) == 1  # http sem --dev
+    base = ["configurar", "--numero", "01", "--config", str(caminho), "--servidor", amb.url]
+    assert main(base) == 1  # http sem --dev
     assert "https://" in capsys.readouterr().err and not caminho.exists()
-    assert main([*base, "--servidor", amb.url, "--token=" + "x" * 43, "--dev"]) == 1
-    assert main([*base, "--servidor", amb.url, f"--token={amb.token}", "--dev"]) == 0
+    assert main([*base, "--dev"]) == 0
     assert set(json.loads(caminho.read_text())) == {"servidor", "numero", "token"}
     if os.name == "posix":
         assert stat.S_IMODE(caminho.stat().st_mode) == 0o600
-    assert main([*base, "--servidor", amb.url, f"--token={amb.token}", "--dev"]) == 1  # não sobrescreve
+    assert main([*base, "--dev"]) == 1  # não sobrescreve
     assert "já existe" in capsys.readouterr().err
 
 
@@ -1172,18 +1213,3 @@ def test_token_gerado_nunca_comeca_com_hifen(monkeypatch):
     assert seguranca.gerar_token() == "_bom"
     monkeypatch.undo()
     assert not any(seguranca.gerar_token().startswith("-") for _ in range(2000))
-
-
-def test_configurar_aceita_token_com_igual_mesmo_com_hifen(amb, tmp_path, monkeypatch):
-    # Token antigo (de antes da correção) pode começar com "-": com "--token=" passa.
-    from cliente import configuracao
-    from cliente.principal import main
-    vistos = {}
-    monkeypatch.setattr(configuracao, "configurar",
-                        lambda caminho, servidor, numero, token, *a: vistos.setdefault("token", token) and
-                        configuracao.ConfiguracaoCliente(servidor, numero, token))
-    caminho = tmp_path / "cliente.json"
-    token = "-" + "a" * 42
-    assert main(["configurar", "--numero", "01", "--config", str(caminho), "--servidor", amb.url,
-                 f"--token={token}", "--dev"]) == 0
-    assert vistos["token"] == token

@@ -145,6 +145,10 @@ def sem_cache(resposta):
 
 @painel.before_request
 def conferir_csrf():
+    if request.endpoint == "painel.publicar_programa" and (usuario_atual() or {}).get("tipo") == "adm":
+        from . import pacote
+        # O .zip do programa passa de 2 MB: só aqui, e só com o adm logado, o limite sobe.
+        request.max_content_length = pacote.MAXIMO_ZIP + 1024 * 1024
     if request.method == "POST":
         enviado = request.form.get("csrf", "")
         esperado = session.get("csrf", "")
@@ -659,6 +663,23 @@ def registrar_versao():
 @exigir_login()
 def baixar():
     return render_template("painel/baixar.html", publicado=regras.cliente_publicado(banco()))
+
+
+@painel.post("/baixar")
+@exigir_login("adm")
+def publicar_programa():
+    """O adm envia o Bastiao.zip que o GitHub Actions gerou. Sem console."""
+    from . import pacote
+    arquivo = request.files.get("arquivo")
+    if arquivo is None or not arquivo.filename:
+        flash("Escolha o arquivo Bastiao.zip.", "erro")
+        return redirect(url_for("painel.baixar"))
+    versao = agora().astimezone(FUSO_TELA).strftime("%Y.%m.%d-%H%M")
+    publicado, ok = executar(regras.publicar_cliente, banco(), agora(), ADM_AUTENTICADO, current_app.config["BANCO"],
+                             arquivo.filename, versao, conteudo=arquivo.read(pacote.MAXIMO_ZIP + 1))
+    if ok:
+        flash(f"Programa publicado (versão {versao}). Os notebooks já podem baixar.", "ok")
+    return redirect(url_for("painel.baixar"))
 
 
 @painel.get("/baixar/Bastiao.zip")

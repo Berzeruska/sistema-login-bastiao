@@ -531,6 +531,42 @@ def reemitir_token(con, agora, senha_adm, nome) -> str:
     return token
 
 
+_NUMERO_DA_MAQUINA = re.compile(r"[A-Za-z0-9-]{1,20}")
+
+
+def configurar_notebook(con, agora, numero) -> tuple[str, str]:
+    """O notebook se cadastra sozinho, só com o número escrito atrás dele.
+
+    Número novo: cria a máquina NB-<número>. Número que já existe: gera um token
+    novo para ela, e o antigo para de valer (é o mesmo notebook reinstalado, ou
+    outro que assumiu o número; fica na auditoria). Devolve (nome, token).
+
+    Não pede senha de propósito: o token só deixa a máquina pedir login, e o
+    login continua exigindo o e-mail e o PIN do aluno, que têm limite próprio.
+    """
+    numero = (numero if isinstance(numero, str) else "").strip().upper()
+    if not _NUMERO_DA_MAQUINA.fullmatch(numero):
+        raise ErroRegra("numero_invalido", "Digite o número da máquina (o que está escrito atrás do notebook).")
+    token = seguranca.gerar_token()
+    with transacao(con):
+        maquina = con.execute("SELECT * FROM maquinas WHERE numero_fisico = ?", (numero,)).fetchone()
+        if maquina:
+            con.execute("UPDATE maquinas SET token_hash = ?, revogada_em = NULL WHERE id = ?",
+                        (seguranca.hash_token(token), maquina["id"]))
+            nome, maquina_id, acao = maquina["nome"], maquina["id"], "notebook_reconfigurado"
+        else:
+            nome, sufixo = f"NB-{numero}", 1
+            while con.execute("SELECT 1 FROM maquinas WHERE nome = ?", (nome,)).fetchone():
+                sufixo += 1
+                nome = f"NB-{numero}-{sufixo}"
+            cursor = con.execute(
+                "INSERT INTO maquinas (nome, token_hash, numero_fisico, criado_em) VALUES (?, ?, ?, ?)",
+                (nome, seguranca.hash_token(token), numero, para_texto(agora)))
+            maquina_id, acao = cursor.lastrowid, "notebook_configurado"
+        registrar_auditoria(con, agora, "maquina", maquina_id, acao, f"maquina:{nome}", {"numero_fisico": numero})
+    return nome, token
+
+
 def _conferir_numero_livre(con, numero_fisico, exceto_id=None):
     if numero_fisico is None:
         return
@@ -1098,7 +1134,7 @@ def _pasta_do_pacote(banco: str | Path) -> Path:
     return Path(banco).resolve().parent / "cliente"
 
 
-def publicar_cliente(con, agora, senha_adm, banco, arquivo, versao: str) -> dict:
+def publicar_cliente(con, agora, senha_adm, banco, arquivo, versao: str, conteudo: bytes | None = None) -> dict:
     """Põe o .zip do programa para download no painel e registra como oficial o hash
     da pasta que sai dele. Devolve o que foi publicado. As versões anteriores
     continuam reconhecidas."""
@@ -1107,11 +1143,12 @@ def publicar_cliente(con, agora, senha_adm, banco, arquivo, versao: str) -> dict
     versao = _limpar(versao)
     if not re.fullmatch(r"[0-9A-Za-z.-]{1,30}", versao):
         raise ErroRegra("versao_invalida", "Informe a versão, ex.: 1.0.0")
-    try:
-        with Path(arquivo).open("rb") as aberto:
-            conteudo = aberto.read(pacote.MAXIMO_ZIP + 1)
-    except OSError as erro:
-        raise ErroRegra("arquivo_ilegivel", f"Não consegui ler {arquivo}: {erro}") from erro
+    if conteudo is None:
+        try:
+            with Path(arquivo).open("rb") as aberto:
+                conteudo = aberto.read(pacote.MAXIMO_ZIP + 1)
+        except OSError as erro:
+            raise ErroRegra("arquivo_ilegivel", f"Não consegui ler {arquivo}: {erro}") from erro
     try:
         conferido = pacote.conferir(conteudo)
     except pacote.ErroPacote as erro:

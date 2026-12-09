@@ -47,9 +47,9 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 ## O número da máquina
 
-- Cada notebook tem um número fixo, posto **manualmente, uma vez**, na configuração inicial do `.exe`.
+- Cada notebook tem um número fixo, posto **manualmente, uma vez**, na configuração inicial do `.exe`: é a **única** coisa que se digita na instalação (decidido em 09/12/2026).
 - É a **única** coisa que fica no PC, junto do endereço do site e do **token da máquina**. **Nenhum dado de aluno, nenhum PIN**, nenhuma fila e nenhum log ficam no notebook.
-- Ao configurar, o site confirma que o token vale e que o número é o daquela máquina no painel. A tela de configuração também cobre o notebook; se o arquivo for apagado ou estragado, ela volta.
+- O endereço do site vem dentro do programa. Ao configurar, o notebook manda o número e o site devolve o token (`POST /api/notebook/configurar`): número novo cria a máquina, número existente passa para este notebook e o anterior volta a pedir o número. A tela de configuração também cobre o notebook; se o arquivo for apagado ou estragado, ou o token for recusado, ela volta.
 - Um note sem número configurado não valida; pede a configuração.
 
 ## Segurança (agora na internet)
@@ -59,7 +59,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 - **Limite de tentativas na rede** (rate limiting) nas rotas de login, porque agora qualquer um na internet alcança a API.
 - **Senha de professor e adm: sem bloqueio por erros** (nem por conta, nem por conta + IP); senão, qualquer um na internet trancaria a conta alheia. A defesa é a senha forte (professor: mínimo 10; adm: mínimo 12), o limite por IP e a espera crescente por IP. Toda senha errada vai para a auditoria. O bloqueio por contagem fica só para o PIN, que é fraco (espera de 30 s). (Decidido em 23/11/2026.)
 - **Desbloqueio do adm só online:** nada que sirva para conferir a senha fica no notebook.
-- Cada máquina tem um **token** emitido no cadastro; o site recusa quem não tem.
+- Cada máquina tem um **token**, entregue ao se configurar pelo número; o site recusa quem não tem.
 - Painel: cookie protegido (CSRF, SameSite, HttpOnly); troca de senha no 1º acesso do professor.
 - Registrar por escrito a autorização da escola/TI para os dados dos alunos (menores) ficarem hospedados.
 

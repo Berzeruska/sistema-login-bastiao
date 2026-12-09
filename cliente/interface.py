@@ -10,10 +10,10 @@ from typing import Callable
 
 
 class Interface:
-    def configurar(self, motivo: str, tentar: Callable[[str, str, str], str], dev: bool = False) -> bool:
-        """Primeira abertura: pede endereço do site, número da máquina e token.
+    def configurar(self, motivo: str, tentar: Callable[[str], str], dev: bool = False) -> bool:
+        """Primeira abertura: pede só o número da máquina.
 
-        `tentar(servidor, numero, token)` devolve "" quando configurou, ou a
+        `tentar(numero)` devolve "" quando configurou, ou a
         mensagem de erro para mostrar. Devolve True quando configurou; False só
         no --dev, se a janela for fechada.
         """

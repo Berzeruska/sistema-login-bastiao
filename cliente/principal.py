@@ -20,7 +20,8 @@ import threading
 from pathlib import Path
 
 from .armazenamento import Armazenamento
-from .configuracao import CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, main_configurar
+from .configuracao import (CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, main_configurar,
+                           site_do_programa)
 from .integridade import hash_para_o_site
 from .interface import Interface, InterfaceTk
 from .nucleo import Nucleo, Sentinela, Trabalhador
@@ -44,9 +45,9 @@ def _carregar_ou_configurar(caminho, interface: Interface, dev: bool):
     except ErroConfiguracaoCliente as erro:
         motivo = str(erro)
 
-    def tentar(servidor: str, numero: str, token: str) -> str:
+    def tentar(numero: str) -> str:
         try:
-            configurar(caminho, servidor, numero, token, hash_para_o_site, permitir_local=dev)
+            configurar(caminho, site_do_programa(), numero, hash_para_o_site, permitir_local=dev)
         except ErroConfiguracaoCliente as erro:
             return str(erro)
         return ""
@@ -132,4 +133,6 @@ def rodar_tela(args, interface: Interface) -> int:
     finally:
         trabalhador.parar.set()
         sentinela.parar.set()
+    if nucleo.precisa_reconfigurar():
+        Path(args.config).unlink(missing_ok=True)  # na próxima abertura, pede o número de novo
     return SAIDA_AUTORIZADA if nucleo.saida_autorizada else 0

@@ -1,10 +1,9 @@
 """Configuração do notebook: endereço do site, número da máquina e token.
 
-É feita uma vez, à mão, na primeira abertura (ou pelo comando `configurar`), e é
-a ÚNICA coisa que fica no disco. Nenhum dado de aluno.
-
-Antes de gravar, o site confirma: o token é aceito e o número digitado é o
-número daquela máquina no painel. Sem isso, o notebook não é configurado.
+Na primeira abertura, quem instala digita só o NÚMERO escrito atrás do
+notebook. O endereço do site já vem no programa (SITE_DO_PROGRAMA), e o token o
+site devolve na hora (POST /api/notebook/configurar). É a ÚNICA coisa que fica
+no disco. Nenhum dado de aluno.
 
 O arquivo é legível (e gravável) na conta do aluno, porque o cliente roda sem
 administrador: afasta erro e curiosidade, não um ataque. Quem o apagar cai na
@@ -21,6 +20,10 @@ from urllib.parse import urlsplit
 
 from .rede import LimiteDePedidos, SemRede, Servidor, TokenRecusado, e_local
 
+# O site da escola. Vem dentro do programa: ninguém digita endereço no notebook.
+# BASTIAO_SITE troca (testes e servidor de teste).
+SITE_DO_PROGRAMA = "https://bastiaologincesp.pythonanywhere.com"
+
 MINUTOS_INATIVIDADE = 2  # sem teclado nem mouse: a tela volta e pede o PIN do mesmo aluno
 
 
@@ -35,6 +38,10 @@ CAMINHO_PADRAO = Path(os.environ.get("BASTIAO_CLIENTE_CONFIG") or _pasta_padrao(
 
 class ErroConfiguracaoCliente(Exception):
     pass
+
+
+def site_do_programa() -> str:
+    return os.environ.get("BASTIAO_SITE") or SITE_DO_PROGRAMA
 
 
 @dataclass(frozen=True)
@@ -86,24 +93,23 @@ def validar_token(texto) -> str:
     return texto
 
 
-def confirmar_no_site(cfg: ConfiguracaoCliente, versao_hash, permitir_local: bool = False) -> None:
-    """O site aceita o token, e o número é o daquela máquina?"""
-    servidor = Servidor(cfg.servidor, cfg.token, versao_hash, cfg.timeout_s, permitir_local)
+def pedir_token_ao_site(servidor: str, numero: str, versao_hash, timeout: float = 8,
+                        permitir_local: bool = False) -> str:
+    """O notebook se apresenta pelo número; o site cadastra (ou reconhece) e devolve o token."""
+    site = Servidor(servidor, "", versao_hash, timeout, permitir_local)
     try:
-        resposta = servidor.pedir("GET", "/api/notebook/maquina")
-    except TokenRecusado as erro:
-        raise ErroConfiguracaoCliente("O site não aceitou este token. Confira ou gere outro no painel.") from erro
+        resposta = site.pedir("POST", "/api/notebook/configurar", {"numero": numero})
     except LimiteDePedidos as erro:
         raise ErroConfiguracaoCliente(f"Muitas tentativas. Aguarde {erro.segundos} s e tente de novo.") from erro
-    except SemRede as erro:
-        raise ErroConfiguracaoCliente("Não consegui falar com o site. Confira o endereço e a internet.") from erro
+    except (SemRede, TokenRecusado) as erro:
+        raise ErroConfiguracaoCliente("Não consegui falar com o site. Confira a internet (Wi-Fi) e tente de novo."
+                                      ) from erro
     if not resposta.ok:
-        raise ErroConfiguracaoCliente(resposta.dados.get("mensagem") or "O site recusou esta máquina.")
-    numero, nome = resposta.dados.get("numero"), resposta.dados.get("nome")
-    if not numero:
-        raise ErroConfiguracaoCliente(f"A máquina {nome} ainda não tem número no painel. Peça ao adm para pôr.")
-    if numero != cfg.numero:
-        raise ErroConfiguracaoCliente(f"Este token é da máquina {nome}, de número {numero}, e não {cfg.numero}.")
+        raise ErroConfiguracaoCliente(resposta.dados.get("mensagem") or "O site recusou este número.")
+    try:
+        return validar_token(resposta.dados.get("token"))
+    except ErroConfiguracaoCliente as erro:
+        raise ErroConfiguracaoCliente("Resposta estranha do site. Tente de novo.") from erro
 
 
 # ---------------------------------------------------------- gravar e ler
@@ -119,10 +125,11 @@ def gravar(caminho: str | Path, cfg: ConfiguracaoCliente) -> None:
     os.replace(temporario, caminho)  # nunca fica pela metade
 
 
-def configurar(caminho: str | Path, servidor, numero, token, versao_hash,
+def configurar(caminho: str | Path, servidor, numero, versao_hash,
                permitir_local: bool = False) -> ConfiguracaoCliente:
-    cfg = ConfiguracaoCliente(validar_endereco(servidor, permitir_local), validar_numero(numero), validar_token(token))
-    confirmar_no_site(cfg, versao_hash, permitir_local)
+    servidor, numero = validar_endereco(servidor, permitir_local), validar_numero(numero).upper()
+    token = pedir_token_ao_site(servidor, numero, versao_hash, permitir_local=permitir_local)
+    cfg = ConfiguracaoCliente(servidor, numero, token)
     try:
         gravar(caminho, cfg)
     except OSError as erro:
@@ -148,16 +155,15 @@ def main_configurar(argv=None) -> int:
 
     from .integridade import hash_para_o_site
     parser = argparse.ArgumentParser(prog="python -m cliente configurar")
-    parser.add_argument("--servidor", required=True, help="endereço do site, ex.: https://bastiao.exemplo")
+    parser.add_argument("--servidor", default=None, help="endereço do site (padrão: o que vem no programa)")
     parser.add_argument("--numero", required=True, help="número escrito atrás do notebook")
-    parser.add_argument("--token", required=True, help="token mostrado no painel ao registrar a máquina")
     parser.add_argument("--config", default=str(CAMINHO_PADRAO))
     parser.add_argument("--dev", action="store_true", help="aceita http://127.0.0.1 (só para desenvolvimento)")
     args = parser.parse_args(argv)
     try:
         if Path(args.config).exists():
             raise ErroConfiguracaoCliente(f"{args.config} já existe. Apague-o para configurar de novo.")
-        cfg = configurar(args.config, args.servidor, args.numero, args.token, hash_para_o_site, args.dev)
+        cfg = configurar(args.config, args.servidor or site_do_programa(), args.numero, hash_para_o_site, args.dev)
     except ErroConfiguracaoCliente as erro:
         print(f"Erro: {erro}", file=sys.stderr)
         return 1

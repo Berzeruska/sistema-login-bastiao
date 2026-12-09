@@ -519,6 +519,11 @@ class Nucleo:
             self._mudar_modo(MANUTENCAO)
             return Resultado(True)
 
+    def precisa_reconfigurar(self) -> bool:
+        """O site recusou o token (o número foi configurado em outro notebook, ou a
+        máquina foi revogada) e ninguém está usando: volta a pedir o número."""
+        return self.token_recusado and self.modo == LOGIN
+
     def autorizar_saida(self) -> bool:
         """"Fechar o Bastião": só na manutenção, isto é, depois da senha do adm."""
         with self._trava:

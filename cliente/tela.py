@@ -68,7 +68,7 @@ class ListaDeTurmas:
 
 
 class TelaDeConfiguracao:
-    """Primeira abertura: endereço do site, número da máquina e token.
+    """Primeira abertura: só o número da máquina (o resto vem do programa e do site).
 
     Cobre o notebook como a tela de login (fora do --dev): senão, apagar o
     arquivo de configuração seria um jeito de passar pela trava. Para ligar o
@@ -89,15 +89,13 @@ class TelaDeConfiguracao:
         tk.Label(quadro, text="Configurar este notebook", font=FONTE_TITULO, fg=TEXTO, bg=FUNDO).pack(anchor="w")
         tk.Label(quadro, text=motivo + "\nChame o responsável. Esta tela aparece uma vez só.", font=FONTE,
                  fg=TEXTO, bg=FUNDO, justify="left").pack(anchor="w", pady=(8, 8))
-        self.servidor = self._campo(quadro, "Endereço do site (https://...)", 40)
         self.numero = self._campo(quadro, "Número da máquina (escrito atrás do notebook)", 10)
-        self.token = self._campo(quadro, "Token da máquina (do painel)", 50)
-        self.token.bind("<Return>", lambda _e: self._salvar())
+        self.numero.bind("<Return>", lambda _e: self._salvar())
         tk.Button(quadro, text="Salvar", command=self._salvar, font=FONTE_BOTAO, bg=DESTAQUE, fg="#000000",
                   relief="flat", padx=18, pady=8).pack(anchor="w", pady=16)
         self.msg = tk.Label(quadro, text="", font=FONTE, fg=ERRO, bg=FUNDO, wraplength=900, justify="left")
         self.msg.pack(anchor="w")
-        self.servidor.focus_set()
+        self.numero.focus_set()
         self.root.after(250, self._laco)
 
     def _campo(self, pai, rotulo, largura):
@@ -111,7 +109,7 @@ class TelaDeConfiguracao:
             return
         self._ocupado = True
         self.msg.config(text="Conferindo com o site…")
-        dados = (self.servidor.get(), self.numero.get(), self.token.get())
+        dados = (self.numero.get(),)
 
         def tarefa():
             try:
@@ -413,6 +411,9 @@ class App:
             self.root.after(250, self._laco)
 
     def _um_passo(self):
+        if self.nucleo.precisa_reconfigurar():
+            self.root.quit()  # rodar() fecha; quem abriu apaga a configuração e a vigia reabre pedindo o número
+            return
         while True:
             try:
                 depois, resultado = self._resultados.get_nowait()
@@ -435,3 +436,5 @@ class App:
 
     def rodar(self):
         self.root.mainloop()
+        if self.nucleo.precisa_reconfigurar():
+            self.root.destroy()

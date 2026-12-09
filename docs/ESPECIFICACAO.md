@@ -11,6 +11,7 @@ O sistema registra **quem usou cada notebook, quando entrou e quando saiu**. Nã
 - **Login:** o aluno escolhe a turma numa lista, digita o e-mail escolar e um PIN de 4 dígitos, conferidos no site. Sem internet, o notebook não libera: **não há login provisório**.
 - **Quem usa:** só as turmas cadastradas (hoje, as de Desenvolvimento de Sistemas). Cadastrado = pode; não cadastrado = recusado.
 - **Onde ficam os dados:** só no site. No notebook ficam o endereço do site, o número e o token da máquina, e nada mais.
+- **Instalar num notebook:** baixar o programa no painel, abrir o `.exe` e digitar **só o número** escrito atrás do notebook, uma vez. O endereço do site vem no programa, e o token o site entrega na hora: número novo cria a máquina `NB-<número>`; número que já existe passa para este notebook, e o anterior volta a pedir o número. Fica na auditoria. (Decidido em 09/12/2026.)
 - **Trava:** a tela cobre o notebook e volta sozinha se for fechada. É um **impedimento forte e um registro, não uma tranca absoluta** (ver [Limites conhecidos](#limites-conhecidos-sem-administrador)).
 - **Contra adulteração:** os registros formam uma cadeia de hash; mexer em um quebra a cadeia, e o site percebe.
 
@@ -96,7 +97,7 @@ O Bastião roda sem administrador do Windows. É um **impedimento forte e um reg
 4. **Apagar ou alterar a pasta do programa:** com a trava aberta, a vigia não deixa. Com os dois processos mortos, e se o aluno puder escrever na pasta, ele pode apagá-la, e o programa não abre mais, sem registro. Alterada, a máquina aparece como suspeita na próxima conexão. Em `C:\Program Files` (o TI instala uma vez) o aluno não altera nada.
 5. **Só a tela principal é coberta.** Com segundo monitor ou projetor, a outra tela fica de fora, por ora. Usar uma janela nela por 5 segundos contínuos pode gerar caso preto; olhar, não.
 6. **Mexer no arquivo de configuração:** apagá-lo leva à tela de configuração, que também trava. Trocar o endereço por um site próprio, com certificado válido, enganaria aquele notebook, e nada chegaria ao Bastião.
-7. **Copiar o token** de um notebook permite se passar por aquela máquina diante do site, mas ainda exige o PIN de um aluno. O adm revoga e reemite.
+7. **Copiar o token**, ou configurar outro computador com o número de um notebook, permite se passar por aquela máquina diante do site, mas ainda exige o e-mail e o PIN de um aluno. Configurar pelo número não pede senha (decidido em 09/12/2026, para a instalação ser só digitar o número); fica na auditoria, e o notebook que perdeu o número volta a pedi-lo.
 8. **Outro usuário do Windows, outro sistema ou modo de segurança:** fora do alcance.
 9. **A detecção é aproximada.** O flagrante certo dependeria dos eventos de logon do Windows, que exigem administrador.
 10. **PIN contado a um colega:** os dois ficam indistinguíveis, a não ser que entrem em notebooks diferentes.
@@ -109,7 +110,7 @@ Ajuda muito, se o TI puder: contas de aluno como **usuário padrão**, Gerenciad
 - **HTTPS obrigatório**, no site e no cliente. O site recusa HTTP; o cliente confere o certificado, recusa redirecionamento e só aceita resposta do próprio Bastião.
 - **PIN:** HMAC com pepper (chave fora do banco) e PBKDF2 com sal. **Senhas:** PBKDF2 com sal. Nunca em texto puro, nem em log.
 - **Tentativas:** limite por máquina e por aluno. Por IP, só o login do painel e token inválido, porque a escola pode sair por um único IP. **Senha de professor, operador e adm não bloqueia a conta:** depois de 10 erros seguidos, espera crescente de 1 a 30 segundos, por IP no painel e por máquina no desbloqueio do notebook. Toda senha e todo PIN errados vão para a auditoria.
-- **Token por máquina:** o site recusa quem não tem.
+- **Token por máquina:** o site recusa quem não tem. O notebook o recebe ao se configurar pelo número (limite por IP).
 - **Painel:** cookie `Secure`, `HttpOnly` e `SameSite=Strict`, por 8 horas; CSRF em todo formulário; nenhum JavaScript. Permissão conferida na tela, na rota e na regra; o papel é lido do banco a cada pedido.
 - **Cadeia de hash** em sessões, ocorrências, eventos e auditoria, com âncora fora do banco.
 - **Hora de referência:** a do site. A do notebook é compensada; diferença acima de 5 minutos marca a sessão para revisão.

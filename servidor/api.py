@@ -393,6 +393,14 @@ def registrar_rotas(app: Flask) -> None:
         maquina = maquina_autenticada()
         return jsonify({"nome": maquina["nome"], "numero": maquina["numero_fisico"]})
 
+    @app.post("/api/notebook/configurar")
+    def notebook_configurar():
+        # Primeira abertura do programa: o notebook manda o número escrito atrás
+        # dele e recebe o token. Sem token (ainda não tem), com limite por IP.
+        limitar_por_ip("configurar_ip")
+        nome, token = regras.configurar_notebook(banco(), agora(), corpo_json().get("numero"))
+        return jsonify({"nome": nome, "token": token}), 201
+
     @app.get("/api/notebook/turmas")
     def notebook_turmas():
         # Só os nomes das turmas, para a lista da tela de login. Nenhum aluno.
