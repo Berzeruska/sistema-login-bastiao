@@ -133,10 +133,11 @@ def hash_que_o_exe_apresenta(exe):
     recebidos = []
 
     class Site(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_POST(self):  # o notebook se configura pelo número e recebe o token
             recebidos.append(self.headers.get("X-Versao-Cliente"))
-            corpo = json.dumps({"nome": "NB", "numero": "01"}).encode()
-            self.send_response(200)
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            corpo = json.dumps({"nome": "NB-01", "token": "t" * 43}).encode()
+            self.send_response(201)
             self.send_header("Content-Length", str(len(corpo)))
             self.end_headers()
             self.wfile.write(corpo)
@@ -148,7 +149,7 @@ def hash_que_o_exe_apresenta(exe):
     config = Path(tempfile.mkdtemp()) / "cliente.json"
     inicio = time.perf_counter()
     r = subprocess.run([exe, "configurar", "--dev", "--servidor", f"http://127.0.0.1:{site.server_port}", "--numero",
-                        "01", "--token", "t" * 30, "--config", str(config)], timeout=60)
+                        "01", "--config", str(config)], timeout=60)
     print(f"       configurar (com o hash da pasta): {time.perf_counter() - inicio:.2f} s", flush=True)
     site.shutdown()
     conferir(r.returncode == 0 and len(recebidos) == 1, "configurar conversa com o site")
@@ -167,8 +168,8 @@ def o_executavel(exe):
     print("O programa", flush=True)
     import winreg
     vazio = Path(tempfile.mkdtemp()) / "cliente.json"
-    recusado = subprocess.run([exe, "configurar", "--servidor", "http://x.example", "--numero", "1", "--token",
-                               "t" * 30, "--config", str(vazio)], timeout=60)
+    recusado = subprocess.run([exe, "configurar", "--servidor", "http://x.example", "--numero", "1",
+                               "--config", str(vazio)], timeout=60)
     conferir(recusado.returncode == 1 and not vazio.exists(), "configurar recusa http://")
 
     config = notebook_configurado()
