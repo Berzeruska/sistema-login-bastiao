@@ -1,0 +1,51 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Navegação{% endblock %}
+{% block conteudo %}
+<h1>Navegação</h1>
+<p class="sub">Sites abertos no navegador de cada notebook, com quem estava logado no Bastião naquele momento. Horários de Brasília. Período: {{ periodo }}.</p>
+
+<form class="linha cartao" method="get" action="{{ url_for('painel.navegacao') }}">
+  <label>Data <input type="date" name="data" value="{{ filtros.data }}"></label>
+  <label>Turma
+    <select name="turma">
+      <option value="">Todas</option>
+      {% for t in lista_turmas %}<option {{ 'selected' if filtros.turma == t.nome }}>{{ t.nome }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Máquina
+    <select name="maquina">
+      <option value="">Todas</option>
+      {% for m in maquinas %}
+      <option value="{{ m.id }}" {{ 'selected' if filtros.maquina == m.id|string }}>{{ m.nome }}{% if m.numero_fisico %} (nº {{ m.numero_fisico }}){% endif %}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Aluno <input name="aluno" value="{{ filtros.aluno }}" placeholder="nome ou e-mail"></label>
+  <label>Site <input name="site" value="{{ filtros.site }}" placeholder="parte do endereço ou título"></label>
+  {% if filtros.sessao %}<input type="hidden" name="sessao" value="{{ filtros.sessao }}">{% endif %}
+  <label class="marcar"><input type="checkbox" name="sem_login" value="1" {{ 'checked' if filtros.sem_login }}> só sem login no Bastião</label>
+  <button type="submit">Filtrar</button>
+  <a class="botao secundario" href="{{ url_for('painel.navegacao') }}">Limpar</a>
+</form>
+
+<p class="sub">{{ total }} visita(s){% if total > limite %}; mostrando as {{ limite }} mais recentes{% endif %}. Linhas em vermelho: o navegador foi usado <strong>sem ninguém logado no Bastião</strong>.</p>
+<div class="rolagem cartao tabela">
+<table>
+  <thead><tr><th>Horário</th><th>Aluno</th><th>Turma</th><th>Máquina</th><th>Navegador</th><th>Site</th></tr></thead>
+  <tbody>
+  {% for l in linhas %}
+    <tr class="{{ 'alerta' if not l.n.sessao_id }}">
+      <td class="nowrap">{{ l.n.horario|hora }}</td>
+      <td>{% if l.n.sessao_id %}{{ l.n.aluno_nome or '—' }}{% if l.n.email %}<br><small>{{ l.n.email }}</small>{% endif %}{% else %}sem login no Bastião{% endif %}</td>
+      <td class="nowrap">{{ l.n.turma or '—' }}</td>
+      <td class="nowrap">{{ l.n.maquina_nome }}{% if l.n.numero_fisico %} <small>(nº {{ l.n.numero_fisico }})</small>{% endif %}</td>
+      <td class="nowrap">{{ l.navegador }}</td>
+      <td class="quebra">{% if l.n.titulo %}{{ l.n.titulo }}<br>{% endif %}<small>{{ l.n.url }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="vazio">Nenhuma visita com esses filtros.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -391,6 +391,14 @@ def registrar_rotas(app: Flask) -> None:
             return resposta
         return pela_fila(maquina, dados, executar, 201)
 
+    @app.post("/api/notebook/navegacao")
+    def notebook_navegacao():
+        """Sites abertos no navegador do notebook (14/12/2026). Reenvio não duplica."""
+        maquina = maquina_autenticada()
+        dados = corpo_json()
+        novas = regras.registrar_navegacao(banco(), agora(), maquina, dados.get("visitas"), dados.get("hora_envio"))
+        return jsonify({"ok": True, "novas": novas})
+
     @app.get("/api/notebook/maquina")
     def notebook_maquina():
         # Usada na configuração: o número digitado é mesmo o desta máquina?

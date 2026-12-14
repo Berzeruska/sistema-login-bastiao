@@ -56,6 +56,7 @@ def api_do_windows():
     conferir(boot is not None and boot < datetime.now(timezone.utc), f"hora do boot: {boot}")
     lido = p.desligamento_inesperado_desde(datetime.now(timezone.utc) - timedelta(days=30))
     conferir(lido in (True, False), f"lê os eventos 41/6008 do Windows: {lido}")
+    historico_do_navegador()
 
     avisos = []
     p.ao_desligar(*(lambda n=n: avisos.append(n) for n in ("comecou", "confirmou", "cancelou")))
@@ -76,6 +77,42 @@ def api_do_windows():
     conferir(adotado.codigo() is None, "processo adotado: vivo")
     filho.wait()
     conferir(adotado.codigo() == 77, "processo adotado: código de saída")
+
+
+def historico_do_navegador():
+    """Lê um histórico do Edge falso, com o arquivo travado como o navegador aberto trava."""
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from cliente import navegacao as nv
+    agora = datetime.now(timezone.utc)
+    with tempfile.TemporaryDirectory() as pasta:
+        perfil = Path(pasta) / "Microsoft" / "Edge" / "User Data" / "Default"
+        perfil.mkdir(parents=True)
+        fonte = nv.Fonte("edge", perfil / "History")
+        con = sqlite3.connect(fonte.caminho)
+        con.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT)")
+        con.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER)")
+        con.execute("INSERT INTO urls VALUES (1, 'https://fumaca.example/', 'Fumaça')")
+        con.execute("INSERT INTO visits VALUES (1, 1, ?)", (fonte.bruto_de(agora),))
+        con.commit()
+        con.execute("PRAGMA locking_mode = EXCLUSIVE")  # o Edge aberto segura o arquivo assim
+        con.execute("BEGIN EXCLUSIVE")
+        antigo = os.environ.get("LOCALAPPDATA")
+        os.environ["LOCALAPPDATA"] = pasta
+        try:
+            fontes = nv.fontes_padrao()
+        finally:
+            os.environ["LOCALAPPDATA"] = antigo or ""
+        conferir(fonte in fontes, "acha o histórico do Edge na pasta do usuário")
+        leitor = nv.LeitorDeNavegacao(Path(pasta) / "Bastiao", fontes=lambda: [fonte],
+                                      relogio=lambda: agora - timedelta(hours=1))
+        visitas = nv.para_envio(leitor.novas())
+        conferir([v["url"] for v in visitas] == ["https://fumaca.example/"],
+                 f"lê o histórico com o navegador aberto: {visitas}")
+        con.rollback()
+        con.close()
+    reais = nv.LeitorDeNavegacao(None, relogio=lambda: agora - timedelta(days=1)).novas()
+    conferir(isinstance(reais, list), f"históricos reais desta conta: {len(nv.fontes_padrao())} arquivo(s), sem erro")
 
 
 # -------------------------------------------------------------------- o .exe

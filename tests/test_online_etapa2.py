@@ -28,7 +28,7 @@ def _recusa(funcao, *args, **kwargs):
 # =============================================================== banco
 
 def test_banco_antigo_e_recusado(tmp_path):
-    assert VERSAO_ESQUEMA == 8
+    assert VERSAO_ESQUEMA == 9
     caminho = tmp_path / "antigo.sqlite3"
     antigo = sqlite3.connect(caminho)
     antigo.execute("CREATE TABLE alunos (id INTEGER)")

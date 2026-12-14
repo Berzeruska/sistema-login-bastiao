@@ -372,6 +372,69 @@ def sessoes():
                            maquinas=maquinas, periodo=periodo, lista_turmas=regras.listar_turmas(con))
 
 
+# ============================================================ navegação
+
+NOMES_NAVEGADOR = {"edge": "Edge", "chrome": "Chrome", "firefox": "Firefox"}
+
+
+@painel.get("/navegacao")
+@exigir_login("adm", "professor")
+def navegacao():
+    """Sites abertos em cada notebook, com o aluno logado no Bastião naquele
+    momento (14/12/2026, autorizado pelo TI). Operador não vê."""
+    filtros = {k: request.args.get(k, "").strip()
+               for k in ("data", "turma", "maquina", "aluno", "site", "sessao", "sem_login")}
+    con = banco()
+    hoje = agora().astimezone(FUSO_TELA).date()
+    try:
+        dia = datetime.strptime(filtros["data"], "%Y-%m-%d").date() if filtros["data"] else None
+    except ValueError:
+        flash("Data inválida.", "erro")
+        dia = None
+    sql = """SELECT n.*, a.nome AS aluno_nome, m.nome AS maquina_nome, m.numero_fisico
+               FROM navegacao n
+               JOIN maquinas m ON m.id = n.maquina_id
+               LEFT JOIN alunos a ON a.id = n.aluno_id
+              WHERE 1 = 1"""
+    parametros: list = []
+    if filtros["sessao"].isdigit():
+        sql += " AND n.sessao_id = ?"
+        parametros.append(int(filtros["sessao"]))
+        periodo = f"sessão nº {filtros['sessao']}"
+    else:
+        if dia:
+            de, ate = _faixa_do_dia(dia)
+            periodo = f"dia {dia.strftime('%d/%m/%Y')}"
+        else:
+            de, _ = _faixa_do_dia(hoje - timedelta(days=6))
+            ate = para_texto(agora() + timedelta(days=1))
+            periodo = "últimos 7 dias"
+        sql += " AND n.horario >= ? AND n.horario < ?"
+        parametros += [de, ate]
+    if filtros["maquina"].isdigit():
+        sql += " AND n.maquina_id = ?"
+        parametros.append(int(filtros["maquina"]))
+    if filtros["sem_login"]:
+        sql += " AND n.sessao_id IS NULL"
+    if filtros["site"]:
+        sql += " AND (instr(lower(n.url), ?) > 0 OR instr(lower(coalesce(n.titulo, '')), ?) > 0)"
+        parametros += [filtros["site"].lower()] * 2
+    linhas = con.execute(sql + " ORDER BY n.horario DESC, n.id DESC", parametros).fetchall()
+
+    turma_chave, aluno_chave = regras.chave_turma(filtros["turma"]), chave_nome(filtros["aluno"])
+    resultado = []
+    for n in linhas:
+        if turma_chave and regras.chave_turma(n["turma"]) != turma_chave:
+            continue
+        if aluno_chave and aluno_chave not in chave_nome(n["aluno_nome"]) and aluno_chave not in (n["email"] or ""):
+            continue
+        resultado.append({"n": n, "navegador": NOMES_NAVEGADOR.get(n["navegador"], n["navegador"])})
+    maquinas = con.execute("SELECT id, nome, numero_fisico FROM maquinas ORDER BY nome").fetchall()
+    return render_template("painel/navegacao.html", linhas=resultado[:LIMITE_LINHAS], total=len(resultado),
+                           limite=LIMITE_LINHAS, filtros=filtros, maquinas=maquinas, periodo=periodo,
+                           lista_turmas=regras.listar_turmas(con))
+
+
 # ========================================================== ocorrências
 
 def _linha_ocorrencia(o) -> dict:

@@ -88,6 +88,7 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 
 - **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e libera o cadastro da turma, igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
 - **Professor:** libera o cadastro da turma, vê o painel, exclui PIN, marca "Verificado", zera a contagem de erros e **manda notebooks ao login** (todos ou um; desde 14/12/2026).
+- **Histórico de navegação** (14/12/2026, aval do TI): o notebook lê o histórico do Edge, Chrome e Firefox da conta do Windows e manda ao site a cada 1 minuto; o site liga cada visita (endereço, título, hora) ao aluno da sessão aberta naquele notebook naquele horário. Adm e professor veem no painel *Navegação*; o operador não. A tela de login avisa sempre. No notebook fica só o marcador `navegacao.json` (até onde já foi enviado), sem sites.
 - **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica. O adm exclui PIN (o que já libera o aluno), libera a turma (desde 09/12/2026), **refaz o PIN da turma inteira** e manda ao login (desde 14/12/2026). Só o adm vê a **senha mestra** de cada notebook (painel *Máquinas*, número ↔ senha); o uso aparece como "MANUTENÇÃO — senha mestra usada". O que é só do adm fica no painel; o que o aluno usa fica no programa.
 
 ## Ordem sugerida

@@ -14,7 +14,35 @@ FUSO_TELA = ZoneInfo("America/Sao_Paulo")
 
 # Sobe quando o esquema muda. Um banco de versão diferente é recusado, para
 # não rodar o servidor sobre tabelas antigas.
-VERSAO_ESQUEMA = 8
+VERSAO_ESQUEMA = 9
+
+TABELA_NAVEGACAO = """
+-- Sites abertos no navegador do notebook (14/12/2026, autorizado pelo TI):
+-- endereço, título e hora, ligados à sessão do Bastião que estava aberta
+-- naquela máquina naquele momento (aluno, e-mail e turma). Sem sessão =
+-- navegação sem login no Bastião. Em cadeia de hash, como o resto.
+CREATE TABLE IF NOT EXISTS navegacao (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recebido_em TEXT NOT NULL,
+    maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
+    -- Hora da visita, corrigida pela diferença de relógios (UTC).
+    horario TEXT NOT NULL,
+    -- Hora bruta, pelo relógio do notebook (também serve para não gravar duas vezes).
+    hora_notebook TEXT NOT NULL,
+    navegador TEXT NOT NULL,
+    url TEXT NOT NULL,
+    titulo TEXT,
+    sessao_id INTEGER REFERENCES sessoes(id),
+    aluno_id INTEGER REFERENCES alunos(id),
+    email TEXT,
+    turma TEXT,
+    hash_anterior TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_navegacao_maquina ON navegacao(maquina_id, horario);
+CREATE INDEX IF NOT EXISTS idx_navegacao_sessao ON navegacao(sessao_id);
+CREATE INDEX IF NOT EXISTS idx_navegacao_repetida ON navegacao(maquina_id, hora_notebook, url);
+"""
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS configuracao (
@@ -199,6 +227,32 @@ CREATE TABLE IF NOT EXISTS ocorrencias (
     hash TEXT NOT NULL
 );
 
+-- Sites abertos no navegador do notebook (14/12/2026, autorizado pelo TI):
+-- endereço, título e hora, ligados à sessão do Bastião que estava aberta
+-- naquela máquina naquele momento (aluno, e-mail e turma). Sem sessão =
+-- navegação sem login no Bastião. Em cadeia de hash, como o resto.
+CREATE TABLE IF NOT EXISTS navegacao (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recebido_em TEXT NOT NULL,
+    maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
+    -- Hora da visita, corrigida pela diferença de relógios (UTC).
+    horario TEXT NOT NULL,
+    -- Hora bruta, pelo relógio do notebook (também serve para não gravar duas vezes).
+    hora_notebook TEXT NOT NULL,
+    navegador TEXT NOT NULL,
+    url TEXT NOT NULL,
+    titulo TEXT,
+    sessao_id INTEGER REFERENCES sessoes(id),
+    aluno_id INTEGER REFERENCES alunos(id),
+    email TEXT,
+    turma TEXT,
+    hash_anterior TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_navegacao_maquina ON navegacao(maquina_id, horario);
+CREATE INDEX IF NOT EXISTS idx_navegacao_sessao ON navegacao(sessao_id);
+CREATE INDEX IF NOT EXISTS idx_navegacao_repetida ON navegacao(maquina_id, hora_notebook, url);
+
 -- Toda ação de professor e adm, e as tentativas erradas de senha e de PIN.
 CREATE TABLE IF NOT EXISTS auditoria (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -241,6 +295,11 @@ def conectar(caminho: str | Path) -> sqlite3.Connection:
     con = abrir(caminho)
     versao = con.execute("PRAGMA user_version").fetchone()[0]
     tem_tabelas = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'alunos'").fetchone()
+    if tem_tabelas and versao == 8:
+        # Única migração aceita: a 9 só acrescenta a tabela navegacao (nada muda nem some).
+        con.executescript(TABELA_NAVEGACAO)
+        con.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
+        versao = VERSAO_ESQUEMA
     if tem_tabelas and versao != VERSAO_ESQUEMA:
         con.close()
         raise ErroBanco(

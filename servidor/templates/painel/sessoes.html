@@ -47,7 +47,7 @@
       <td class="nowrap">{{ l.s.entrada|hora }}</td>
       <td class="nowrap">{{ l.s.saida|hora if l.s.saida else '—' }}</td>
       <td>{{ l.encerramento }}</td>
-      <td>{% for m in l.marcas %}<span class="marca-sessao {{ 'alerta' if m.alerta else 'info' }}">{{ m.texto }}</span>{% endfor %}</td>
+      <td>{% for m in l.marcas %}<span class="marca-sessao {{ 'alerta' if m.alerta else 'info' }}">{{ m.texto }}</span>{% endfor %}{% if usuario.tipo in ('adm', 'professor') %} <a href="{{ url_for('painel.navegacao', sessao=l.s.id) }}">sites</a>{% endif %}</td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="vazio">Nenhuma sessão com esses filtros.</td></tr>

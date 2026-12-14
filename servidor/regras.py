@@ -1797,3 +1797,68 @@ def registrar_evento(con, agora, maquina_id, codigo, horario_maquina=None, detal
             horario_maquina=horario_maquina,
             detalhes=json.dumps(detalhes, ensure_ascii=False, sort_keys=True) if detalhes else None,
         )
+
+
+# ------------------------------------------------------------- navegação
+# 14/12/2026, autorizado pelo TI: os sites abertos no navegador do notebook,
+# ligados ao aluno da sessão aberta naquela máquina naquele horário. O aviso
+# fica fixo na tela de login do notebook.
+
+NAVEGADORES = ("edge", "chrome", "firefox")
+MAX_VISITAS_POR_PEDIDO = 500
+MAX_URL = 2000
+MAX_TITULO = 300
+
+
+def sessao_no_horario(con, maquina_id: int, horario: datetime):
+    """A sessão do Bastião que estava aberta na máquina naquele momento (ou None)."""
+    texto = para_texto(horario)
+    return con.execute(
+        """SELECT id, aluno_id, email, turma FROM sessoes
+            WHERE maquina_id = ? AND entrada <= ? AND (saida IS NULL OR saida >= ?)
+            ORDER BY entrada DESC LIMIT 1""",
+        (maquina_id, texto, texto),
+    ).fetchone()
+
+
+def registrar_navegacao(con, agora: datetime, maquina, visitas, hora_envio: str | None) -> int:
+    """Grava as visitas mandadas pelo notebook. Devolve quantas eram novas.
+
+    Cada visita: {"navegador", "horario" (ISO com fuso, relógio do notebook),
+    "url" (só http/https), "titulo"}. A hora é corrigida pela diferença de
+    relógios, como os sinais. Reenvio da mesma visita não grava de novo.
+    """
+    if not isinstance(visitas, list) or len(visitas) > MAX_VISITAS_POR_PEDIDO:
+        raise ErroRegra("visitas_invalidas", f"Mande uma lista de até {MAX_VISITAS_POR_PEDIDO} visitas.", 422)
+    limpas = []
+    for v in visitas:
+        if not isinstance(v, dict):
+            raise ErroRegra("visitas_invalidas", "Visita inválida.", 422)
+        navegador, url, titulo = v.get("navegador"), v.get("url"), v.get("titulo") or None
+        if navegador not in NAVEGADORES:
+            raise ErroRegra("visitas_invalidas", "Navegador desconhecido.", 422)
+        if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+            raise ErroRegra("visitas_invalidas", "Só endereços http e https.", 422)
+        if titulo is not None and not isinstance(titulo, str):
+            raise ErroRegra("visitas_invalidas", "Título inválido.", 422)
+        if not v.get("horario"):
+            raise ErroRegra("visitas_invalidas", "Visita sem horário.", 422)
+        momento = momento_do_evento(agora, v.get("horario"), hora_envio)
+        limpas.append((navegador, url[:MAX_URL], titulo[:MAX_TITULO] if titulo else None, momento))
+
+    novas = 0
+    with transacao(con):
+        for navegador, url, titulo, momento in limpas:
+            if con.execute("SELECT 1 FROM navegacao WHERE maquina_id = ? AND hora_notebook = ? AND url = ? "
+                           "AND navegador = ?", (maquina["id"], momento.hora_evento, url, navegador)).fetchone():
+                continue
+            sessao = sessao_no_horario(con, maquina["id"], momento.horario)
+            cadeia.anexar(
+                con, "navegacao",
+                recebido_em=para_texto(agora), maquina_id=maquina["id"], horario=para_texto(momento.horario),
+                hora_notebook=momento.hora_evento, navegador=navegador, url=url, titulo=titulo,
+                sessao_id=sessao["id"] if sessao else None, aluno_id=sessao["aluno_id"] if sessao else None,
+                email=sessao["email"] if sessao else None, turma=sessao["turma"] if sessao else None,
+            )
+            novas += 1
+    return novas

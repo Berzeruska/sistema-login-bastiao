@@ -49,6 +49,7 @@ from .burla import FAIXA_LIMITE_S, FAIXA_TOLERANCIA_S, LIMITE_S, TOLERANCIA_S, D
 from .configuracao import ConfiguracaoCliente
 from . import senha_mestra
 from .normalizacao import chave_email
+from .navegacao import para_envio
 from .pendentes import SENHA_MESTRA_USADA, Pendentes
 from .plataforma import Plataforma
 from .rede import LimiteDePedidos, Resposta, SemRede, Servidor, TokenRecusado
@@ -73,6 +74,7 @@ ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
 LIMITE_TELA_BLOQUEADA = timedelta(minutes=30)
 # Também traz o aviso de "bloqueio desligado pelo adm": por isso, a cada minuto.
 INTERVALO_TURMAS = timedelta(minutes=1)
+INTERVALO_NAVEGACAO = timedelta(minutes=1)  # histórico do navegador sobe a cada 1 min
 INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
 VALIDADE_DO_DESLIGAMENTO_S = 60
 AVISO_ANTES_DO_FIM = timedelta(minutes=1)
@@ -100,7 +102,7 @@ def agora_local() -> datetime:
 class Nucleo:
     def __init__(self, cfg: ConfiguracaoCliente, servidor: Servidor, armazenamento: Armazenamento,
                  plataforma: Plataforma, relogio=agora_local, monotonico=time.monotonic,
-                 pendentes: Pendentes | None = None, guardar_senha_mestra=None):
+                 pendentes: Pendentes | None = None, guardar_senha_mestra=None, navegacao=None):
         self.cfg = cfg
         self.servidor = servidor
         self.arm = armazenamento
@@ -137,6 +139,8 @@ class Nucleo:
         self._ultima_volta_sentinela: datetime | None = None
         self._acordou = False
         self._proximos_pendentes: datetime | None = None
+        self.navegacao = navegacao  # LeitorDeNavegacao (histórico do navegador), ou None
+        self._proxima_navegacao: datetime | None = None
 
     # =============================================================== início
 
@@ -623,6 +627,27 @@ class Nucleo:
             else:
                 return
 
+    def enviar_navegacao(self) -> None:
+        """Sites abertos no navegador desde o último envio (autorizado pelo TI em
+        14/12/2026). O site liga cada visita ao aluno logado naquele horário. O
+        marcador só avança depois de o site aceitar."""
+        if self.navegacao is None:
+            return
+        for _ in range(4):  # no máximo 4 lotes por vez, para não prender o ciclo
+            visitas = self.navegacao.novas()
+            if not visitas:
+                return
+            corpo = para_envio(visitas)
+            if corpo:
+                try:
+                    resposta = self._pedir("POST", "/api/notebook/navegacao",
+                                           {"visitas": corpo, "hora_envio": self._agora_iso()})
+                except (SemRede, TokenRecusado, LimiteDePedidos):
+                    return
+                if not resposta.ok and resposta.status not in (400, 422):
+                    return  # tenta de novo no próximo minuto
+            self.navegacao.confirmar(visitas)
+
     def sair_porque_o_adm_desligou(self) -> bool:
         """O adm desligou o bloqueio no painel: encerra a sessão aberta (se houver)
         e autoriza a saída, para a vigia não reabrir. Só vale com o aviso do site."""
@@ -768,6 +793,12 @@ class Nucleo:
                 self._proximos_pendentes = agora + ESPERA_ENTRE_TENTATIVAS_DE_REDE
                 if len(self.pendentes):
                     self.enviar_pendentes()
+            if self.online and (self._proxima_navegacao is None or agora >= self._proxima_navegacao):
+                self._proxima_navegacao = agora + INTERVALO_NAVEGACAO
+                try:
+                    self.enviar_navegacao()
+                except Exception:  # noqa: BLE001 — o histórico nunca derruba a trava
+                    log.exception("erro ao enviar a navegação")
 
 
 class Trabalhador(threading.Thread):

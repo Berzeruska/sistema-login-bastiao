@@ -33,6 +33,10 @@ CAMPOS = {
         "recebido_em", "maquina_id", "tipo", "horario", "hora_notebook", "sessao_id", "aluno_id", "detalhes",
     ),
     "auditoria": ("horario", "ator_tipo", "ator_id", "acao", "alvo", "detalhes"),
+    "navegacao": (
+        "recebido_em", "maquina_id", "horario", "hora_notebook", "navegador", "url", "titulo",
+        "sessao_id", "aluno_id", "email", "turma",
+    ),
 }
 
 

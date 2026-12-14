@@ -24,6 +24,7 @@ from .armazenamento import Armazenamento
 from .configuracao import (CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, gravar_senha_mestra,
                            main_configurar, site_do_programa)
 from .integridade import hash_para_o_site
+from .navegacao import LeitorDeNavegacao
 from .interface import Interface, InterfaceTk
 from .nucleo import Nucleo, Sentinela, Trabalhador
 from .pendentes import Pendentes, avaliar_encerramento_anterior, pasta_padrao
@@ -35,8 +36,11 @@ from .vigia import SAIDA_AUTORIZADA, SAIDA_JA_ABERTA, Guarda, Processos, Vigia, 
 def montar(cfg, dev: bool = False, caminho_config=CAMINHO_PADRAO) -> Nucleo:
     servidor = Servidor(cfg.servidor, cfg.token, hash_para_o_site, cfg.timeout_s, permitir_local=dev)
     plataforma = plataforma_atual()
+    # Histórico do navegador (autorizado pelo TI em 14/12/2026): só no Windows, e não no --dev.
+    navegacao = LeitorDeNavegacao(pasta_padrao(caminho_config)) if os.name == "nt" and not dev else None
     nucleo = Nucleo(cfg, servidor, Armazenamento(), plataforma, pendentes=Pendentes(pasta_padrao(caminho_config)),
-                    guardar_senha_mestra=lambda mestra: gravar_senha_mestra(caminho_config, cfg, mestra))
+                    guardar_senha_mestra=lambda mestra: gravar_senha_mestra(caminho_config, cfg, mestra),
+                    navegacao=navegacao)
     plataforma.ao_desligar(nucleo.desligamento_comecou, nucleo.desligamento, nucleo.desligamento_cancelado)
     return nucleo
 

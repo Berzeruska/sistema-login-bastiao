@@ -6,7 +6,7 @@ A visão geral está em `ARQUITETURA_ONLINE.md`; como pôr no ar, em `INSTALACAO
 
 ## Resumo
 
-O sistema registra **quem usou cada notebook, quando entrou e quando saiu**. Não registra sites nem conteúdo.
+O sistema registra **quem usou cada notebook, quando entrou e quando saiu**, e **os sites abertos no navegador**, ligados ao login de quem estava no notebook naquele horário (desde 14/12/2026, autorizado pelo TI; ver [Histórico de navegação](#histórico-de-navegação)). Não registra conteúdo de arquivos, telas nem teclas.
 
 - **Login:** o aluno escolhe a turma numa lista, digita o e-mail escolar e um PIN de 4 dígitos, conferidos no site. Sem internet, o notebook não libera: **não há login provisório**.
 - **Quem usa:** só as turmas cadastradas (hoje, as de Desenvolvimento de Sistemas). Cadastrado = pode; não cadastrado = recusado.
@@ -25,11 +25,12 @@ O registro diz quem usou e quando. Para atribuir um dano, ele precisa vir junto 
 
 | Dentro | Fora |
 | --- | --- |
-| Login com turma, e-mail e PIN | Registro de sites ou histórico de navegação |
+| Login com turma, e-mail e PIN | Conteúdo de páginas, senhas e formulários digitados |
 | PIN criado no primeiro uso | Bloqueio de teclas ou atalhos |
 | Entrada e saída por notebook | Uma conta do Windows por aluno |
 | Painel web para operador, professor e adm | Câmera, captura de tela, conteúdo de arquivos |
 | Trava de tela, sem administrador | Trava absoluta (exigiria administrador) |
+| Histórico de navegação ligado ao login (aluno × turma × notebook × horário) | Bloqueio de sites |
 | Notebooks Windows | Chromebooks, tablets e PCs Linux (só no empréstimo, módulo 5) |
 
 ## Papéis
@@ -108,6 +109,18 @@ A vigia reaberta pela tela (quando só ela caiu) não confere nada: relançar nu
 
 Sem internet, três eventos **da máquina** esperam no disco do notebook, na pasta do usuário do Windows (`%LOCALAPPDATA%\Bastiao`): "fechado à força", "desligamento inesperado" e "senha mestra usada". Cada um tem **só o tipo, a hora e a troca da senha mestra**; nenhum nome, e-mail, turma ou PIN. Saem do disco quando o site confirma que recebeu; teto de **7 dias e 200 itens** (passou disso, o mais antigo sai). Login, sinais e PIN continuam só na memória. (Decidido em 14/12/2026; antes, nada além do `cliente.json` ficava no disco.)
 
+### Histórico de navegação
+
+Decidido em 14/12/2026, com o aval do TI.
+
+- **O que:** cada site aberto no **Edge, Chrome ou Firefox** da conta do Windows em uso: **endereço completo, título da página e horário**. Só endereços `http`/`https` (nada de arquivos locais).
+- **Ligado a quem:** o site liga cada visita à **sessão do Bastião aberta naquele notebook naquele horário**: aluno, e-mail, turma, número da máquina e hora. Visita sem sessão aberta aparece como **"sem login no Bastião"** (em vermelho): o navegador foi usado sem ninguém identificado.
+- **Aviso:** a tela de login mostra sempre, antes de o aluno entrar: "Aviso: o uso deste notebook fica registrado com o seu login — turma, e-mail, horários e os sites abertos no navegador."
+- **Como:** o programa copia o arquivo de histórico do navegador (sem administrador: fica na pasta da própria conta) e lê a cópia; manda ao site **a cada 1 minuto**, com internet. Sem internet, manda quando ela voltar. No notebook fica só o `navegacao.json` em `%LOCALAPPDATA%\Bastiao`, com até onde cada histórico já foi enviado (um número por navegador): nenhum site, nenhum dado de aluno. Começa a contar da primeira abertura do programa (o histórico de antes não sobe).
+- **Quem vê:** adm e professor, no painel *Navegação* (filtro por data, turma, máquina, aluno e site; em *Sessões*, o link "sites" de cada sessão). O operador não vê.
+- **Em cadeia de hash**, como sessões e ocorrências. Reenvio não duplica.
+- **Limites:** aba anônima não deixa histórico; quem apagar o histórico do navegador antes do envio (até 1 minuto, ou enquanto estiver sem internet) apaga também o que o Bastião iria mandar; outros navegadores (Opera, Brave...) não são lidos. A hora vem do relógio do notebook, compensada pela diferença para o site.
+
 ## Limites conhecidos (sem administrador)
 
 O Bastião roda sem administrador do Windows. É um **impedimento forte e um registro, não uma tranca absoluta**. Estes limites são aceitos e devem ser conhecidos por quem usa os registros:
@@ -134,7 +147,7 @@ Ajuda muito, se o TI puder: contas de aluno como **usuário padrão**, Gerenciad
 - **Tentativas:** limite por máquina e por aluno. Por IP, só o login do painel e token inválido, porque a escola pode sair por um único IP. **Senha de professor, operador e adm não bloqueia a conta:** depois de 10 erros seguidos, espera crescente de 1 a 30 segundos, por IP no painel. Toda senha e todo PIN errados vão para a auditoria.
 - **Token por máquina:** o site recusa quem não tem. O notebook o recebe ao se configurar pelo número (limite por IP).
 - **Painel:** cookie `Secure`, `HttpOnly` e `SameSite=Strict`, por 8 horas; CSRF em todo formulário; nenhum JavaScript. Permissão conferida na tela, na rota e na regra; o papel é lido do banco a cada pedido.
-- **Cadeia de hash** em sessões, ocorrências, eventos e auditoria, com âncora fora do banco.
+- **Cadeia de hash** em sessões, ocorrências, eventos, navegação e auditoria, com âncora fora do banco.
 - **Hora de referência:** a do site. A do notebook é compensada; diferença acima de 5 minutos marca a sessão para revisão.
 
 ## Dados e retenção
@@ -145,12 +158,14 @@ Ajuda muito, se o TI puder: contas de aluno como **usuário padrão**, Gerenciad
 | Número da máquina, entrada e saída | Saber qual notebook, e quando |
 | Como a sessão terminou | Normal (Sair, 50 minutos, painel), sem aviso ou inatividade |
 | Hash do PIN | Conferir sem guardar o PIN |
+| Sites abertos no navegador (endereço, título, horário) | Saber o que foi acessado, e por quem (desde 14/12/2026) |
 | Ações de professor, operador e adm | Auditar quem administra |
 | Tentativas recusadas (e-mail e turma digitados) | Saber quem tentou |
 
 - São dados de alunos, em boa parte menores: a LGPD se aplica. **Nenhum dado real entra no sistema antes da autorização por escrito da escola/TI** e do aviso aos alunos.
 - **Retenção mínima de 1 mês; a final é definida com a escola.** Nada apaga registro sozinho. A limpeza de fim de retenção é um processo deliberado, à parte, ainda não construído.
-- Acesso só a operador, professores e adm, no painel.
+- Acesso só a operador, professores e adm, no painel. O histórico de navegação, só a professores e adm.
+- O histórico de navegação é dado pessoal sensível de comportamento: o aviso fixo na tela de login cumpre o dever de informar; os alunos e responsáveis também devem ser avisados pela escola antes do uso real.
 
 ## Critérios de aceite do piloto
 

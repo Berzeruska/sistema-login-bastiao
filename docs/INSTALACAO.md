@@ -255,7 +255,7 @@ O painel só entrega o arquivo se ele for exatamente o publicado: trocado no dis
 3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, valor `BastiaoCliente`, gravado a cada abertura).
 4. **Duas contas do Windows (ex.: aluno e professor):** entre em cada uma e abra o `Bastiao.exe` uma vez. Ou, se o TI preferir, uma vez como administrador, para a máquina inteira: `reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v BastiaoCliente /d "\"C:\Program Files\Bastiao\Bastiao.exe\"" /f` (ajuste o caminho). Uma conta que nunca abriu o programa, e sem a chave da máquina, **não é travada**.
 
-No notebook fica `C:\ProgramData\Bastiao\cliente.json`: endereço, número, token e a **impressão** da senha mestra (nunca a senha). Sem internet, os eventos da máquina (fechado à força, desligamento inesperado, senha mestra usada; só tipo e hora) esperam em `%LOCALAPPDATA%\Bastiao` até o site confirmar (no máximo 7 dias e 200 itens). Nenhum dado de aluno nem log.
+No notebook fica `C:\ProgramData\Bastiao\cliente.json`: endereço, número, token e a **impressão** da senha mestra (nunca a senha). Sem internet, os eventos da máquina (fechado à força, desligamento inesperado, senha mestra usada; só tipo e hora) esperam em `%LOCALAPPDATA%\Bastiao` até o site confirmar (no máximo 7 dias e 200 itens). Também em `%LOCALAPPDATA%\Bastiao`, o `navegacao.json`: só até onde o histórico do navegador já foi enviado (um número por navegador), sem sites. Nenhum dado de aluno nem log.
 
 - **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
 - **Senha mestra (manutenção):** painel, *Máquinas → Senha mestra de cada notebook* (número ↔ senha). Digite a do notebook **no campo do PIN**: o Bastião fecha **só agora**, mesmo **sem internet**, e volta no próximo logon. Use para atualizar (apague a pasta antiga e extraia a nova no mesmo lugar) ou em caso excepcional. O uso aparece em *Máquinas* como "MANUTENÇÃO — senha mestra usada", e a senha daquele notebook muda. (O Ctrl+Shift+F12 e a senha do dia saíram em 14/12/2026.)
@@ -288,6 +288,7 @@ Sem administrador, o Bastião é um **impedimento forte e um registro, não uma 
 | Aluno esqueceu o PIN | Professor, operador ou adm | *Excluir PIN*; no próximo acesso ele cai em "Crie seu PIN", já preenchido |
 | Turma inteira refaz o PIN | Adm | *Turmas e PINs → turma → Refazer PIN da turma* (confirma com o nome da turma e a contagem) |
 | Tirar todos (ou um notebook) da sessão | Adm ou professor | *Turmas e PINs → Mandar ao login* (até ~70 s) |
+| Quem abriu tal site, em que notebook e hora | Adm ou professor | *Navegação* (filtros por data, turma, máquina, aluno e site); em *Sessões*, o link "sites" |
 | Fechar um notebook sem internet (manutenção) | Adm | *Máquinas → Senha mestra*; digitar no campo do PIN. Fecha até o próximo logon; o uso aparece ali e a senha muda |
 | Faixa amarela | Professor ou operador | Falar com o aluno; se preciso, excluir o PIN |
 | Faixa vermelha (BURLA) | Qualquer um | Ir à sala, checar o notebook e marcar **Verificado** |

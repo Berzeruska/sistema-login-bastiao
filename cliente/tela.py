@@ -25,6 +25,10 @@ FONTE_TITULO = ("Segoe UI", 28, "bold")
 FONTE_BOTAO = ("Segoe UI", 16, "bold")
 FONTE_AVISO = ("Segoe UI", 20, "bold")
 FUNDO_AVISO = "#b3261e"
+# Aviso fixo da tela de login (14/12/2026, autorizado pelo TI): o aluno sabe,
+# antes de entrar, que o uso e os sites ficam registrados com o login dele.
+AVISO_DE_REGISTRO = ("Aviso: o uso deste notebook fica registrado com o seu login — turma, e-mail, "
+                     "horários e os sites abertos no navegador.")
 
 
 class ListaDeTurmas:
@@ -206,6 +210,9 @@ class App:
 
     def _montar_login(self):
         q = self._quadro("Identifique-se para usar o notebook", com_aviso=True)
+        aviso = self._rotulo(q, AVISO_DE_REGISTRO, cor=DESTAQUE)
+        aviso.config(wraplength=900, justify="left")
+        aviso.pack(anchor="w")
         self.login_turma = ListaDeTurmas(q, self.nucleo.turmas)
         self.login_email = self._campo(q, "E-mail escolar")
         self.login_pin = self._campo(q, "PIN (4 dígitos)", oculto=True, largura=8)
