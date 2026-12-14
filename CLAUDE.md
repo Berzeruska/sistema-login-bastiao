@@ -32,7 +32,7 @@ Projeto aprovado pelo TI do Núcleo Regional de Educação (18/11/2026); hospeda
 - Aluno sai da escola = **desativado**, nunca apagado.
 
 **PIN**
-- Liberação por **turma** para o cadastro inicial; por **aluno** para quem teve o PIN excluído. Só professor e operador liberam, com login próprio; **a conta adm nunca libera**.
+- Liberação por **turma** para o cadastro inicial (professor, operador ou adm; o adm desde 09/12/2026). Excluir o PIN já libera aquele aluno a criar outro.
 - "Excluir PIN": um aluno por vez, com confirmação que nomeia o aluno ("Excluir o PIN de Fulano, 2º DS?"); sem pedir senha.
 - **Marca amarela** = 5 erros seguidos. Aviso, não incidente; não some com o tempo.
 

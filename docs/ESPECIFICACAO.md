@@ -39,7 +39,7 @@ O registro diz quem usou e quando. Para atribuir um dano, ele precisa vir junto 
 | Aluno | Turma + e-mail + PIN de 4 dígitos | Entrar, voltar da tela bloqueada, sair | Ver registros; trocar o PIN sozinho |
 | Operador (leigo, sala dos PCs) | Usuário + senha (mín. 10) | Ver registros e alertas; marcar "Verificado"; excluir PIN; liberar o cadastro inicial da turma | Zerar contagem de erros; cadastros; máquinas |
 | Professor | Usuário + senha (mín. 10) | O mesmo que o operador; zerar contagem de erros | Cadastros; máquinas |
-| Adm | Usuário fixo `adm` + senha (mín. 12) | Turmas, alunos, máquinas, professores e operadores; importar lista; excluir PIN; zerar contagem; desbloquear notebook; ver a senha do dia; ver tudo | **Liberar o cadastro da turma** |
+| Adm | Usuário fixo `adm` + senha (mín. 12) | Turmas, alunos, máquinas, professores e operadores; importar lista; liberar o cadastro da turma; excluir PIN; zerar contagem; desbloquear notebook; ver a senha do dia; desligar o bloqueio; publicar o programa; ver tudo | — |
 
 - O adm também **libera a turma** para o cadastro inicial (desde 09/12/2026; antes, só professor e operador). A conta adm é compartilhada: a auditoria registra "adm", não a pessoa. Excluir o PIN de um aluno ela pode, e a exclusão já deixa aquele aluno criar outro.
 - **Desligar o bloqueio (adm, painel *Máquinas*):** em todos os notebooks ou em um só. Desligado, o programa se fecha sozinho em até 1 minuto, e ao abrir de novo também se fecha, até o adm religar; dá para testar, configurar e apagar a pasta sem precisar da senha em cada notebook. Precisa de internet: sem ela, o notebook continua travado. Religado, volta a travar na próxima abertura (logon). Vai para a auditoria. (Decidido em 09/12/2026.)
@@ -57,7 +57,7 @@ O registro diz quem usou e quando. Para atribuir um dano, ele precisa vir junto 
 ## PIN
 
 1. **Criado uma vez**, em "Primeiro acesso", no notebook, digitado duas vezes. O site guarda só o hash.
-2. **Cadastro inicial:** professor ou operador libera a **turma** por 30 minutos.
+2. **Cadastro inicial:** professor, operador ou adm libera a **turma** por 30 minutos.
 3. **PIN esquecido:** professor, operador ou adm clica em **"Excluir PIN"**, com uma confirmação que nomeia o aluno. **A exclusão já libera:** o aluno cria outro na hora, em "Primeiro acesso", sem outro passo. Vale só para **aquele aluno** (a turma continua fechada) e uma vez: criado o PIN novo, só outra exclusão abre de novo.
 4. **Erros:** a partir do 5º PIN errado seguido, cada nova tentativa só é aceita **30 segundos** depois da anterior, em qualquer notebook. Não há bloqueio permanente.
 5. **Marca amarela** ("precisa de reset de PIN"): aparece com 5 erros seguidos. É aviso, não incidente. Some com o PIN certo, o PIN excluído ou a contagem zerada; não some com o tempo.
