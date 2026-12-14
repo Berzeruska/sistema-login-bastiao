@@ -327,6 +327,17 @@ class PlataformaWindows(Plataforma):
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
                                 0, winreg.KEY_SET_VALUE) as chave:
             winreg.SetValueEx(chave, "BastiaoCliente", 0, winreg.REG_SZ, comando)
+        # O Explorer segura os programas do "Run" por ~10 s depois do logon (atraso de
+        # inicialização do Windows). Zerar vale só para este usuário e não exige
+        # administrador: a trava sobe logo, e sobra menos tempo sem tela.
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,
+                                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
+                                    0, winreg.KEY_SET_VALUE) as chave:
+                winreg.SetValueEx(chave, "StartupDelayInMSec", 0, winreg.REG_DWORD, 0)
+                winreg.SetValueEx(chave, "WaitForIdleState", 0, winreg.REG_DWORD, 0)
+        except OSError:
+            pass  # sem isso, só demora mais a abrir
 
     def segurar_arquivos(self, pasta) -> int:
         from .integridade import arquivos_instalados

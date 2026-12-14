@@ -214,7 +214,7 @@ python -m servidor verificar-cadeia --ancora /caminho/da/copia/ancoras.jsonl
 
 **Restaurar numa máquina nova:** siga a seção 2 até antes do `instalar`. Devolva o `servidor.json` ao lugar dele, crie as pastas, ponha a cópia do banco em `PASTA_DADOS`, com o nome `bastiao.sqlite3`, e a da âncora em `ARQUIVO_ANCORA` (tudo do usuário do serviço; se ele não existir: `sudo useradd --system --user-group --shell /usr/sbin/nologin bastiao`). Rode `instalar` e depois o `verificar-cadeia`. Com banco e sem o `servidor.json`, o instalador se recusa a gerar outro.
 
-**Atualizar:** faça o backup, baixe a versão nova numa pasta à parte e rode `instalar` de lá. Ele troca só o código; o site fica fora do ar por alguns segundos. Um banco de outra versão de esquema é recusado, e não alterado.
+**Atualizar:** faça o backup, baixe a versão nova numa pasta à parte e rode `instalar` de lá. Ele troca só o código; o site fica fora do ar por alguns segundos. Um banco da versão de esquema 8 ganha sozinho a tabela da navegação (esquema 9; nada muda nem some); de outra versão, é recusado, e não alterado.
 
 ## 6. Antes do piloto: liberar o `.exe` no antivírus e no SmartScreen
 

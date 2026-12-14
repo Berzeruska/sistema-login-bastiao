@@ -263,6 +263,10 @@ def o_executavel(exe):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE_RUN) as chave:
             valor = winreg.QueryValueEx(chave, "BastiaoCliente")[0]
         conferir(Path(valor.strip('"')) == Path(exe), f"abre no logon deste usuário: {valor}")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize") as chave:
+            atraso = winreg.QueryValueEx(chave, "StartupDelayInMSec")[0]
+        conferir(atraso == 0, f"sem o atraso de ~10 s do Windows no logon: {atraso}")
         conferir([p.name for p in config.parent.iterdir()] == ["cliente.json"] and config.read_bytes() == antes,
                  "na pasta da configuração, só o cliente.json, intacto")
         conferir((local / "rodando.json").exists(), "a vigia marca que está rodando")
