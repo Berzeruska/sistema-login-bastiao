@@ -2,8 +2,10 @@
 
 Na primeira abertura, quem instala digita só o NÚMERO escrito atrás do
 notebook. O endereço do site já vem no programa (SITE_DO_PROGRAMA), e o token o
-site devolve na hora (POST /api/notebook/configurar). É a ÚNICA coisa que fica
-no disco. Nenhum dado de aluno.
+site devolve na hora (POST /api/notebook/configurar). Depois, o site manda a
+IMPRESSÃO da senha mestra desta máquina (senha_mestra.py), que também fica
+aqui. Nenhum dado de aluno. (Os eventos da máquina guardados sem internet ficam
+em pendentes.py, na pasta do usuário.)
 
 O arquivo é legível (e gravável) na conta do aluno, porque o cliente roda sem
 administrador: afasta erro e curiosidade, não um ataque. Quem o apagar cai na
@@ -14,17 +16,19 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import senha_mestra
 from .rede import LimiteDePedidos, SemRede, Servidor, TokenRecusado, e_local
 
 # O site da escola. Vem dentro do programa: ninguém digita endereço no notebook.
 # BASTIAO_SITE troca (testes e servidor de teste).
 SITE_DO_PROGRAMA = "https://bastiaologincesp.pythonanywhere.com"
 
-MINUTOS_INATIVIDADE = 2  # sem teclado nem mouse: a tela volta e pede o PIN do mesmo aluno
+MINUTOS_INATIVIDADE = 5  # sem teclado nem mouse: a tela volta e pede o PIN do mesmo aluno
+MINUTOS_MAXIMOS_DE_SESSAO = 50  # depois disso, login completo de novo (pode ser o mesmo aluno)
 
 
 def _pasta_padrao() -> Path:
@@ -49,8 +53,10 @@ class ConfiguracaoCliente:
     servidor: str
     numero: str
     token: str
+    senha_mestra: dict | None = None  # {"geracao": n, "impressao": "pbkdf2_sha256$..."}; nunca a senha
     # Daqui para baixo não vai para o arquivo: quem edita o cliente.json não muda nada disto.
     minutos_inatividade: float = MINUTOS_INATIVIDADE
+    minutos_maximos_de_sessao: float = MINUTOS_MAXIMOS_DE_SESSAO
     intervalo_sinal_s: float = 60
     timeout_s: float = 8
 
@@ -121,7 +127,10 @@ def gravar(caminho: str | Path, cfg: ConfiguracaoCliente) -> None:
     temporario.unlink(missing_ok=True)
     descritor = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descritor, "w", encoding="utf-8") as arquivo:
-        json.dump({"servidor": cfg.servidor, "numero": cfg.numero, "token": cfg.token}, arquivo, indent=2)
+        dados = {"servidor": cfg.servidor, "numero": cfg.numero, "token": cfg.token}
+        if cfg.senha_mestra is not None:
+            dados["senha_mestra"] = cfg.senha_mestra
+        json.dump(dados, arquivo, indent=2)
     os.replace(temporario, caminho)  # nunca fica pela metade
 
 
@@ -146,8 +155,20 @@ def carregar(caminho: str | Path = CAMINHO_PADRAO, permitir_local: bool = False)
         raise ErroConfiguracaoCliente("Este notebook ainda não foi configurado.") from erro
     except (OSError, ValueError) as erro:
         raise ErroConfiguracaoCliente(f"A configuração deste notebook está ilegível: {erro}") from erro
+    mestra = dados.get("senha_mestra")
     return ConfiguracaoCliente(validar_endereco(dados.get("servidor"), permitir_local),
-                               validar_numero(dados.get("numero")), validar_token(dados.get("token")))
+                               validar_numero(dados.get("numero")), validar_token(dados.get("token")),
+                               mestra if senha_mestra.impressao_valida(mestra) else None)
+
+
+def gravar_senha_mestra(caminho: str | Path, cfg: ConfiguracaoCliente, mestra: dict) -> bool:
+    """Guarda a impressão nova. False = não conseguiu gravar (ex.: o cliente.json é
+    de outro usuário do Windows): vale só na memória, até fechar."""
+    try:
+        gravar(caminho, replace(cfg, senha_mestra=mestra))
+    except OSError:
+        return False
+    return True
 
 
 def main_configurar(argv=None) -> int:

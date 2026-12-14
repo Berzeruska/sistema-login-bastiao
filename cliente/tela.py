@@ -63,6 +63,13 @@ class ListaDeTurmas:
     def limpar(self) -> None:
         self._lista.selection_clear(0, "end")
 
+    def escolher(self, turma: str) -> None:
+        self.limpar()
+        if turma in self._turmas:
+            indice = self._turmas.index(turma)
+            self._lista.selection_set(indice)
+            self._lista.see(indice)
+
     def focus_set(self) -> None:
         self._lista.focus_set()
 
@@ -154,7 +161,7 @@ class App:
             self.root.bind("<Unmap>", self._ao_esconder)
         self._resultados: "queue.Queue" = queue.Queue()
         self._ocupado = False
-        self._manutencao = None
+        self._passos = 0
 
         self._fechar_depois = False
         self._avisos = []  # um rótulo de BURLA DO LOGIN em cada tela que cobre o notebook
@@ -162,10 +169,8 @@ class App:
             "login": self._montar_login(),
             "primeiro": self._montar_primeiro_acesso(),
             "apagada": self._montar_tela_apagada(),
-            "adm": self._montar_adm(),
         }
-        # Atalho discreto do adm (não aparece em lugar nenhum da tela).
-        self.root.bind_all("<Control-Shift-F12>", lambda _e: self._mostrar("adm"))
+        self._montar_botao_sair()
         self._aplicar_modo(nucleo.modo, "")
         self.root.after(250, self._laco)
 
@@ -215,7 +220,8 @@ class App:
 
     def _montar_primeiro_acesso(self):
         q = self._quadro("Primeiro acesso: criar o seu PIN")
-        self._rotulo(q, "Só funciona com a turma liberada, ou depois de excluírem o seu PIN no painel.").pack(anchor="w")
+        self._rotulo(q, "Só funciona com a turma liberada, ou depois de excluírem o seu PIN no painel "
+                        "(do aluno ou da turma inteira).").pack(anchor="w")
         self.pa_turma = ListaDeTurmas(q, self.nucleo.turmas)
         self.pa_email = self._campo(q, "E-mail escolar")
         self.pa_pin = self._campo(q, "Escolha um PIN de 4 dígitos", oculto=True, largura=8)
@@ -243,17 +249,54 @@ class App:
         self._rotulo(q, "Encerra a sessão atual e abre um login novo.").pack(anchor="w")
         return q
 
-    def _montar_adm(self):
-        q = self._quadro("Desbloqueio pelo adm")
-        self.adm_senha = self._campo(q, "Senha do adm", oculto=True)
-        self.adm_senha.bind("<Return>", lambda _e: self._desbloquear())
-        linha = tk.Frame(q, bg=FUNDO)
-        linha.pack(anchor="w", pady=12)
-        self._botao(linha, "Desbloquear", self._desbloquear, side="left", padx=(0, 12))
-        self._botao(linha, "Cancelar", lambda: self._mostrar("login"), cor="#cfd8e3", side="left")
-        self.adm_msg = self._rotulo(q, "", cor=ERRO)
-        self.adm_msg.pack(anchor="w")
-        return q
+    def _montar_botao_sair(self):
+        """Durante a sessão a trava some; fica só este botãozinho, no canto de
+        baixo, por cima de tudo: o aluno sai sem esperar a tela travar. Também
+        mostra o aviso de "falta 1 minuto" (sessão de 50 min)."""
+        janela = tk.Toplevel(self.root)
+        janela.withdraw()
+        janela.title("Bastião")
+        janela.configure(bg=FUNDO)
+        janela.protocol("WM_DELETE_WINDOW", lambda: None)  # some só quando a sessão acaba
+        if not self.dev:
+            janela.overrideredirect(True)  # sem barra: não fecha nem minimiza
+            janela.attributes("-topmost", True)
+        self.sair_aviso = tk.Label(janela, text="", font=("Segoe UI", 11, "bold"), fg="#000000", bg=DESTAQUE,
+                                   wraplength=260, justify="left", padx=8, pady=4)
+        self.sair_nome = tk.Label(janela, text="", font=("Segoe UI", 10), fg=TEXTO, bg=FUNDO)
+        self.sair_nome.pack(anchor="w", padx=8, pady=(6, 0))
+        tk.Button(janela, text="Sair", command=self._outro_aluno, font=("Segoe UI", 12, "bold"), bg=DESTAQUE,
+                  fg="#000000", activebackground=DESTAQUE, relief="flat", padx=16, pady=2
+                  ).pack(anchor="e", padx=8, pady=6)
+        self.janela_sair = janela
+
+    def _posicionar_botao_sair(self):
+        janela = self.janela_sair
+        janela.update_idletasks()
+        largura, altura = janela.winfo_reqwidth(), janela.winfo_reqheight()
+        x = janela.winfo_screenwidth() - largura - 12
+        y = janela.winfo_screenheight() - altura - 60  # acima da barra de tarefas
+        janela.geometry(f"+{x}+{y}")
+
+    def _mostrar_botao_sair(self, mostrar: bool):
+        if mostrar:
+            sessao = self.nucleo.sessao_atual() or {}
+            self.sair_nome.config(text=sessao.get("nome", ""))
+            self.janela_sair.deiconify()
+            self._posicionar_botao_sair()
+            self.janela_sair.lift()
+        else:
+            self._aviso_de_fim("")
+            self.janela_sair.withdraw()
+
+    def _aviso_de_fim(self, texto):
+        self.sair_aviso.config(text=texto)
+        if texto:
+            self.sair_aviso.pack(before=self.sair_nome, fill="x")
+        else:
+            self.sair_aviso.pack_forget()
+        if self.janela_sair.state() != "withdrawn":
+            self._posicionar_botao_sair()
 
     # ------------------------------------------------------------- navegação
 
@@ -261,10 +304,9 @@ class App:
         for quadro in self.quadros.values():
             quadro.pack_forget()
         self.quadros[nome].pack(padx=80, pady=60, anchor="nw")
-        for campo in (self.login_pin, self.pa_pin, self.pa_conf, self.ap_pin, self.adm_senha):
+        for campo in (self.login_pin, self.pa_pin, self.pa_conf, self.ap_pin):
             campo.delete(0, "end")
-        primeiro = {"login": self.login_turma, "primeiro": self.pa_turma, "apagada": self.ap_pin,
-                    "adm": self.adm_senha}[nome]
+        primeiro = {"login": self.login_turma, "primeiro": self.pa_turma, "apagada": self.ap_pin}[nome]
         primeiro.focus_set()
 
     def _mostrar_aviso(self, texto):
@@ -295,16 +337,14 @@ class App:
         if modo == N.TURMAS:
             self._atualizar_turmas()
             return
-        if self._manutencao is not None and modo != N.MANUTENCAO:
-            self._manutencao.destroy()
-            self._manutencao = None
+        if modo == N.AVISO_TEMPO:
+            self._aviso_de_fim(mensagem)
+            return
         if modo == N.SESSAO:
             self.root.withdraw()
+            self._mostrar_botao_sair(True)
             return
-        if modo == N.MANUTENCAO:
-            self.root.withdraw()
-            self._abrir_janela_manutencao()
-            return
+        self._mostrar_botao_sair(False)
         self.root.deiconify()
         if not self.dev:
             aplicar_trava(self.root)
@@ -321,24 +361,6 @@ class App:
             self.pa_email.delete(0, "end")
             self.login_msg.config(text=mensagem)
             self._mostrar("login")
-
-    def _abrir_janela_manutencao(self):
-        janela = tk.Toplevel()
-        janela.title("Manutenção")
-        if not self.dev:
-            janela.attributes("-topmost", True)
-            janela.protocol("WM_DELETE_WINDOW", lambda: None)
-        tk.Label(janela, text="Modo manutenção (adm)", font=FONTE).pack(padx=16, pady=(12, 4))
-        tk.Button(janela, text="Voltar ao login", font=FONTE_BOTAO,
-                  command=lambda: self._em_segundo_plano(self.nucleo.sair_da_manutencao, depois=None)
-                  ).pack(padx=16, pady=(4, 12))
-        tk.Button(janela, text="Fechar o Bastião neste notebook", font=FONTE,
-                  command=self._fechar_autorizado).pack(padx=16, pady=(0, 12))
-        self._manutencao = janela
-
-    def _fechar_autorizado(self):
-        if self.nucleo.autorizar_saida():
-            self.root.destroy()
 
     # ---------------------------------------------------------------- ações
 
@@ -363,6 +385,16 @@ class App:
                                self.login_pin.get(), depois=self._depois_entrar)
 
     def _depois_entrar(self, r: N.Resultado):
+        if r.criar_pin:
+            # PIN excluído no painel (ou nunca criado): vai direto a "Crie seu PIN", já preenchido.
+            turma, email = self.login_turma.get(), self.login_email.get()
+            self._mostrar("primeiro")
+            self.pa_turma.escolher(turma)
+            self.pa_email.delete(0, "end")
+            self.pa_email.insert(0, email)
+            self.pa_msg.config(text=r.mensagem)
+            self.pa_pin.focus_set()
+            return
         if not r.ok:
             self.login_pin.delete(0, "end")
             self.login_msg.config(text=r.mensagem)
@@ -388,15 +420,6 @@ class App:
     def _outro_aluno(self):
         self._em_segundo_plano(self.nucleo.outro_aluno, depois=None)
 
-    def _desbloquear(self):
-        self.adm_msg.config(text="Conferindo…")
-        self._em_segundo_plano(self.nucleo.desbloquear_adm, self.adm_senha.get(), depois=self._depois_adm)
-
-    def _depois_adm(self, r: N.Resultado):
-        if not r.ok:
-            self.adm_senha.delete(0, "end")
-            self.adm_msg.config(text=r.mensagem)
-
     def _fechar_dev(self):
         self.nucleo.desligamento()
         self.root.destroy()
@@ -412,9 +435,11 @@ class App:
             self.root.after(250, self._laco)
 
     def _um_passo(self):
-        if self.nucleo.precisa_reconfigurar() or self.nucleo.sair_porque_o_adm_desligou():
+        if (self.nucleo.precisa_reconfigurar() or self.nucleo.sair_porque_o_adm_desligou()
+                or self.nucleo.saida_autorizada):
             # rodar() fecha a janela. Token recusado: quem abriu apaga a configuração e a
-            # vigia reabre pedindo o número. Bloqueio desligado: saída autorizada, nada reabre.
+            # vigia reabre pedindo o número. Bloqueio desligado ou senha mestra: saída
+            # autorizada, nada reabre (até o próximo logon).
             self._fechar_depois = True
             self.root.quit()
             return
@@ -437,6 +462,9 @@ class App:
             if self.root.state() in ("withdrawn", "iconic"):  # devia cobrir e está escondida: mostra
                 self.root.deiconify()
             reforcar_trava(self.root, self.plataforma)
+        self._passos += 1
+        if self.nucleo.modo == N.SESSAO and not self.dev and self._passos % 8 == 0:
+            self.janela_sair.lift()  # a cada 2 s: o botão "Sair" não fica escondido
 
     def rodar(self):
         self.root.mainloop()

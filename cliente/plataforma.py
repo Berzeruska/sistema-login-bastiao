@@ -5,6 +5,7 @@
 """
 
 import os
+from datetime import datetime
 from typing import Callable
 
 from .burla import NA_FRENTE
@@ -50,6 +51,15 @@ class Plataforma:
         para a que está à vista. Devolve True quando precisou levar."""
         return False
 
+    def hora_do_boot(self) -> datetime | None:
+        """Quando o Windows ligou (UTC). None = não sabe."""
+        return None
+
+    def desligamento_inesperado_desde(self, desde: datetime) -> bool | None:
+        """O Windows registrou desligamento inesperado (eventos 41 ou 6008) depois
+        de `desde`? None = não conseguiu ler o registro de eventos."""
+        return None
+
 
 class PlataformaFalsa(Plataforma):
     def __init__(self):
@@ -60,6 +70,8 @@ class PlataformaFalsa(Plataforma):
         self.inicio_automatico: str | None = None
         self.noutra_area = False  # a tela ficou numa área de trabalho virtual que não está à vista
         self.trazidas: list[int] = []
+        self.boot: datetime | None = None
+        self.inesperado: bool | None = None  # resposta dos eventos 41/6008
 
     def segundos_ocioso(self) -> float:
         return self.ocioso
@@ -86,6 +98,12 @@ class PlataformaFalsa(Plataforma):
         self.noutra_area = False
         self.trazidas.append(janela)
         return True
+
+    def hora_do_boot(self) -> datetime | None:
+        return self.boot
+
+    def desligamento_inesperado_desde(self, desde: datetime) -> bool | None:
+        return self.inesperado
 
     # usado pelos testes
     def simular_desligamento(self, cancelar: bool = False) -> None:

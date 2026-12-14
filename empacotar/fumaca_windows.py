@@ -51,6 +51,11 @@ def api_do_windows():
     conferir(p.segundos_ocioso() >= 0, f"segundos_ocioso: {p.segundos_ocioso():.1f}")
     conferir(isinstance(p.tela_bloqueada(), bool), f"tela_bloqueada: {p.tela_bloqueada()}")
     conferir(p.situacao_da_tela() in (FORA, INCERTA, NA_FRENTE), f"situacao_da_tela: {p.situacao_da_tela()}")
+    from datetime import datetime, timedelta, timezone
+    boot = p.hora_do_boot()
+    conferir(boot is not None and boot < datetime.now(timezone.utc), f"hora do boot: {boot}")
+    lido = p.desligamento_inesperado_desde(datetime.now(timezone.utc) - timedelta(days=30))
+    conferir(lido in (True, False), f"lê os eventos 41/6008 do Windows: {lido}")
 
     avisos = []
     p.ao_desligar(*(lambda n=n: avisos.append(n) for n in ("comecou", "confirmou", "cancelou")))
@@ -166,7 +171,10 @@ def negado(acao):
 
 def o_executavel(exe):
     print("O programa", flush=True)
+    import shutil
     import winreg
+    local = Path(os.environ["LOCALAPPDATA"]) / "Bastiao"  # eventos da máquina (pendentes.py)
+    shutil.rmtree(local, ignore_errors=True)
     vazio = Path(tempfile.mkdtemp()) / "cliente.json"
     recusado = subprocess.run([exe, "configurar", "--servidor", "http://x.example", "--numero", "1",
                                "--config", str(vazio)], timeout=60)
@@ -219,9 +227,23 @@ def o_executavel(exe):
             valor = winreg.QueryValueEx(chave, "BastiaoCliente")[0]
         conferir(Path(valor.strip('"')) == Path(exe), f"abre no logon deste usuário: {valor}")
         conferir([p.name for p in config.parent.iterdir()] == ["cliente.json"] and config.read_bytes() == antes,
-                 "no disco, só o cliente.json, intacto")
+                 "na pasta da configuração, só o cliente.json, intacto")
+        conferir((local / "rodando.json").exists(), "a vigia marca que está rodando")
+
+        # Morto à força com o Windows ligado: na próxima abertura, "fechado à força" espera a internet.
+        fechar_tudo(exe)
+        subprocess.Popen([exe, "--config", str(config)])
+        esperar(lambda: len(janelas("Bastião — identificação")) == 1, 60, "abre de novo")
+
+        def tipos():
+            itens = [json.loads(a.read_text(encoding="utf-8")) for a in (local / "pendentes").glob("*.json")]
+            return [i["tipo"] for i in itens]
+        esperar(lambda: "fechado_a_forca" in tipos(), 30, "morto à força: fica o caso \"fechado à força\"")
+        textos = "".join(a.read_text(encoding="utf-8") for a in (local / "pendentes").glob("*.json"))
+        conferir("@" not in textos and "turma" not in textos, f"sem dado de aluno: {tipos()}")
     finally:
         fechar_tudo(exe)
+        shutil.rmtree(local, ignore_errors=True)
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE_RUN, 0, winreg.KEY_SET_VALUE) as chave:
                 winreg.DeleteValue(chave, "BastiaoCliente")

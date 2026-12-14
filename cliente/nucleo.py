@@ -7,15 +7,26 @@ Regras gerais:
   login provisório.
 - Uma sessão já verificada continua numa queda curta de rede: sinais e
   encerramento ficam na fila, na memória, e sobem em ordem quando a rede volta.
-- Nada é gravado no disco (ver armazenamento.py).
-- Re-lock: 2 min sem teclado nem mouse, ou tela do Windows bloqueada, e a tela
-  volta pedindo SÓ o PIN do mesmo aluno, conferido no site. "Outro aluno"
-  encerra a sessão e aí pede o login completo.
+- Nada de aluno é gravado no disco (ver armazenamento.py). Só eventos da
+  MÁQUINA, sem internet, ficam em pendentes.py até o site confirmar.
+- Re-lock: 5 min sem teclado nem mouse, tela do Windows bloqueada, troca de
+  usuário do Windows ou volta da suspensão, e a tela volta pedindo SÓ o PIN do
+  mesmo aluno, conferido no site. "Outro aluno" encerra a sessão e aí pede o
+  login completo.
+- 50 min depois do login, a sessão acaba (aviso 1 min antes) e a tela pede o
+  login completo: qualquer aluno, inclusive o mesmo. O painel também pode
+  mandar o notebook ao login (adm ou professor).
+- Durante a sessão, um botão "Sair" fica no canto da tela.
 - Rede com timeout, e fora da thread da tela, para ela nunca congelar.
 - A tela (tela.py) nunca chama estes métodos na thread dela: usa threads
   em segundo plano, e recebe as mudanças de modo pela fila `eventos`.
 
-Modos: login -> sessao -> tela_apagada -> sessao ...; e manutencao (adm).
+Modos: login -> sessao -> tela_apagada -> sessao ...
+
+SAÍDAS NO PRÓPRIO NOTEBOOK: só a senha mestra da máquina (senha_mestra.py,
+confere sem rede) e, à força, o Gerenciador de Tarefas (que vira ocorrência no
+próximo logon, ver pendentes.py). Os controles do painel (desligar o bloqueio,
+mandar ao login) agem pela internet.
 
 BURLA DO LOGIN: a conta está em burla.py. `vigiar()` roda numa thread própria,
 que nunca espera a rede: sem internet a detecção continua, e o caso sobe depois.
@@ -36,20 +47,26 @@ from datetime import datetime, timedelta
 from .armazenamento import Armazenamento
 from .burla import FAIXA_LIMITE_S, FAIXA_TOLERANCIA_S, LIMITE_S, TOLERANCIA_S, DetectorDeUso, na_faixa
 from .configuracao import ConfiguracaoCliente
+from . import senha_mestra
 from .normalizacao import chave_email
+from .pendentes import SENHA_MESTRA_USADA, Pendentes
 from .plataforma import Plataforma
 from .rede import LimiteDePedidos, Resposta, SemRede, Servidor, TokenRecusado
 
 log = logging.getLogger("bastiao.cliente")
 
-LOGIN, SESSAO, TELA_APAGADA, MANUTENCAO = "login", "sessao", "tela_apagada", "manutencao"
+LOGIN, SESSAO, TELA_APAGADA = "login", "sessao", "tela_apagada"
 # Eventos para a tela que não são modos:
 AVISO = "aviso"    # mudou o aviso de BURLA DO LOGIN
 TURMAS = "turmas"  # chegou a lista de turmas
+AVISO_TEMPO = "aviso_tempo"  # falta 1 min para o fim da sessão ("" = apagar o aviso)
 
 SEM_CONEXAO = "Sem conexão com o servidor — chame o responsável"
 POR_INATIVIDADE = "Sessão encerrada por inatividade. Entre de novo."
-ADM_SEM_CONEXAO = "Sem conexão com o servidor: o desbloqueio do adm precisa da internet."
+TEMPO_ESGOTADO = "Passaram 50 minutos: entre de novo (pode ser o mesmo aluno)."
+FALTA_UM_MINUTO = "Sua sessão termina em 1 minuto. Salve o que está fazendo."
+MANDADO_AO_LOGIN = "O painel encerrou a sessão deste notebook. Entre de novo."
+SEM_SENHA_MESTRA = "Este notebook ainda não recebeu a senha mestra (precisa de internet uma vez)."
 MAQUINA_RECUSADA = "Este notebook não está autorizado no servidor — chame o responsável"
 
 ESPERA_ENTRE_TENTATIVAS_DE_REDE = timedelta(seconds=10)
@@ -58,10 +75,14 @@ LIMITE_TELA_BLOQUEADA = timedelta(minutes=30)
 INTERVALO_TURMAS = timedelta(minutes=1)
 INTERVALO_USO_SEM_SESSAO = timedelta(minutes=10)
 VALIDADE_DO_DESLIGAMENTO_S = 60
+AVISO_ANTES_DO_FIM = timedelta(minutes=1)
+# O relógio pulou mais que isto entre duas voltas da sentinela (que roda a cada
+# segundo): o notebook estava suspenso. Na volta, pede o PIN.
+SALTO_DE_SUSPENSAO = timedelta(seconds=30)
+ERROS_DA_SENHA_MESTRA = 5
+ESPERA_DA_SENHA_MESTRA_S = 30
 
 _PIN = re.compile(r"[0-9]{4}")
-# A senha do dia (do painel do adm), no campo do PIN: 8 letras/números, com ou sem hífen.
-_SENHA_DO_DIA = re.compile(r"\s*[A-Za-z0-9]{4}[\s-]?[A-Za-z0-9]{4}\s*")
 
 
 @dataclass
@@ -69,6 +90,7 @@ class Resultado:
     ok: bool
     mensagem: str = ""
     segundos_espera: int = 0
+    criar_pin: bool = False  # o aluno não tem PIN (excluído no painel): vai para "Crie seu PIN"
 
 
 def agora_local() -> datetime:
@@ -77,7 +99,8 @@ def agora_local() -> datetime:
 
 class Nucleo:
     def __init__(self, cfg: ConfiguracaoCliente, servidor: Servidor, armazenamento: Armazenamento,
-                 plataforma: Plataforma, relogio=agora_local, monotonico=time.monotonic):
+                 plataforma: Plataforma, relogio=agora_local, monotonico=time.monotonic,
+                 pendentes: Pendentes | None = None, guardar_senha_mestra=None):
         self.cfg = cfg
         self.servidor = servidor
         self.arm = armazenamento
@@ -102,7 +125,18 @@ class Nucleo:
         self._desligando_desde: float | None = None
         self.detector = DetectorDeUso()
         self._modo_vigiado: str | None = None
-        self.saida_autorizada = False  # o adm mandou fechar o Bastião
+        self.saida_autorizada = False  # senha mestra ou bloqueio desligado: a vigia não reabre
+        self.pendentes = pendentes if pendentes is not None else Pendentes(None, relogio=lambda: self.relogio())
+        self.senha_mestra = cfg.senha_mestra  # só a impressão
+        self._guardar_senha_mestra = guardar_senha_mestra  # grava a impressão nova no cliente.json
+        self._erros_mestra = 0
+        self._mestra_espera_ate: float | None = None
+        self._ordem_login: int | None = None  # ordens "mandar ao login" do painel já vistas
+        self._mandado_ao_login = False
+        self._avisou_fim: str | None = None  # sessão (local) que já recebeu o aviso de 1 min
+        self._ultima_volta_sentinela: datetime | None = None
+        self._acordou = False
+        self._proximos_pendentes: datetime | None = None
 
     # =============================================================== início
 
@@ -335,8 +369,8 @@ class Nucleo:
         self._mudar_modo(LOGIN, mensagem)
 
     def entrar(self, turma: str, email: str, pin: str) -> Resultado:
-        if _SENHA_DO_DIA.fullmatch(pin or ""):
-            return self.entrar_com_senha_do_dia(pin)  # o adm (ou quem ele mandou) liberando
+        if senha_mestra.parece_senha_mestra(pin):
+            return self.usar_senha_mestra(pin)  # o adm desativando este notebook
         turma, email = " ".join((turma or "").split()), chave_email(email)
         if not turma or not email:
             return Resultado(False, "Escolha a turma e digite o e-mail.")
@@ -361,6 +395,9 @@ class Nucleo:
                                         **self._horas()})
             except (SemRede, TokenRecusado):
                 return self._sem_servidor()
+            if resposta.erro == "pin_nao_cadastrado":
+                return Resultado(False, "Você ainda não tem PIN (ou ele foi excluído). Crie o seu PIN.",
+                                 criar_pin=True)
             if not resposta.ok:
                 return self._resultado_de_erro(resposta, chave)
             if type(resposta.dados.get("sessao_id")) is not int:
@@ -394,6 +431,8 @@ class Nucleo:
             return resultado
 
     def voltar_da_tela_apagada(self, pin: str) -> Resultado:
+        if senha_mestra.parece_senha_mestra(pin):
+            return self.usar_senha_mestra(pin)
         if not _PIN.fullmatch(pin or ""):
             return Resultado(False, "O PIN tem 4 dígitos.")
         with self._trava:
@@ -446,7 +485,7 @@ class Nucleo:
 
     def _bloquear(self, agora: datetime) -> None:
         """Re-lock. Guarda QUANDO bloqueou: se o notebook dormiu, é quando a tela
-        devia ter voltado (2 min depois do último toque), não agora."""
+        devia ter voltado (5 min depois do último toque), não agora."""
         ocioso = self.plataforma.segundos_ocioso()
         atraso = max(0.0, ocioso - self.cfg.minutos_inatividade * 60)
         sessao = self.sessao_atual() or {}
@@ -462,17 +501,54 @@ class Nucleo:
         if (self.modo != TELA_APAGADA or sessao is None or bloqueada_em is None
                 or self.relogio() - bloqueada_em < LIMITE_TELA_BLOQUEADA):
             return False
+        self._encerrar_bloqueada(sessao, bloqueada_em, POR_INATIVIDADE)
+        return True
+
+    def _encerrar_bloqueada(self, sessao: dict, bloqueada_em: datetime, mensagem: str) -> None:
         # Sinais da tela bloqueada que não subiram não interessam mais (e não
         # devem fazer o servidor retomar a sessão só para encerrá-la).
         for item in self.arm.itens():
             if item["dados"].get("sessao") == sessao["local"] and item["dados"].get("tela") == "bloqueada":
                 self.arm.remover(item["seq"])
         self.arm.adicionar("encerramento", {"sessao": sessao["local"], "motivo": "inatividade"}, bloqueada_em)
-        self._encerrar_local(POR_INATIVIDADE)
-        return True
+        self._encerrar_local(mensagem)
+
+    def _conferir_fim_da_sessao(self, agora: datetime) -> None:
+        """50 min depois do login: login completo de novo (aviso 1 min antes).
+        Se a tela já estava bloqueada, o aluno tinha saído: a saída é a do bloqueio."""
+        sessao = self.sessao_atual()
+        if sessao is None or self.modo not in (SESSAO, TELA_APAGADA) or not sessao.get("aberta_em"):
+            return
+        limite = timedelta(minutes=self.cfg.minutos_maximos_de_sessao)
+        passou = agora - datetime.fromisoformat(sessao["aberta_em"])
+        if passou >= limite:
+            self._avisou_fim = None
+            self.eventos.put((AVISO_TEMPO, ""))
+            bloqueada_em = self.arm.estado("bloqueada_em")
+            if self.modo == TELA_APAGADA and bloqueada_em is not None:
+                self._encerrar_bloqueada(sessao, bloqueada_em, TEMPO_ESGOTADO)
+            else:
+                self._enfileirar("encerramento", {"sessao": sessao["local"], "motivo": "tempo_maximo"})
+                self._encerrar_local(TEMPO_ESGOTADO)
+        elif passou >= limite - AVISO_ANTES_DO_FIM and self._avisou_fim != sessao["local"] and self.modo == SESSAO:
+            self._avisou_fim = sessao["local"]
+            self.eventos.put((AVISO_TEMPO, FALTA_UM_MINUTO))
+
+    def _cumprir_ordem_do_painel(self) -> None:
+        """"Mandar ao login" (adm ou professor, no painel): encerra a sessão aberta."""
+        if not self._mandado_ao_login:
+            return
+        self._mandado_ao_login = False
+        sessao = self.sessao_atual()
+        if sessao is None or self.modo not in (SESSAO, TELA_APAGADA):
+            return
+        self._enfileirar("encerramento", {"sessao": sessao["local"], "motivo": "painel"})
+        self.eventos.put((AVISO_TEMPO, ""))
+        self._encerrar_local(MANDADO_AO_LOGIN)
 
     def outro_aluno(self) -> None:
-        """Encerra a sessão atual como normal e volta ao login (revezamento)."""
+        """Encerra a sessão atual como normal e volta ao login (revezamento).
+        É também o botão "Sair" do canto da tela, durante a sessão."""
         with self._trava:
             sessao = self.sessao_atual()
             if sessao is not None:
@@ -481,45 +557,71 @@ class Nucleo:
         if self._rede_liberada():
             self.enviar_fila()
 
-    # ===================================================================== adm
+    # ========================================================= senha mestra
 
-    def desbloquear_adm(self, senha: str) -> Resultado:
-        """Só online: nada que sirva para conferir a senha fica no notebook."""
+    def usar_senha_mestra(self, texto: str) -> Resultado:
+        """A senha mestra DESTA máquina, digitada no campo do PIN: fecha o Bastião
+        agora (a vigia não reabre); no próximo logon ele volta. Confere SEM rede,
+        pela impressão guardada. O uso vai para o site como MANUTENÇÃO (pela lista
+        de pendentes, que sobrevive à falta de internet), e o site troca a senha."""
         with self._trava:
-            if self.modo != LOGIN:
-                return Resultado(False, "O desbloqueio é feito na tela de login.")
-            try:
-                resposta = self._pedir("POST", "/api/adm/desbloqueio-maquina", {"senha": senha})
-            except TokenRecusado:
-                return Resultado(False, MAQUINA_RECUSADA)
-            except LimiteDePedidos:
-                return self._sem_servidor()
-            except SemRede:
-                return Resultado(False, ADM_SEM_CONEXAO)
-            if not resposta.ok or resposta.dados.get("ok") is not True:
-                return Resultado(False, resposta.dados.get("mensagem") or "Senha incorreta.")
-            self._mudar_modo(MANUTENCAO)
-            return Resultado(True)
+            if self._mestra_espera_ate is not None and self.monotonico() < self._mestra_espera_ate:
+                segundos = math.ceil(self._mestra_espera_ate - self.monotonico())
+                return Resultado(False, f"Aguarde {segundos} s para tentar de novo.", segundos_espera=segundos)
+            mestra = self.senha_mestra
+        if not mestra:
+            return Resultado(False, SEM_SENHA_MESTRA)
+        certa = senha_mestra.conferir(texto, mestra)  # lenta de propósito: fora da trava
+        with self._trava:
+            if not certa:
+                self._erros_mestra += 1
+                if self._erros_mestra >= ERROS_DA_SENHA_MESTRA:
+                    self._mestra_espera_ate = self.monotonico() + ESPERA_DA_SENHA_MESTRA_S
+                return Resultado(False, "Dados não conferem.")
+            self._erros_mestra, self._mestra_espera_ate = 0, None
+            self.pendentes.adicionar(SENHA_MESTRA_USADA, self.relogio(), {"geracao": mestra["geracao"]})
+            sessao = self.sessao_atual()
+            if sessao is not None:
+                self._enfileirar("encerramento", {"sessao": sessao["local"]})
+            self.arm.gravar_estado(sessao=None)
+            self.modo = LOGIN
+            self.saida_autorizada = True
+        if self._rede_liberada():  # uma tentativa; sem rede, sobe no próximo logon com internet
+            self.enviar_fila()
+            self.enviar_pendentes()
+        return Resultado(True)
 
-    def entrar_com_senha_do_dia(self, senha: str) -> Resultado:
-        """Senha do dia no campo do PIN: libera como o desbloqueio do adm (manutenção).
-        Só online; o site confere e registra a entrada."""
-        with self._trava:
-            if self.modo != LOGIN:
-                return Resultado(False, "Já existe uma sessão aberta.")
+    def _receber_senha_mestra(self, dados) -> None:
+        if not senha_mestra.impressao_valida(dados):
+            return
+        atual = self.senha_mestra
+        if atual is not None and atual.get("geracao") == dados["geracao"] and atual.get("impressao") == dados["impressao"]:
+            return
+        self.senha_mestra = {"geracao": dados["geracao"], "impressao": dados["impressao"]}
+        if self._guardar_senha_mestra is not None:
             try:
-                resposta = self._pedir("POST", "/api/notebook/senha-do-dia", {"senha": senha})
-            except TokenRecusado:
-                return Resultado(False, MAQUINA_RECUSADA)
-            except LimiteDePedidos:
-                return self._sem_servidor()
-            except SemRede:
-                return Resultado(False, SEM_CONEXAO)
-            if not resposta.ok or resposta.dados.get("ok") is not True:
-                return Resultado(False, "Dados não conferem." if resposta.erro == "senha_incorreta"
-                                 else resposta.dados.get("mensagem") or "Dados não conferem.")
-            self._mudar_modo(MANUTENCAO)
-            return Resultado(True)
+                self._guardar_senha_mestra(self.senha_mestra)
+            except Exception:  # noqa: BLE001 — sem gravar, vale até fechar
+                log.exception("não consegui gravar a senha mestra")
+
+    # ============================================================ pendentes
+
+    def enviar_pendentes(self) -> None:
+        """Eventos da máquina guardados no disco (pendentes.py). Sobem como
+        ocorrência; o site confirma e o item sai do disco."""
+        for item in self.pendentes.itens():
+            corpo = {"hora_evento": item["hora"], "hora_envio": self._agora_iso(), "tipo": item["tipo"],
+                     "detalhes": item.get("detalhes") or None, "fila": {"instancia": f"p-{item['id']}", "seq": 1}}
+            try:
+                resposta = self._pedir("POST", "/api/notebook/ocorrencias", corpo)
+            except (SemRede, TokenRecusado, LimiteDePedidos):
+                return
+            if resposta.ok and resposta.dados.get("aviso"):
+                self._mostrar_aviso(resposta.dados["aviso"])
+            if resposta.ok or resposta.status in (400, 422):
+                self.pendentes.remover(item["id"])  # recebido (ou recusado de vez: não insiste)
+            else:
+                return
 
     def sair_porque_o_adm_desligou(self) -> bool:
         """O adm desligou o bloqueio no painel: encerra a sessão aberta (se houver)
@@ -536,21 +638,11 @@ class Nucleo:
         máquina foi revogada) e ninguém está usando: volta a pedir o número."""
         return self.token_recusado and self.modo == LOGIN
 
-    def autorizar_saida(self) -> bool:
-        """"Fechar o Bastião": só na manutenção, isto é, depois da senha do adm."""
-        with self._trava:
-            self.saida_autorizada = self.modo == MANUTENCAO
-            return self.saida_autorizada
-
-    def sair_da_manutencao(self) -> None:
-        with self._trava:
-            if self.modo == MANUTENCAO:
-                self._mudar_modo(LOGIN)
-
     def _atualizar_turmas(self) -> None:
         """Lista de turmas da tela de login. Sem rede, serve também de teste de volta."""
+        geracao = (self.senha_mestra or {}).get("geracao", -1)
         try:
-            resposta = self._pedir("GET", "/api/notebook/turmas")
+            resposta = self._pedir("GET", f"/api/notebook/turmas?mestra={geracao}")
         except (SemRede, TokenRecusado):
             return
         self._ultimas_turmas = self.relogio()
@@ -561,6 +653,15 @@ class Nucleo:
             self.detector.tolerancia_s = na_faixa(vigia.get("tolerancia"), FAIXA_TOLERANCIA_S, TOLERANCIA_S)
         if resposta.ok:
             self.bloqueio_desligado = resposta.dados.get("bloqueio_desligado") is True
+            ordem = resposta.dados.get("ordem_login")
+            if type(ordem) is int:
+                # A primeira que vê é a referência: ordem dada antes de o programa abrir não vale.
+                if self._ordem_login is not None and ordem > self._ordem_login:
+                    self._mandado_ao_login = True
+                if self._ordem_login is None or ordem > self._ordem_login:
+                    self._ordem_login = ordem
+            if resposta.dados.get("senha_mestra") is not None:
+                self._receber_senha_mestra(resposta.dados["senha_mestra"])
         if isinstance(turmas, list) and turmas != self.turmas:
             self.turmas = [str(t) for t in turmas]
             self.eventos.put((TURMAS, ""))
@@ -580,6 +681,11 @@ class Nucleo:
     def vigiar(self) -> bool:
         """Chamado uma vez por segundo por uma thread só dele. Não usa a rede nem
         a trava do ciclo, que pode estar esperando um timeout."""
+        relogio = self.relogio()
+        if (self._ultima_volta_sentinela is not None
+                and relogio - self._ultima_volta_sentinela > SALTO_DE_SUSPENSAO):
+            self._acordou = True  # o notebook voltou da suspensão: o ciclo pede o PIN
+        self._ultima_volta_sentinela = relogio
         agora, modo = self.monotonico(), self.modo
         if modo != self._modo_vigiado:  # a tela acabou de abrir ou de voltar
             self._modo_vigiado = modo
@@ -630,12 +736,16 @@ class Nucleo:
         agora = self.relogio()
         with self._trava:
             # Bloqueio e fim por inatividade vêm antes do sinal: o sinal diz se a tela estava em uso.
+            acordou, self._acordou = self._acordou, False
             if self.modo == SESSAO and (
-                self.plataforma.tela_bloqueada()
+                acordou
+                or self.plataforma.tela_bloqueada()
                 or self.plataforma.segundos_ocioso() >= self.cfg.minutos_inatividade * 60
             ):
                 self._bloquear(agora)
             self._encerrar_se_ficou_bloqueada()
+            self._conferir_fim_da_sessao(agora)
+            self._cumprir_ordem_do_painel()
             sessao = self.sessao_atual()
             if self.modo in (SESSAO, TELA_APAGADA) and sessao is not None:
                 if self._ultimo_sinal is None or (agora - self._ultimo_sinal).total_seconds() >= self.cfg.intervalo_sinal_s:
@@ -651,6 +761,13 @@ class Nucleo:
             if (self.online is False or self._ultimas_turmas is None
                     or agora - self._ultimas_turmas >= INTERVALO_TURMAS):
                 self._atualizar_turmas()
+                with self._trava:
+                    self._cumprir_ordem_do_painel()
+            # Eventos da máquina guardados no disco: confere a cada 10 s (não lê a pasta a cada segundo).
+            if self.online and (self._proximos_pendentes is None or agora >= self._proximos_pendentes):
+                self._proximos_pendentes = agora + ESPERA_ENTRE_TENTATIVAS_DE_REDE
+                if len(self.pendentes):
+                    self.enviar_pendentes()
 
 
 class Trabalhador(threading.Thread):

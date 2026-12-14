@@ -7,8 +7,9 @@ Este módulo não importa tkinter. A tela chega pela `Interface` (interface.py):
 a real (Tkinter) só é criada quando ninguém passa outra, ou seja, quando o
 cliente é aberto de propósito. Os testes passam um dublê.
 
-Nada de arquivo de log: no disco do notebook fica só a configuração. No --dev,
-as mensagens saem no terminal.
+Nada de arquivo de log nem dado de aluno no disco: só a configuração e, na
+pasta do usuário, os eventos da máquina que esperam internet (pendentes.py). No
+--dev, as mensagens saem no terminal.
 """
 
 import argparse
@@ -20,20 +21,22 @@ import threading
 from pathlib import Path
 
 from .armazenamento import Armazenamento
-from .configuracao import (CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, main_configurar,
-                           site_do_programa)
+from .configuracao import (CAMINHO_PADRAO, ErroConfiguracaoCliente, carregar, configurar, gravar_senha_mestra,
+                           main_configurar, site_do_programa)
 from .integridade import hash_para_o_site
 from .interface import Interface, InterfaceTk
 from .nucleo import Nucleo, Sentinela, Trabalhador
+from .pendentes import Pendentes, avaliar_encerramento_anterior, pasta_padrao
 from .plataforma import plataforma_atual
 from .rede import Servidor
 from .vigia import SAIDA_AUTORIZADA, SAIDA_JA_ABERTA, Guarda, Processos, Vigia, comando, instancia_unica
 
 
-def montar(cfg, dev: bool = False) -> Nucleo:
+def montar(cfg, dev: bool = False, caminho_config=CAMINHO_PADRAO) -> Nucleo:
     servidor = Servidor(cfg.servidor, cfg.token, hash_para_o_site, cfg.timeout_s, permitir_local=dev)
     plataforma = plataforma_atual()
-    nucleo = Nucleo(cfg, servidor, Armazenamento(), plataforma)
+    nucleo = Nucleo(cfg, servidor, Armazenamento(), plataforma, pendentes=Pendentes(pasta_padrao(caminho_config)),
+                    guardar_senha_mestra=lambda mestra: gravar_senha_mestra(caminho_config, cfg, mestra))
     plataforma.ao_desligar(nucleo.desligamento_comecou, nucleo.desligamento, nucleo.desligamento_cancelado)
     return nucleo
 
@@ -81,13 +84,41 @@ def pode_travar() -> bool:
     return os.name == "nt"
 
 
+def conferir_encerramento_anterior(pendentes: Pendentes, plataforma, adotando: bool) -> str | None:
+    """A vigia começando. Se a marca "rodando" ficou do Bastião anterior, ele não
+    terminou direito: guarda a ocorrência (sobe quando houver internet). A vigia
+    reaberta pela tela (--adotar) não confere: ali só ela tinha caído, e relançar
+    nunca é ocorrência. Depois, marca de novo."""
+    tipo = None
+    if not adotando:
+        marca = pendentes.marca()
+        tipo = avaliar_encerramento_anterior(marca, plataforma.hora_do_boot(),
+                                             plataforma.desligamento_inesperado_desde)
+        if tipo is not None:
+            from datetime import datetime, timezone
+            pendentes.adicionar(tipo, datetime.now(timezone.utc).replace(microsecond=0),
+                                {"marca_desde": str(marca.get("desde"))})
+    pendentes.marcar_rodando()
+    return tipo
+
+
 def rodar_vigia(args) -> int:
     lugar = instancia_unica("vigia", args.config)
     if lugar is None:
         return 0  # já há uma vigia: abrir o programa de novo não faz nada
     plataforma = plataforma_atual()
     vigia = Vigia(Processos(), args.config)
-    plataforma.ao_desligar(vigia.desligamento_comecou, vigia.desligamento_comecou, vigia.desligamento_cancelado)
+    pendentes = Pendentes(pasta_padrao(args.config))
+
+    def windows_desligando():
+        vigia.desligamento_comecou()
+        pendentes.limpar_rodando()  # terminou direito: o Windows está saindo (desligar, reiniciar, sair)
+
+    plataforma.ao_desligar(vigia.desligamento_comecou, windows_desligando, vigia.desligamento_cancelado)
+    # Em segundo plano: ler o registro de eventos do Windows pode levar uns segundos.
+    conferencia = threading.Thread(target=conferir_encerramento_anterior,
+                                   args=(pendentes, plataforma, bool(args.adotar)), daemon=True)
+    conferencia.start()
     if getattr(sys, "frozen", False):
         try:
             plataforma.configurar_inicio_automatico(subprocess.list2cmdline(comando([])))
@@ -96,7 +127,10 @@ def rodar_vigia(args) -> int:
         # Em segundo plano, para não atrasar a tela.
         threading.Thread(target=plataforma.segurar_arquivos, args=(Path(sys.executable).parent,), daemon=True).start()
     try:
-        return vigia.rodar(args.adotar)
+        codigo = vigia.rodar(args.adotar)
+        conferencia.join(timeout=30)  # senão ela poderia marcar "rodando" depois de limpo
+        pendentes.limpar_rodando()  # saída autorizada (senha mestra ou bloqueio desligado)
+        return codigo
     finally:
         del lugar
 
@@ -117,7 +151,7 @@ def rodar_tela(args, interface: Interface) -> int:
     if cfg is None:
         return 1
 
-    nucleo = montar(cfg, args.dev)
+    nucleo = montar(cfg, args.dev, args.config)
     nucleo.vigiar_burla = not args.dev  # no --dev não há trava, logo não há burla
     nucleos.append(nucleo)
     trabalhador, sentinela = Trabalhador(nucleo), Sentinela(nucleo)

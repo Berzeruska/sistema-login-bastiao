@@ -6,8 +6,10 @@ desligamento). Falta conferir no notebook do piloto (docs/INSTALACAO.md, 10).
 """
 
 import ctypes
+import subprocess
 import threading
 from ctypes import wintypes
+from datetime import datetime, timedelta, timezone
 
 from .burla import INCERTA, classificar_tela
 from .plataforma import Plataforma, segundos_entre_ticks
@@ -58,6 +60,7 @@ user32.CloseDesktop.argtypes = [wintypes.HANDLE]
 user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
                                              ctypes.POINTER(wintypes.DWORD)]
 user32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+kernel32.GetTickCount64.restype = ctypes.c_ulonglong
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
@@ -297,6 +300,26 @@ class PlataformaWindows(Plataforma):
         while user32.GetMessageW(ctypes.byref(mensagem), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(mensagem))
             user32.DispatchMessageW(ctypes.byref(mensagem))
+
+    def hora_do_boot(self) -> datetime | None:
+        # GetTickCount64: milissegundos desde que o Windows ligou (conta a suspensão).
+        return datetime.now(timezone.utc) - timedelta(milliseconds=kernel32.GetTickCount64())
+
+    def desligamento_inesperado_desde(self, desde: datetime) -> bool | None:
+        """Eventos 41 (Kernel-Power: reiniciou sem desligar direito) e 6008
+        (o desligamento anterior foi inesperado), do log System. Um usuário comum
+        costuma poder ler esse log; se não puder, devolve None (não acusa)."""
+        quando = desde.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        consulta = (f"*[System[(EventID=41 or EventID=6008) and TimeCreated[@SystemTime>='{quando}']]]")
+        try:
+            resultado = subprocess.run(["wevtutil", "qe", "System", f"/q:{consulta}", "/c:1", "/f:xml"],
+                                       capture_output=True, text=True, timeout=20,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if resultado.returncode != 0:
+            return None
+        return "<Event" in resultado.stdout
 
     def configurar_inicio_automatico(self, comando: str) -> None:
         import winreg
