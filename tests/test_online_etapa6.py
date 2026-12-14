@@ -91,7 +91,9 @@ def test_registro_de_decisoes_foi_preservado():
 
 def test_tempos_da_especificacao_sao_os_do_codigo():
     texto = _liso(ESPEC)
-    assert cfg_cliente.MINUTOS_INATIVIDADE == 2 and "2 minutos sem teclado nem mouse" in texto
+    assert cfg_cliente.MINUTOS_INATIVIDADE == 5 and "5 minutos sem teclado nem mouse" in texto
+    assert cfg_cliente.MINUTOS_MAXIMOS_DE_SESSAO == 50 and "50 minutos depois do login" in texto
+    assert nucleo.AVISO_ANTES_DO_FIM.total_seconds() == 60 and "aviso 1 minuto antes" in texto
     assert nucleo.LIMITE_TELA_BLOQUEADA.total_seconds() == 1800 and "30 minutos na tela bloqueada" in texto
     assert (burla.LIMITE_S, burla.TOLERANCIA_S) == (5, 10)
     assert "contínua por 5 segundos" in texto and "10 segundos de tolerância" in texto
@@ -157,13 +159,13 @@ def test_comandos_e_opcoes_do_guia_existem():
 
 def test_botoes_e_telas_citados_existem_no_painel():
     html = "\n".join(p.read_text(encoding="utf-8") for p in (RAIZ / "servidor" / "templates").rglob("*.html"))
-    for rotulo in ("Liberar cadastro de PIN", "Excluir PIN", "Senha do dia", "Verificado", "Turmas e PINs",
+    for rotulo in ("Liberar cadastro de PIN", "Excluir PIN", "Senha mestra", "Verificado", "Turmas e PINs",
+                   "Refazer PIN da turma", "Mandar ao login", "MANUTENÇÃO — senha mestra usada",
                    "Professores e operadores", "Importar alunos", "Editar", "Desativar", "Revogar", "Publicar"):
         assert rotulo in INSTALA or rotulo in ESPEC, rotulo
         assert rotulo in html, rotulo
     tela = (RAIZ / "cliente" / "tela.py").read_text(encoding="utf-8")
-    assert "Outro aluno" in tela and "Fechar o Bastião" in tela and "Control-Shift-F12" in tela
-    assert "Ctrl+Shift+F12" in INSTALA
+    assert "Outro aluno" in tela and '"Sair"' in tela and "Control-Shift-F12" not in tela
 
 
 def test_proxy_do_guia_combina_com_o_programa():

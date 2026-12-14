@@ -139,7 +139,7 @@ def test_reforco_traz_a_janela_de_volta_e_puxa_o_foco_so_quando_perdeu():
 
 def test_tela_cobre_no_login_e_no_bloqueio_e_some_na_sessao():
     assert deve_cobrir(N.LOGIN) and deve_cobrir(N.TELA_APAGADA)
-    assert not deve_cobrir(N.SESSAO) and not deve_cobrir(N.MANUTENCAO)
+    assert not deve_cobrir(N.SESSAO)
 
 
 def test_tela_tk_usa_a_trava_e_volta_quando_e_escondida():

@@ -154,7 +154,7 @@ def test_tela_que_volta_da_sessao_tem_tolerancia(amb):
 def test_relock_por_cima_de_outro_programa_com_foco_nao_e_burla(amb):
     """O Windows pode deixar o foco no programa que ficou atrás da tela."""
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     amb.usar(120, tela=classificar_tela(1, 9, 1))
     assert amb.ocorrencias() == []
@@ -252,7 +252,7 @@ def test_notebook_recebe_a_configuracao_do_site(amb):
 
     def pedir(metodo, caminho, corpo=None):
         resposta = real(metodo, caminho, corpo)
-        if caminho.endswith("/turmas"):
+        if "/turmas" in caminho:
             resposta.dados["vigia"] = {"segundos": 8, "tolerancia": 20}
         return resposta
     amb.nucleo.servidor.pedir = pedir
@@ -570,12 +570,19 @@ def _tela(amb, tmp_path, monkeypatch, interface, *extra):  # noqa: F811
     return principal.main(["--config", str(config), "--tela", *extra], interface=interface)
 
 
-def test_fechar_autorizado_so_depois_da_senha_do_adm(amb, tmp_path, monkeypatch):  # noqa: F811
+def test_fechar_autorizado_so_com_a_senha_mestra(amb, tmp_path, monkeypatch):  # noqa: F811
+    """14/12/2026: no notebook, a única saída autorizada é a senha mestra da máquina."""
+    from servidor import regras as R
+    maquina = amb.con.execute("SELECT id FROM maquinas WHERE nome = 'NB-ESC-01'").fetchone()["id"]
+
     def sem_senha(nucleo):
-        assert not nucleo.autorizar_saida()
+        nucleo._atualizar_turmas()
+        assert not nucleo.entrar("", "", "AAAAA-BBBBB").ok and not nucleo.saida_autorizada
 
     def com_senha(nucleo):
-        assert nucleo.desbloquear_adm(SENHA_ADM).ok and nucleo.autorizar_saida()
+        nucleo._atualizar_turmas()  # recebe a impressão da senha mestra
+        senha = R.senha_mestra(amb.cfg_servidor.chave_secreta, maquina, 0)
+        assert nucleo.entrar("", "", senha).ok and nucleo.saida_autorizada
     assert _tela(amb, tmp_path, monkeypatch, InterfaceFalsa(acao=sem_senha)) != V.SAIDA_AUTORIZADA
     assert _tela(amb, tmp_path, monkeypatch, InterfaceFalsa(acao=com_senha)) == V.SAIDA_AUTORIZADA
 
@@ -713,7 +720,8 @@ def test_windows_todo_handle_tem_tipo_declarado():
     import re
     fonte = (RAIZ / "cliente" / "plataforma_windows.py").read_text(encoding="utf-8")
     usadas = set(re.findall(r"((?:user32|kernel32)\.[A-Z]\w+)\(", fonte))
-    sem_parametro_nem_handle = {"user32.GetForegroundWindow", "kernel32.GetTickCount", "kernel32.GetCurrentProcessId"}
+    sem_parametro_nem_handle = {"user32.GetForegroundWindow", "kernel32.GetTickCount", "kernel32.GetTickCount64",
+                                "kernel32.GetCurrentProcessId"}
     for funcao in usadas - sem_parametro_nem_handle:
         assert f"{funcao}.argtypes" in fonte, funcao
     for funcao in ("user32.GetForegroundWindow", "user32.WindowFromPoint", "user32.CreateWindowExW",

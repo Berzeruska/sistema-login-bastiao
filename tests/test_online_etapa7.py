@@ -310,14 +310,22 @@ def test_a_vigia_segura_os_arquivos_so_no_programa_empacotado(monkeypatch, tmp_p
 
         def start(self):
             fios[-1][0](*fios[-1][1])
+
+        def join(self, timeout=None):
+            pass
     monkeypatch.setattr(principal.threading, "Thread", Fio)
+    monkeypatch.setattr(principal, "conferir_encerramento_anterior", lambda *a: None)
     args = type("A", (), {"config": "c.json", "adotar": None})
+    monkeypatch.chdir(tmp_path)
     principal.rodar_vigia(args)
-    assert fios == []  # código-fonte
+
+    def segurar():
+        return [f for f in fios if f[0] == plataforma.segurar_arquivos]
+    assert segurar() == []  # código-fonte
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "Bastiao" / "Bastiao.exe"))
     principal.rodar_vigia(args)
-    assert plataforma.segurada == tmp_path / "Bastiao" and fios[0][2] is True  # em segundo plano
+    assert plataforma.segurada == tmp_path / "Bastiao" and segurar()[0][2] is True  # em segundo plano
 
 
 # ==================================================== receita e workflow

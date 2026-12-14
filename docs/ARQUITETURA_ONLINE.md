@@ -31,7 +31,8 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 3. O `.exe` envia ao site; o site valida.
 4. **Validou:** a tela some e o note libera. O site grava o log (e-mail, número da máquina, hora).
 5. Durante o uso, o `.exe` avisa o site de tempos em tempos (60 s). Numa queda curta de rede, os avisos esperam **na memória** e sobem depois; se o `.exe` fechar, o site encerra a sessão pelo último aviso.
-6. **Ocioso por 2 minutos:** a tela volta e pede só o **PIN do mesmo aluno**, validado online, para outra pessoa não herdar a sessão. O botão **"Outro aluno"** encerra a sessão e pede o login completo. (Decidido em 23/11/2026; antes: 30 s e login completo.)
+6. **Ocioso por 5 minutos** (ou tela do Windows bloqueada, troca de usuário do Windows, volta da suspensão): a tela volta e pede só o **PIN do mesmo aluno**, validado online, para outra pessoa não herdar a sessão. O botão **"Outro aluno"** encerra a sessão e pede o login completo. (5 min desde 14/12/2026; antes, 2 min; antes ainda, 30 s e login completo.)
+6a. **50 minutos depois do login:** a sessão acaba (aviso 1 minuto antes) e a tela pede o login completo; entra qualquer aluno, inclusive o mesmo. Durante a sessão, um botão **"Sair"** fica no canto da tela. (Decidido em 14/12/2026.)
 7. **30 minutos na tela bloqueada:** a sessão é encerrada, com a saída no momento do bloqueio ("encerrada por inatividade"). Não é burla. Quem voltar faz login novo.
 8. **PIN errado ou sem internet:** continua travado.
 
@@ -48,7 +49,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 ## O número da máquina
 
 - Cada notebook tem um número fixo, posto **manualmente, uma vez**, na configuração inicial do `.exe`: é a **única** coisa que se digita na instalação (decidido em 09/12/2026).
-- É a **única** coisa que fica no PC, junto do endereço do site e do **token da máquina**. **Nenhum dado de aluno, nenhum PIN**, nenhuma fila e nenhum log ficam no notebook.
+- Fica no PC junto do endereço do site, do **token da máquina** e da **impressão da senha mestra** daquela máquina (nunca a senha). Sem internet, alguns **eventos da máquina** (fechado à força, desligamento inesperado, senha mestra usada; só tipo e hora) esperam em `%LOCALAPPDATA%\Bastiao` até o site confirmar, por no máximo 7 dias e 200 itens (desde 14/12/2026). **Nenhum dado de aluno, nenhum PIN** e nenhum log ficam no notebook.
 - O endereço do site vem dentro do programa. Ao configurar, o notebook manda o número e o site devolve o token (`POST /api/notebook/configurar`): número novo cria a máquina, número existente passa para este notebook e o anterior volta a pedir o número. A tela de configuração também cobre o notebook; se o arquivo for apagado ou estragado, ou o token for recusado, ela volta.
 - Um note sem número configurado não valida; pede a configuração.
 
@@ -58,7 +59,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 - PIN e senhas: hash com sal e **pepper** (chave fora do banco). A **cadeia de hash** dos registros se mantém.
 - **Limite de tentativas na rede** (rate limiting) nas rotas de login, porque agora qualquer um na internet alcança a API.
 - **Senha de professor e adm: sem bloqueio por erros** (nem por conta, nem por conta + IP); senão, qualquer um na internet trancaria a conta alheia. A defesa é a senha forte (professor: mínimo 10; adm: mínimo 12), o limite por IP e a espera crescente por IP. Toda senha errada vai para a auditoria. O bloqueio por contagem fica só para o PIN, que é fraco (espera de 30 s). (Decidido em 23/11/2026.)
-- **Desbloqueio do adm só online:** nada que sirva para conferir a senha fica no notebook.
+- **No notebook, só a senha mestra daquela máquina** (desde 14/12/2026; saíram o desbloqueio do adm pelo Ctrl+Shift+F12 e a senha do dia). Ela confere **sem internet**, pela impressão guardada no `cliente.json` (PBKDF2), e fecha o Bastião só até o próximo logon; o site a troca depois de usada. A senha do adm continua sem nada no notebook que a confira. Isso muda de propósito a regra antiga "nada que confere senha fica no notebook": o pior que a senha mestra faz é fechar um notebook, o mesmo que o Gerenciador de Tarefas.
 - Cada máquina tem um **token**, entregue ao se configurar pelo número; o site recusa quem não tem.
 - Painel: cookie protegido (CSRF, SameSite, HttpOnly); troca de senha no 1º acesso do professor.
 - Registrar por escrito a autorização da escola/TI para os dados dos alunos (menores) ficarem hospedados.
@@ -73,7 +74,7 @@ De "servidor instalado no Linux Mint, só rede interna" para "backend e banco ho
 
 Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranca absoluta: quem souber mata o processo. A **restrição real às turmas de DS** (Desenvolvimento de Sistemas) é a **entrega física** dos notes pela operadora, só para essas turmas; o software registra quem usou e denuncia o contorno que consegue ver.
 
-- **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon**: não sobra nada rodando para avisar. A defesa nesse caso é a **entrega física pela operadora**.
+- **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon**: só então aparece o caso "fechado à força" (BURLA), separado de queda de energia pelos eventos 41/6008 do Windows; se o Windows não deixar ler os eventos, fica como "desligamento inesperado", sem alarme. A defesa nesse caso é a **entrega física pela operadora**.
 - **A trava cobre só a tela principal.** Segundo monitor e projetor ficam de fora, por ora.
 - A lista completa está em `ESPECIFICACAO.md`, "Limites conhecidos".
 
@@ -86,13 +87,13 @@ Sem admin, o `.exe` é um **impedimento forte e um registrador**, não uma tranc
 ## Papéis
 
 - **Operador** (sala dos PCs, leigo): vê os registros e alertas, marca "Verificado", exclui PIN e libera o cadastro da turma, igual ao professor: um PIN esquecido é resolvido por uma pessoa só. Não zera contagem nem gerencia cadastros.
-- **Professor:** libera o cadastro da turma, vê o painel, exclui PIN, marca "Verificado", zera a contagem de erros.
-- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica. O adm exclui PIN (o que já libera o aluno), mas **não libera a turma**. Só o adm vê a **senha do dia**, que libera qualquer notebook pelo campo do PIN e fica registrada.
+- **Professor:** libera o cadastro da turma, vê o painel, exclui PIN, marca "Verificado", zera a contagem de erros e **manda notebooks ao login** (todos ou um; desde 14/12/2026).
+- **Adm:** gerencia turmas, alunos, máquinas, professores e operadores. Quem saiu da escola é **desativado** (não entra mais), nunca apagado: o histórico fica. O adm exclui PIN (o que já libera o aluno), libera a turma (desde 09/12/2026), **refaz o PIN da turma inteira** e manda ao login (desde 14/12/2026). Só o adm vê a **senha mestra** de cada notebook (painel *Máquinas*, número ↔ senha); o uso aparece como "MANUTENÇÃO — senha mestra usada". O que é só do adm fica no painel; o que o aluno usa fica no programa.
 
 ## Ordem sugerida
 
 1. Re-arquitetar o backend para hospedagem (remover o que é LAN; manter API, painel, lógica, cadeia).
-2. Ajustar o cliente: login por turma + e-mail + PIN, online puro, número da máquina manual, re-lock em 2 min (PIN do mesmo aluno), trava que relança sem gerar preto.
+2. Ajustar o cliente: login por turma + e-mail + PIN, online puro, número da máquina manual, re-lock em 5 min (PIN do mesmo aluno; eram 2 até 14/12/2026), trava que relança sem gerar preto.
 3. Empacotar o `.exe` (PyInstaller via GitHub Actions) e disponibilizá-lo para download no site.
 4. Hospedar e testar ponta a ponta.
 5. Depois: coletor de eventos (se o ambiente permitir) e a tela de empréstimo da operadora.

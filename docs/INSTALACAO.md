@@ -252,12 +252,14 @@ O painel só entrega o arquivo se ele for exatamente o publicado: trocado no dis
    - **Melhor, se o TI puder:** extrair como administrador em `C:\Program Files\Bastiao`, onde o aluno não altera nada. O programa continua rodando sem administrador.
    - A pasta fica inteira: não apague, não separe e não ponha nada nela.
 2. Abra o `Bastiao.exe`. Na primeira vez, ele pede **só o número da máquina** (o escrito atrás do notebook). O endereço do site já vem no programa, e o token o site entrega na hora.
-3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows. Havendo mais de um usuário, abra uma vez em cada.
+3. Pronto: aparece a tela de login, e ele passa a abrir sozinho no logon **daquele usuário** do Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, valor `BastiaoCliente`, gravado a cada abertura).
+4. **Duas contas do Windows (ex.: aluno e professor):** entre em cada uma e abra o `Bastiao.exe` uma vez. Ou, se o TI preferir, uma vez como administrador, para a máquina inteira: `reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v BastiaoCliente /d "\"C:\Program Files\Bastiao\Bastiao.exe\"" /f` (ajuste o caminho). Uma conta que nunca abriu o programa, e sem a chave da máquina, **não é travada**.
 
-No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e token. Nenhum dado de aluno, fila ou log.
+No notebook fica `C:\ProgramData\Bastiao\cliente.json`: endereço, número, token e a **impressão** da senha mestra (nunca a senha). Sem internet, os eventos da máquina (fechado à força, desligamento inesperado, senha mestra usada; só tipo e hora) esperam em `%LOCALAPPDATA%\Bastiao` até o site confirmar (no máximo 7 dias e 200 itens). Nenhum dado de aluno nem log.
 
 - **Sem internet** a tela não libera. Para ligar o Wi-Fi, Ctrl+Alt+Del costuma mostrar o ícone de rede (a confirmar no piloto).
-- **Manutenção:** Ctrl+Shift+F12 na tela de login e a senha do adm, ou a **senha do dia** (painel, *Máquinas*) no campo do PIN; as duas **com internet**. "Fechar o Bastião" encerra a trava até ser aberta de novo; use para atualizar: apague a pasta antiga e extraia a nova no mesmo lugar.
+- **Senha mestra (manutenção):** painel, *Máquinas → Senha mestra de cada notebook* (número ↔ senha). Digite a do notebook **no campo do PIN**: o Bastião fecha **só agora**, mesmo **sem internet**, e volta no próximo logon. Use para atualizar (apague a pasta antiga e extraia a nova no mesmo lugar) ou em caso excepcional. O uso aparece em *Máquinas* como "MANUTENÇÃO — senha mestra usada", e a senha daquele notebook muda. (O Ctrl+Shift+F12 e a senha do dia saíram em 14/12/2026.)
+- **Mandar ao login:** painel, *Turmas e PINs → Mandar ao login* (todos, ou um notebook). Adm ou professor. Chega em até ~70 segundos, com internet.
 - **Desligar o bloqueio** (testar, configurar, desinstalar): painel, *Máquinas → Bloqueio → Desligar* (todos) ou *Desligar* na linha do notebook. Com internet, o programa se fecha em até 1 minuto; aí dá para apagar a pasta. *Ligar* de novo: volta a travar no próximo logon.
 - **Trocar o número, ou notebook substituído:** digite o número no notebook novo; o antigo deixa de valer e volta a pedir o número. Notebook extraviado: *Máquinas → Revogar*.
 
@@ -265,10 +267,11 @@ No notebook fica só `C:\ProgramData\Bastiao\cliente.json`: endereço, número e
 
 Sem administrador, o Bastião é um **impedimento forte e um registro, não uma tranca absoluta**. A lista completa está na especificação, em "Limites conhecidos". Os principais:
 
-- **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon.** Nada aparece no painel. **A defesa nesse caso é a entrega física pela operadora**, só para as turmas autorizadas, com anotação de quem recebeu.
+- **Matar os dois processos juntos** ("Finalizar árvore de processos") **passa sem registro até o próximo logon**, quando aparece o caso "Bastião fechado à força" (BURLA). Queda de energia e bateria aparecem como "desligamento inesperado", comum. **A defesa nesse caso é a entrega física pela operadora**, só para as turmas autorizadas, com anotação de quem recebeu.
 - **Só a tela principal é coberta:** segundo monitor e projetor ficam de fora, por ora. No piloto, prefira notebooks sem tela externa.
 - **Os arquivos da pasta:** com a trava aberta, a vigia não deixa alterá-los nem apagá-los. Com os dois processos mortos, quem puder escrever na pasta pode apagá-la, e aí o programa não abre mais. `C:\Program Files` resolve.
-- A inicialização automática pode ser desativada pelo usuário do Windows.
+- A inicialização automática pode ser desativada pelo usuário do Windows, e vale por conta do Windows (ver o passo 4 acima).
+- **Contas com senha conhecida e conta "professor" administradora:** se os alunos sabem as senhas e a "professor" é administradora, o programa não impede desinstalar, apagar a pasta nem encerrar os processos. É cortina + registro.
 - Fechar a tela, sozinho, não aparece no painel: relançar é normal e nunca é burla.
 
 **O que o TI pode fazer para reforçar** (recomendado, não exigido): contas de aluno como **usuário padrão**; Gerenciador de Tarefas bloqueado por política; **quiosque** (Shell Launcher) onde a edição do Windows permitir.
@@ -281,9 +284,11 @@ Sem administrador, o Bastião é um **impedimento forte e um registro, não uma 
 
 | Situação | Quem | Onde |
 | --- | --- | --- |
-| Turma nova criando PIN | Professor ou operador | *Turmas e PINs → Liberar cadastro de PIN* (30 min) |
-| Aluno esqueceu o PIN | Professor, operador ou adm | *Excluir PIN*; o aluno cria outro na hora em "Primeiro acesso" |
-| Liberar um notebook sem a senha do adm | Adm | *Máquinas → Senha do dia*; digitar no campo do PIN. Muda à meia-noite; cada uso aparece ali |
+| Turma nova criando PIN | Professor, operador ou adm | *Turmas e PINs → Liberar cadastro de PIN* (30 min) |
+| Aluno esqueceu o PIN | Professor, operador ou adm | *Excluir PIN*; no próximo acesso ele cai em "Crie seu PIN", já preenchido |
+| Turma inteira refaz o PIN | Adm | *Turmas e PINs → turma → Refazer PIN da turma* (confirma com o nome da turma e a contagem) |
+| Tirar todos (ou um notebook) da sessão | Adm ou professor | *Turmas e PINs → Mandar ao login* (até ~70 s) |
+| Fechar um notebook sem internet (manutenção) | Adm | *Máquinas → Senha mestra*; digitar no campo do PIN. Fecha até o próximo logon; o uso aparece ali e a senha muda |
 | Faixa amarela | Professor ou operador | Falar com o aluno; se preciso, excluir o PIN |
 | Faixa vermelha (BURLA) | Qualquer um | Ir à sala, checar o notebook e marcar **Verificado** |
 | Aluno mudou de turma ou saiu | Adm | *Editar* ou *Desativar* |
@@ -316,7 +321,10 @@ Numa **VM com Windows 11 Enterprise LTSC 2024** (01/12/2026; usuário padrão, p
 - [ ] A tela cobre tudo; a lista de turmas funciona com mouse e teclado.
 - [ ] Win+Ctrl+D (área de trabalho nova) e abrir um programa: a tela vai junto e cobre de novo.
 - [ ] Fechar a tela: volta em instantes, e nada aparece no painel.
-- [ ] 2 minutos parado: pede o PIN. 30 minutos: encerrada por inatividade.
+- [ ] 5 minutos parado: pede o PIN. 30 minutos: encerrada por inatividade. 50 minutos de sessão: aviso 1 minuto antes e login completo.
+- [ ] "Sair", no canto, encerra a sessão. Suspender e voltar, e trocar de usuário do Windows: pede o PIN.
+- [ ] Senha mestra sem internet fecha; no próximo logon volta, e o uso aparece como MANUTENÇÃO.
+- [ ] Matar os dois processos e entrar de novo: "fechado à força" (BURLA). Usuário comum lê os eventos 41/6008 (`wevtutil qe System /c:1`).
 - [ ] Reiniciar: abre sozinho no logon.
 - [ ] Desligar e cancelar: a trava continua. Desligar: sessão encerrada como normal.
 - [ ] Usar outra janela por cima por mais de 5 segundos: caso preto. Aviso do Windows que aparece e some: nada.

@@ -428,7 +428,7 @@ def _burlas(con, relogio, cfg, maquina):
     regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, "cliente_encerrado_a_forca",
                                            regras.Momento(relogio()), sessao)
     return [regras.registrar_ocorrencia_do_cliente(con, relogio(), maquina, tipo, regras.Momento(relogio()), sessao)
-            for tipo in regras.TIPOS_BURLA_DO_LOGIN]
+            for tipo in ("uso_sem_sessao", "janela_contornada")]
 
 
 def test_burla_do_login_fica_no_topo_separada_e_com_a_instrucao(prof, con, relogio, cfg, maquina):

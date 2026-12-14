@@ -162,15 +162,13 @@ def test_nada_do_cliente_vai_para_o_disco(amb, tmp_path, monkeypatch):
     amb.passar_minutos(2)
     amb.cair_rede()
     amb.passar_minutos(2)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     amb.plataforma.ocioso = 0
     amb.voltar_rede()
     amb.avancar(seconds=11)
     assert amb.nucleo.voltar_da_tela_apagada("1234").ok
     amb.nucleo.outro_aluno()
-    amb.nucleo.desbloquear_adm(SENHA_ADM)
-    amb.nucleo.sair_da_manutencao()
     amb.nucleo.desligamento()
 
 
@@ -354,7 +352,7 @@ def test_espera_de_um_aluno_nao_atinge_outro(amb):
 
 def test_inatividade_apaga_a_tela_e_pede_o_pin(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 2 * 60
+    amb.plataforma.ocioso = 5 * 60
     amb.avancar(seconds=1)
     assert amb.nucleo.modo == N.TELA_APAGADA
     assert not amb.nucleo.voltar_da_tela_apagada("9999").ok
@@ -454,35 +452,14 @@ def test_sessao_tomada_por_outra_maquina_volta_ao_login(amb):
     assert regras.MOTIVO_NOVO_LOGIN_ALUNO in motivos
 
 
-# ========================================================== desbloqueio adm
+# ================================= sem desbloqueio do adm no notebook
 
-def test_desbloqueio_adm_online(amb):
-    assert not amb.nucleo.desbloquear_adm("errada-xxxxxx").ok
-    assert amb.nucleo.desbloquear_adm(SENHA_ADM).ok
-    assert amb.nucleo.modo == N.MANUTENCAO
-    assert amb.con.execute("SELECT COUNT(*) FROM auditoria WHERE acao = 'desbloquear_maquina'").fetchone()[0] == 1
-    amb.nucleo.sair_da_manutencao()
-    assert amb.nucleo.modo == N.LOGIN
-
-
-def test_sem_rede_o_adm_nao_desbloqueia(amb):
-    """Desde 23/11/2026: só online."""
-    assert amb.nucleo.desbloquear_adm(SENHA_ADM).ok  # já desbloqueou antes, com rede
-    amb.nucleo.sair_da_manutencao()
-    amb.cair_rede()
-    for senha in (SENHA_ADM, "errada-xxxxxx"):
-        r = amb.nucleo.desbloquear_adm(senha)
-        assert not r.ok and r.mensagem == N.ADM_SEM_CONEXAO
-    assert amb.nucleo.modo == N.LOGIN and _itens_da_fila(amb) == []
-    amb.voltar_rede()
-    assert amb.nucleo.desbloquear_adm(SENHA_ADM).ok  # voltou a rede: tenta na hora, sem espera
-
-
-def test_notebook_nao_guarda_nada_da_senha_do_adm(amb):
-    amb.nucleo.desbloquear_adm(SENHA_ADM)
-    amb.passar_minutos(31)
-    guardado = repr(amb.nucleo.arm._estado) + repr(amb.nucleo.arm._itens)
-    assert "pbkdf2" not in guardado and SENHA_ADM not in guardado
+def test_nao_ha_mais_desbloqueio_do_adm_nem_manutencao_no_notebook(amb):
+    """14/12/2026: saiu o Ctrl+Shift+F12 (e a senha do dia). No notebook, só a senha
+    mestra da máquina; o resto é pelo painel."""
+    fonte = (Path(__file__).resolve().parent.parent / "cliente" / "tela.py").read_text(encoding="utf-8")
+    assert "F12" not in fonte and "Desbloqueio pelo adm" not in fonte
+    assert not hasattr(amb.nucleo, "desbloquear_adm") and not hasattr(N, "MANUTENCAO")
 
 
 # ======================================================= lista de turmas
@@ -618,7 +595,7 @@ def test_uso_continuo_na_tela_de_login_vira_burla(amb):
 
 def test_uso_por_cima_da_tela_bloqueada_vira_burla_com_o_aluno(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     assert amb.nucleo.modo == N.TELA_APAGADA
     amb.passar_da_tolerancia()
@@ -629,11 +606,8 @@ def test_uso_por_cima_da_tela_bloqueada_vira_burla_com_o_aluno(amb):
     assert regras.severidade_da_ocorrencia("janela_contornada") == "alta"
 
 
-def test_com_sessao_aberta_ou_manutencao_usar_o_notebook_e_normal(amb):
+def test_com_sessao_aberta_usar_o_notebook_e_normal(amb):
     entrar(amb)
-    amb.usar(60)
-    amb.nucleo.outro_aluno()
-    amb.nucleo.desbloquear_adm(SENHA_ADM)
     amb.usar(60)
     assert amb.ocorrencias() == []
 
@@ -815,7 +789,7 @@ def test_editar_o_arquivo_nao_muda_o_tempo_de_ociosidade(tmp_path):
     config.write_text(json.dumps({"servidor": "https://x.example", "numero": "01", "token": "t" * 30,
                                   "minutos_inatividade": 9999, "intervalo_sinal_s": 1}))
     cfg = carregar(config)
-    assert (cfg.minutos_inatividade, cfg.intervalo_sinal_s) == (2, 60)
+    assert (cfg.minutos_inatividade, cfg.intervalo_sinal_s, cfg.minutos_maximos_de_sessao) == (5, 60, 50)
 
 
 @pytest.mark.parametrize("digitado,esperado", [
@@ -878,14 +852,14 @@ def test_cliente_configurado_abre_a_tela_com_o_nucleo(amb, tmp_path):
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith("cliente")] == ["cliente.json"]
 
 
-# ============================================= re-lock: 2 min, só o PIN
+# ============================================= re-lock: 5 min, só o PIN
 
-def test_relock_so_depois_de_2_minutos(amb):
+def test_relock_so_depois_de_5_minutos(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 119
+    amb.plataforma.ocioso = 299
     amb.avancar(seconds=1)
     assert amb.nucleo.modo == N.SESSAO  # lendo ou vendo um vídeo curto
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     assert amb.nucleo.modo == N.TELA_APAGADA
 
@@ -895,7 +869,7 @@ def test_relock_pede_so_o_pin_do_mesmo_aluno_e_continua_a_mesma_sessao(amb):
     assert list(inspect.signature(amb.nucleo.voltar_da_tela_apagada).parameters) == ["pin"]  # nem turma nem e-mail
     entrar(amb)
     for _ in range(5):
-        amb.plataforma.ocioso = 120
+        amb.plataforma.ocioso = 300
         amb.avancar(seconds=1)
         amb.plataforma.ocioso = 0
         assert amb.nucleo.modo == N.TELA_APAGADA
@@ -905,7 +879,7 @@ def test_relock_pede_so_o_pin_do_mesmo_aluno_e_continua_a_mesma_sessao(amb):
 
 def test_relock_nao_aceita_o_pin_de_outro_aluno(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     assert not amb.nucleo.voltar_da_tela_apagada("4321").ok  # o PIN da Ana
     assert amb.nucleo.modo == N.TELA_APAGADA
@@ -913,7 +887,7 @@ def test_relock_nao_aceita_o_pin_de_outro_aluno(amb):
 
 def test_na_tela_bloqueada_nao_da_para_fazer_login_por_cima(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     assert not entrar(amb, email="ana.ficticia@escola.example", pin="4321").ok
     assert amb.nucleo.modo == N.TELA_APAGADA
@@ -921,7 +895,7 @@ def test_na_tela_bloqueada_nao_da_para_fazer_login_por_cima(amb):
 
 def test_outro_aluno_exige_o_login_completo(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     amb.nucleo.outro_aluno()
     assert amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None
@@ -933,7 +907,7 @@ def test_outro_aluno_exige_o_login_completo(amb):
 
 def test_relock_mantem_a_espera_de_30_s_do_pin(amb):
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     for _ in range(5):
         r = amb.nucleo.voltar_da_tela_apagada("0000")
@@ -975,7 +949,6 @@ def test_resposta_que_nao_e_do_bastiao_nao_libera_o_login(amb, status, corpo):
     amb.nucleo.servidor.url = falso.url
     r = entrar(amb)
     assert not r.ok and amb.nucleo.modo == N.LOGIN and amb.nucleo.sessao_atual() is None
-    assert amb.nucleo.desbloquear_adm("x").ok is (corpo == b'{"ok": true}')  # (forjar o site todo exige o certificado)
     falso.http.fechar()
 
 
@@ -984,7 +957,7 @@ def test_resposta_que_nao_e_do_bastiao_nao_libera_o_login(amb, status, corpo):
     (502, b"")])
 def test_resposta_que_nao_e_do_bastiao_nao_tira_da_tela_bloqueada(amb, status, corpo):
     entrar(amb)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=1)
     falso = _SiteFalso(status, corpo)
     amb.nucleo.servidor.url = falso.url
@@ -1104,7 +1077,7 @@ def test_comando_configurar_gera_arquivo_protegido(amb, tmp_path, capsys):
 def _bloquear(amb, uso_min=3):
     entrar(amb)
     amb.passar_minutos(uso_min)
-    amb.plataforma.ocioso = 120
+    amb.plataforma.ocioso = 300
     amb.avancar(seconds=30)
     amb.plataforma.ocioso = 0
     assert amb.nucleo.modo == N.TELA_APAGADA

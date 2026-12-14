@@ -62,8 +62,11 @@ def test_bateria_ou_falta_de_energia_nao_e_burla(amb):
 
 
 def test_cliente_encerrado_a_forca_fora_da_lista_de_burla():
+    """A antiga (não separava bateria de sabotagem) continua fora. A de 14/12,
+    "fechado_a_forca", entra: o cliente só a manda quando separou os casos."""
     assert "cliente_encerrado_a_forca" not in regras.TIPOS_BURLA_DO_LOGIN
-    assert set(regras.TIPOS_BURLA_DO_LOGIN) == {"uso_sem_sessao", "janela_contornada"}
+    assert "desligamento_inesperado" not in regras.TIPOS_BURLA_DO_LOGIN
+    assert set(regras.TIPOS_BURLA_DO_LOGIN) == {"uso_sem_sessao", "janela_contornada", "fechado_a_forca"}
 
 
 def test_chaves_gravadas_na_cadeia_nao_mudaram():
@@ -89,7 +92,7 @@ def test_sem_dev_a_trava_liga():
     assert janela.atributos == {"-fullscreen": True, "-topmost": True}
 
 
-@pytest.mark.parametrize("modo", [N.LOGIN, N.TELA_APAGADA, N.SESSAO, N.MANUTENCAO])
+@pytest.mark.parametrize("modo", [N.LOGIN, N.TELA_APAGADA, N.SESSAO])
 def test_dev_nunca_reaparece_a_cada_250_ms(modo):
     assert not deve_reforcar(modo, dev=True)
     assert deve_reforcar(modo, dev=False) == (modo in (N.LOGIN, N.TELA_APAGADA))
@@ -99,7 +102,9 @@ def test_tela_tk_passa_o_dev_para_a_trava():
     fonte = (RAIZ / "cliente" / "tela.py").read_text(encoding="utf-8")
     assert "configurar_janela(self.root, dev, self._fechar_dev)" in fonte
     assert fonte.count("deve_reforcar(self.nucleo.modo, self.dev)") == 2
-    assert '"-fullscreen"' not in fonte and '"-topmost", True)\n            janela.protocol' in fonte
+    assert '"-fullscreen"' not in fonte
+    # o botão "Sair" fica por cima e sem barra só fora do --dev
+    assert 'if not self.dev:\n            janela.overrideredirect(True)' in fonte
 
 
 @pytest.mark.parametrize("argumentos,vigia", [(["--dev"], False), (["--tela"], True)])

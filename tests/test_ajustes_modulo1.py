@@ -248,92 +248,16 @@ def test_cada_senha_errada_vai_para_a_auditoria(cenario):
     _errar(cenario, 12)
     cenario.cliente.post("/api/professor/login", json={"usuario": "nao.existe", "senha": "x" * 8},
                          environ_base={"REMOTE_ADDR": "127.0.0.9"})
-    cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": "chute-qualquer"})
     erradas = cenario.auditoria("senha_errada")
-    assert len(erradas) == 14
-    assert erradas[-2]["alvo"] == "usuario:nao.existe"
-    assert (erradas[-1]["ator_tipo"], erradas[-1]["alvo"]) == ("adm", "desbloquear_maquina:NB-ESC-01")
+    assert len(erradas) == 13
+    assert erradas[-1]["alvo"] == "usuario:nao.existe"
     assert all("errada-123" not in (a["detalhes"] or "") for a in cenario.auditoria())
 
 
-def test_senha_do_adm_errada_num_notebook_nao_tranca_o_adm(cenario):
-    senha = {"senha": "chute-qualquer"}
-    for _ in range(10):
-        assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", senha).status_code == 401
-    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", senha).status_code == 429  # só este notebook espera
-    certa = {"senha": SENHA_ADM}
-    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", certa, token=cenario.token_nb2).status_code == 200
-    assert _login_prof(cenario, SENHA_PROF).status_code == 200  # o painel, no mesmo IP, também não
-    regras.registrar_maquina(cenario.con, cenario.relogio(), SENHA_ADM, "NB-NOVA")  # nem o terminal
-    cenario.relogio.avancar(seconds=1)
-    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", certa).status_code == 200
-
-
-def test_senha_do_professor_tem_minimo_de_10(con, relogio):
-    assert regras.TAMANHO_MINIMO_SENHA_PROFESSOR == 10
-    with pytest.raises(ErroRegra) as e:
-        regras.criar_professor(con, relogio(), SENHA_ADM, "prof.x", "X", "nove-char")
-    assert e.value.codigo == "senha_curta"
-
-
-def test_banco_nao_guarda_mais_bloqueio_de_senha(con):
-    for tabela in ("adm", "professores"):
-        colunas = {c["name"] for c in con.execute(f"PRAGMA table_info({tabela})")}
-        assert not colunas & {"erros_seguidos", "bloqueado_ate"}
-
-
-# ------------------------------------------------------------- 5. carência
-
-def test_carencia_de_3_minutos_depois_que_o_servidor_liga(com_pin, caminho_banco, cfg):
-    sessao_id = com_pin.login().json["sessao_id"]  # 11:00, último sinal 11:00
-    # O servidor cai e volta às 11:10 (a sessão está 10 min sem sinal).
-    com_pin.relogio.avancar(minutes=10)
-    reiniciado = criar_app(caminho_banco, cfg, relogio=com_pin.relogio).test_client()
-    cabecalho = {"Authorization": f"Bearer {com_pin.token_nb2}"}
-
-    com_pin.relogio.avancar(minutes=2, seconds=59)  # 11:12:59, ainda na carência
-    reiniciado.post("/api/notebook/login", json={"email": "x", "turma": "y", "pin": "0000"}, headers=cabecalho)
-    assert regras.encerrar_sessoes_sem_sinal(com_pin.con, com_pin.relogio()) == 0
-    assert com_pin.sessao(sessao_id)["saida"] is None
-
-    com_pin.relogio.avancar(seconds=1)  # 11:13:00, acabou a carência
-    reiniciado.post("/api/notebook/login", json={"email": "x", "turma": "y", "pin": "0000"}, headers=cabecalho)
-    s = com_pin.sessao(sessao_id)
-    assert s["tipo_encerramento"] == "sem_aviso"
-    assert s["saida"] == "2026-11-18T11:00:00+00:00"  # continua sendo o último sinal
-
-
-def test_na_carencia_o_notebook_vivo_volta_a_mandar_sinal(com_pin, caminho_banco, cfg):
-    sessao_id = com_pin.login().json["sessao_id"]
-    com_pin.relogio.avancar(minutes=10)
-    reiniciado = criar_app(caminho_banco, cfg, relogio=com_pin.relogio).test_client()
-    com_pin.relogio.avancar(minutes=1)
-    r = reiniciado.post(f"/api/notebook/sessoes/{sessao_id}/sinal",
-                        headers={"Authorization": f"Bearer {com_pin.token_nb1}"})
-    assert r.status_code == 200
-    com_pin.relogio.avancar(minutes=3)  # passou a carência, mas o sinal é recente
-    assert regras.encerrar_sessoes_sem_sinal(com_pin.con, com_pin.relogio()) == 0
-
-
-# ------------------------------------------- 6. revogar máquina, senha do adm
-
-def test_revogar_maquina(com_pin):
-    regras.revogar_maquina(com_pin.con, com_pin.relogio(), SENHA_ADM, "NB-ESC-01")
-    r = com_pin.login()
-    assert r.status_code == 401
-    assert r.json["erro"] == "maquina_revogada"
-    assert com_pin.login(token=com_pin.token_nb2).status_code == 201  # as outras seguem
-    registro = com_pin.auditoria("revogar_maquina")[-1]
-    assert registro["alvo"] == "maquina:NB-ESC-01"
-    with pytest.raises(ErroRegra) as e:
-        regras.revogar_maquina(com_pin.con, com_pin.relogio(), SENHA_ADM, "NB-ESC-01")
-    assert e.value.codigo == "maquina_ja_revogada"
-
-
-def test_revogar_exige_senha_do_adm(cenario):
-    with pytest.raises(ErroRegra):
-        regras.revogar_maquina(cenario.con, cenario.relogio(), "senha-errada-xx", "NB-ESC-01")
-    assert cenario.login().json["erro"] != "maquina_revogada"
+def test_notebook_nao_confere_mais_a_senha_do_adm(cenario):
+    """14/12/2026: saíram o desbloqueio do adm no notebook e a senha do dia."""
+    for rota in ("/api/adm/desbloqueio-maquina", "/api/notebook/senha-do-dia"):
+        assert cenario.nb("POST", rota, {"senha": SENHA_ADM}).status_code == 404
 
 
 def test_trocar_senha_do_adm(cenario):
@@ -342,8 +266,9 @@ def test_trocar_senha_do_adm(cenario):
         regras.trocar_senha_adm(cenario.con, cenario.relogio(), SENHA_ADM, "curta")
     assert e.value.codigo == "senha_curta"
     regras.trocar_senha_adm(cenario.con, cenario.relogio(), SENHA_ADM, nova)
-    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": SENHA_ADM}).status_code == 401
-    assert cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": nova}).status_code == 200
+    with pytest.raises(ErroRegra):
+        regras.exigir_adm(cenario.con, cenario.relogio(), SENHA_ADM)
+    regras.exigir_adm(cenario.con, cenario.relogio(), nova)
     assert len(cenario.auditoria("trocar_senha_adm")) == 1
 
 

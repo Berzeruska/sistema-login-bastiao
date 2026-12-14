@@ -100,31 +100,9 @@ def test_toda_acao_de_professor_vai_para_auditoria(com_pin):
 
 def test_toda_acao_de_adm_vai_para_auditoria(cenario):
     regras.alterar_numero_fisico(cenario.con, cenario.relogio(), SENHA_ADM, "NB-ESC-01", "07")
-    cenario.cliente.post("/api/adm/desbloqueio-maquina", json={"senha": SENHA_ADM},
-                         headers={"Authorization": f"Bearer {cenario.token_nb1}"})
     acoes = [a["acao"] for a in cenario.auditoria() if a["ator_tipo"] == "adm" and a["acao"] != "senha_errada"]
     assert acoes == ["criar_adm", "criar_professor", "criar_turma", "criar_turma", "importar_alunos", "registrar_maquina",
-                     "registrar_maquina", "alterar_numero_fisico", "desbloquear_maquina"]
-
-
-def test_aceite_senha_do_adm_desbloqueia_e_fica_registrado(cenario):
-    r = cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": SENHA_ADM}, token=cenario.token_nb2)
-    assert r.status_code == 200
-    registro = cenario.auditoria("desbloquear_maquina")[-1]
-    assert registro["alvo"] == "maquina:NB-ESC-02"
-    assert registro["horario"] == "2026-11-18T11:00:00+00:00"
-    assert json.loads(registro["detalhes"]) == {"numero_fisico": "02"}
-
-
-def test_desbloqueio_com_senha_errada_e_recusado(cenario):
-    r = cenario.nb("POST", "/api/adm/desbloqueio-maquina", {"senha": "chute-qualquer"})
-    assert r.status_code == 401
-    assert cenario.auditoria("desbloquear_maquina") == []
-
-
-def test_desbloqueio_exige_token_da_maquina(cenario):
-    r = cenario.cliente.post("/api/adm/desbloqueio-maquina", json={"senha": SENHA_ADM})
-    assert r.status_code == 401
+                     "registrar_maquina", "alterar_numero_fisico"]
 
 
 def test_numero_fisico_opcional_unico_e_auditado(cenario):

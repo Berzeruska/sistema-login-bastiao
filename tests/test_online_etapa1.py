@@ -234,7 +234,7 @@ def _limitado(r):
 
 
 ROTAS_POR_MAQUINA = ["/api/notebook/login", "/api/notebook/cadastro-pin", "/api/notebook/sessoes/retomar",
-                     "/api/notebook/sessoes/1/confirmar-pin", "/api/adm/desbloqueio-maquina"]
+                     "/api/notebook/sessoes/1/confirmar-pin"]
 
 
 @pytest.mark.parametrize("rota", ROTAS_POR_MAQUINA)
@@ -335,16 +335,6 @@ def test_tela_mostra_a_espera_do_limite_e_nao_falta_de_rede(amb, monkeypatch):  
     r = entrar(amb)
     assert not r.ok and r.segundos_espera == 45 and "Muitas tentativas" in r.mensagem
     assert amb.nucleo.modo == N.LOGIN
-
-
-def test_limite_tambem_segura_o_desbloqueio_do_adm(amb, monkeypatch):  # noqa: F811
-    def limitado(*_a, **_k):
-        raise LimiteDePedidos("Muitas tentativas.", 45)
-    monkeypatch.setattr(amb.nucleo.servidor, "pedir", limitado)
-    for _ in range(2):
-        r = amb.nucleo.desbloquear_adm(SENHA_ADM)
-        assert not r.ok and r.segundos_espera == 45
-        assert amb.nucleo.modo == N.LOGIN
 
 
 def test_rede_do_cliente_reconhece_o_429_do_limite(amb):  # noqa: F811
