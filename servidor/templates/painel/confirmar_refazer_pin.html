@@ -1,0 +1,19 @@
+{% extends "painel/base.html" %}
+{% block titulo %}Refazer PIN da turma{% endblock %}
+{% block conteudo %}
+<div class="cartao confirmar">
+  <h1>Refazer o PIN dos {{ quantos }} alunos do {{ turma.nome }}?</h1>
+  <p class="sub">Exclui o PIN de todos os alunos ativos desta turma que têm PIN ({{ quantos }}). No próximo acesso, cada um cai em “Crie seu PIN”, com a turma e o e-mail já preenchidos. As outras turmas não mudam. Não dá para desfazer.</p>
+  {% if quantos %}
+  <form class="linha" method="post" action="{{ url_for('painel.refazer_pin_da_turma', turma_id=turma.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="confirmado" value="sim">
+    <button class="perigo" type="submit">Sim, refazer o PIN dos {{ quantos }} alunos do {{ turma.nome }}</button>
+    <a class="botao secundario" href="{{ url_for('painel.turmas', turma=turma.id) }}">Cancelar</a>
+  </form>
+  {% else %}
+  <p>Nenhum aluno desta turma tem PIN agora: não há o que refazer.</p>
+  <a class="botao secundario" href="{{ url_for('painel.turmas', turma=turma.id) }}">Voltar</a>
+  {% endif %}
+</div>
+{% endblock %}

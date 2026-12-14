@@ -41,6 +41,8 @@ MOTIVO_SEM_SINAL = "sem_sinal_por_mais_de_3_minutos"
 MOTIVO_INATIVIDADE = "encerrada_por_inatividade"
 MOTIVO_NOVO_LOGIN_MAQUINA = "novo_login_na_mesma_maquina"
 MOTIVO_NOVO_LOGIN_ALUNO = "novo_login_do_aluno_em_outra_maquina"
+MOTIVO_TEMPO_MAXIMO = "tempo_maximo_de_50_minutos"
+MOTIVO_PELO_PAINEL = "mandado_ao_login_pelo_painel"
 
 DESCRICAO_MOTIVO = {
     MOTIVO_NORMAL: "encerrado no notebook",
@@ -48,7 +50,11 @@ DESCRICAO_MOTIVO = {
     MOTIVO_INATIVIDADE: "encerrada por inatividade",
     MOTIVO_NOVO_LOGIN_MAQUINA: "novo login na mesma máquina",
     MOTIVO_NOVO_LOGIN_ALUNO: "novo login do aluno em outra máquina",
+    MOTIVO_TEMPO_MAXIMO: "50 minutos de sessão: login de novo",
+    MOTIVO_PELO_PAINEL: "mandado ao login pelo painel",
 }
+# O que o notebook manda no encerramento -> motivo gravado.
+MOTIVOS_DO_NOTEBOOK = {"tempo_maximo": MOTIVO_TEMPO_MAXIMO, "painel": MOTIVO_PELO_PAINEL}
 
 _PIN_VALIDO = re.compile(r"[0-9]{4}")
 
@@ -460,6 +466,33 @@ def apagar_pin(con, agora, professor_id, aluno_id) -> None:
                             {"tinha_pin": aluno["pin_hash"] is not None})
 
 
+def refazer_pin_da_turma(con, agora, senha_adm, turma_id) -> int:
+    """"Refazer PIN da turma" (só o adm): exclui o PIN de TODOS os alunos ativos da
+    turma, e todos criam outro em "Crie seu PIN" no próximo acesso. É o "Excluir
+    PIN" de cada um (mesma chave na auditoria, aluno por aluno), mais uma linha
+    da turma. Não mexe em outras turmas. Devolve quantos PINs foram excluídos."""
+    exigir_adm(con, agora, senha_adm, "refazer_pin_da_turma")
+    with transacao(con):
+        turma = con.execute("SELECT * FROM turmas WHERE id = ?", (turma_id,)).fetchone()
+        if turma is None:
+            raise ErroRegra("turma_nao_encontrada", "Turma não encontrada.", 404)
+        alunos = con.execute(SQL_ALUNO + " WHERE a.turma_id = ? AND a.ativo = 1 AND a.pin_hash IS NOT NULL "
+                             "ORDER BY a.id", (turma_id,)).fetchall()
+        for aluno in alunos:
+            con.execute("UPDATE alunos SET pin_hash = NULL, tentativas_erradas = 0, ultimo_erro_em = NULL, "
+                        "pin_excluido_em = ? WHERE id = ?", (para_texto(agora), aluno["id"]))
+            registrar_auditoria(con, agora, "adm", 1, "apagar_pin", _alvo_aluno(aluno),
+                                {"tinha_pin": True, "turma_inteira": True})
+        registrar_auditoria(con, agora, "adm", 1, "refazer_pin_da_turma", f"turma:{turma['nome']}",
+                            {"pins_excluidos": len(alunos)})
+    return len(alunos)
+
+
+def quantos_com_pin(con, turma_id) -> int:
+    return con.execute("SELECT COUNT(*) FROM alunos WHERE turma_id = ? AND ativo = 1 AND pin_hash IS NOT NULL",
+                       (turma_id,)).fetchone()[0]
+
+
 def zerar_tentativas_aluno(con, agora, professor_id, aluno_id) -> None:
     """O professor zera a contagem de PINs errados (acaba com a espera de 30 s e com a marca amarela)."""
     _recusar_operador(con, professor_id)
@@ -584,6 +617,128 @@ def mudar_bloqueio(con, agora, senha_adm, ligado: bool, nome_maquina: str | None
         registrar_auditoria(con, agora, "adm", 1, "ligar_bloqueio" if ligado else "desligar_bloqueio", alvo)
 
 
+# ------------------------------------------- mandar ao login (adm e professor)
+
+_CHAVE_ORDEM_LOGIN = "ordem_login"  # {"todas": n, "maquinas": {"<id>": n}}
+
+
+def _ordens_login(con) -> dict:
+    try:
+        dados = json.loads(obter_valor(con, _CHAVE_ORDEM_LOGIN) or "{}")
+    except ValueError:
+        dados = {}
+    if not isinstance(dados, dict):
+        dados = {}
+    todas = dados.get("todas") if type(dados.get("todas")) is int else 0
+    maquinas = {str(k): v for k, v in (dados.get("maquinas") or {}).items() if type(v) is int} \
+        if isinstance(dados.get("maquinas"), dict) else {}
+    return {"todas": todas, "maquinas": maquinas}
+
+
+def ordem_login(con, maquina) -> int:
+    """Contador de ordens deste notebook. O notebook guarda o último que viu e,
+    quando ele sobe, encerra a sessão aberta (não depende do relógio dele)."""
+    ordens = _ordens_login(con)
+    return ordens["todas"] + ordens["maquinas"].get(str(maquina["id"]), 0)
+
+
+def mandar_ao_login(con, agora, professor_id, nome_maquina: str | None = None) -> None:
+    """Encerra a sessão aberta em todos os notebooks (ou num só) e os deixa no
+    login. Adm ou professor; o operador não. O aluno pode entrar de novo logo
+    depois (não é desligar o bloqueio). O notebook vê a ordem na consulta de
+    cada minuto: até ~70 s, com internet."""
+    _recusar_operador(con, professor_id)
+    with transacao(con):
+        ordens = _ordens_login(con)
+        if nome_maquina is None:
+            ordens["todas"] += 1
+            alvo = "maquinas:todas"
+        else:
+            maquina = _maquina_por_nome(con, nome_maquina)
+            ordens["maquinas"][str(maquina["id"])] = ordens["maquinas"].get(str(maquina["id"]), 0) + 1
+            alvo = f"maquina:{maquina['nome']}"
+        con.execute("INSERT INTO configuracao (chave, valor) VALUES (?, ?) "
+                    "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor", (_CHAVE_ORDEM_LOGIN, json.dumps(ordens)))
+        registrar_auditoria(con, agora, *_ator(con, professor_id), "mandar_ao_login", alvo)
+
+
+# ----------------------------------------------- senha mestra (por máquina)
+
+# Sem letras e números que se confundem (O/0, I/1, L).
+_ALFABETO_SENHA_MESTRA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+TAMANHO_SENHA_MESTRA = 10
+ITERACOES_SENHA_MESTRA = 300_000
+_CHAVE_GERACAO_MESTRA = "senha_mestra_geracao"  # {"<maquina_id>": n}
+
+
+def _geracoes_mestra(con) -> dict:
+    try:
+        dados = json.loads(obter_valor(con, _CHAVE_GERACAO_MESTRA) or "{}")
+    except ValueError:
+        dados = {}
+    return {str(k): v for k, v in dados.items() if type(v) is int} if isinstance(dados, dict) else {}
+
+
+def geracao_da_senha_mestra(con, maquina_id: int) -> int:
+    return _geracoes_mestra(con).get(str(maquina_id), 0)
+
+
+def senha_mestra(chave_secreta: str, maquina_id: int, geracao: int) -> str:
+    """Senha mestra de UMA máquina, "ABCDE-FGHJK". Não fica guardada: sai da chave
+    secreta do servidor.json, da máquina e do número da troca (recuperável, por
+    isso o painel do adm a mostra). Usada, a troca sobe e a senha muda."""
+    bruto = hmac.new(chave_secreta.encode(), f"senha-mestra:{maquina_id}:{geracao}".encode(), hashlib.sha256).digest()
+    letras = "".join(_ALFABETO_SENHA_MESTRA[b % len(_ALFABETO_SENHA_MESTRA)] for b in bruto[:TAMANHO_SENHA_MESTRA])
+    return f"{letras[:5]}-{letras[5:]}"
+
+
+def impressao_da_senha_mestra(chave_secreta: str, maquina_id: int, geracao: int) -> str:
+    """O que vai para o notebook: PBKDF2 da senha (sem o hífen), lenta de propósito.
+    Mesmo formato de cliente/senha_mestra.py. O sal sai da chave: a impressão de
+    uma geração é sempre a mesma."""
+    senha = senha_mestra(chave_secreta, maquina_id, geracao).replace("-", "")
+    sal = hmac.new(chave_secreta.encode(), f"sal-senha-mestra:{maquina_id}:{geracao}".encode(),
+                   hashlib.sha256).digest()[:16]
+    impressao = hashlib.pbkdf2_hmac("sha256", senha.encode(), sal, ITERACOES_SENHA_MESTRA).hex()
+    return f"pbkdf2_sha256${ITERACOES_SENHA_MESTRA}${sal.hex()}${impressao}"
+
+
+def senha_mestra_para_o_notebook(con, cfg: Configuracao, maquina, geracao_do_notebook) -> dict | None:
+    """Só manda a impressão quando o notebook não tem a atual (é cara de calcular)."""
+    geracao = geracao_da_senha_mestra(con, maquina["id"])
+    if geracao_do_notebook == geracao:
+        return None
+    return {"geracao": geracao, "impressao": impressao_da_senha_mestra(cfg.chave_secreta, maquina["id"], geracao)}
+
+
+def senhas_mestras(con, chave_secreta: str) -> list[dict]:
+    """Lista do painel do adm: número da máquina <-> senha mestra atual."""
+    geracoes = _geracoes_mestra(con)
+    linhas = con.execute("SELECT id, nome, numero_fisico FROM maquinas WHERE revogada_em IS NULL "
+                         "ORDER BY numero_fisico, nome").fetchall()
+    return [{"nome": m["nome"], "numero_fisico": m["numero_fisico"],
+             "senha": senha_mestra(chave_secreta, m["id"], geracoes.get(str(m["id"]), 0)),
+             "geracao": geracoes.get(str(m["id"]), 0)} for m in linhas]
+
+
+def _trocar_senha_mestra(con, maquina, geracao_usada) -> None:
+    """Dentro de `transacao()`. Só troca se a usada for a atual (aviso repetido não troca duas vezes)."""
+    geracoes = _geracoes_mestra(con)
+    atual = geracoes.get(str(maquina["id"]), 0)
+    if geracao_usada != atual:
+        return
+    geracoes[str(maquina["id"])] = atual + 1
+    con.execute("INSERT INTO configuracao (chave, valor) VALUES (?, ?) "
+                "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor", (_CHAVE_GERACAO_MESTRA, json.dumps(geracoes)))
+
+
+def usos_da_senha_mestra(con, limite: int = 30) -> list[sqlite3.Row]:
+    """MANUTENÇÃO no painel do adm: quando cada notebook foi desativado com a senha mestra."""
+    return con.execute("SELECT o.*, m.nome AS maquina_nome, m.numero_fisico FROM ocorrencias o "
+                       "JOIN maquinas m ON m.id = o.maquina_id WHERE o.tipo = ? "
+                       "ORDER BY o.horario DESC, o.id DESC LIMIT ?", (TIPO_SENHA_MESTRA_USADA, limite)).fetchall()
+
+
 _NUMERO_DA_MAQUINA = re.compile(r"[A-Za-z0-9-]{1,20}")
 
 
@@ -652,60 +807,6 @@ def maquina_pelo_token(con, token: str | None) -> sqlite3.Row:
     if maquina["revogada_em"]:
         raise ErroRegra("maquina_revogada", "Esta máquina foi revogada pelo adm.", 401)
     return maquina
-
-
-def desbloqueio_maquina_pelo_adm(con, agora, maquina, senha) -> None:
-    exigir_adm(con, agora, senha, f"desbloquear_maquina:{maquina['nome']}")
-    with transacao(con):
-        registrar_auditoria(con, agora, "adm", 1, "desbloquear_maquina", f"maquina:{maquina['nome']}",
-                            {"numero_fisico": maquina["numero_fisico"]})
-
-
-# ------------------------------------------------------------ senha do dia
-
-# Sem letras e números que se confundem (O/0, I/1, L).
-_ALFABETO_SENHA_DO_DIA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-TAMANHO_SENHA_DO_DIA = 8
-
-
-def senha_do_dia(chave_secreta: str, agora: datetime) -> str:
-    """Senha que libera qualquer notebook, digitada no campo do PIN. Muda à meia-noite
-    (horário da escola). Não fica guardada: sai da chave secreta do servidor.json e
-    da data. Só o painel do adm a mostra. Formato: "ABCD-EFGH"."""
-    dia = agora.astimezone(FUSO_TELA).date().isoformat()
-    bruto = hmac.new(chave_secreta.encode(), f"senha-do-dia:{dia}".encode(), hashlib.sha256).digest()
-    letras = "".join(_ALFABETO_SENHA_DO_DIA[b % len(_ALFABETO_SENHA_DO_DIA)] for b in bruto[:TAMANHO_SENHA_DO_DIA])
-    return f"{letras[:4]}-{letras[4:]}"
-
-
-def normalizar_senha_do_dia(texto) -> str:
-    """Aceita minúsculas, espaço e hífen: "abcd efgh" vale "ABCD-EFGH"."""
-    limpo = "".join(c for c in str(texto or "").upper() if c.isalnum())
-    return f"{limpo[:4]}-{limpo[4:]}" if len(limpo) == TAMANHO_SENHA_DO_DIA else ""
-
-
-def entrar_com_senha_do_dia(con, agora, cfg: Configuracao, maquina, senha) -> None:
-    """Libera o notebook (modo manutenção, como o desbloqueio do adm). Certa ou
-    errada, fica na auditoria (cadeia de hash) com a máquina."""
-    digitada = normalizar_senha_do_dia(senha)
-    certa = hmac.compare_digest(digitada, senha_do_dia(cfg.chave_secreta, agora))
-    alvo = f"maquina:{maquina['nome']}"
-    with transacao(con):
-        registrar_auditoria(con, agora, "maquina", maquina["id"],
-                            "entrada_senha_do_dia" if certa else "senha_do_dia_errada", alvo,
-                            {"numero_fisico": maquina["numero_fisico"]})
-    if not certa:
-        raise ErroRegra("senha_incorreta", "Senha incorreta.", 403)
-
-
-def entradas_com_senha_do_dia(con, limite: int = 30) -> list[dict]:
-    """Últimas entradas (e tentativas erradas) com a senha do dia, para o painel do adm."""
-    linhas = con.execute(
-        "SELECT a.horario, a.acao, m.nome, m.numero_fisico FROM auditoria a "
-        "LEFT JOIN maquinas m ON m.id = a.ator_id "
-        "WHERE a.ator_tipo = 'maquina' AND a.acao IN ('entrada_senha_do_dia', 'senha_do_dia_errada') "
-        "ORDER BY a.id DESC LIMIT ?", (limite,)).fetchall()
-    return [dict(l) for l in linhas]
 
 
 # -------------------------------------------------------------------- turmas
@@ -1059,29 +1160,45 @@ def _json(dados) -> str | None:
 
 # --------------------------------------------------------------- ocorrências
 
+TIPO_SENHA_MESTRA_USADA = "senha_mestra_usada"
 TIPOS_OCORRENCIA_DO_CLIENTE = {
     "fila_adulterada",            # a fila não decifrou (arquivo mexido)
     "fila_apagada",               # a fila sumiu do disco
-    "cliente_encerrado_a_forca",  # o cliente parou sem encerrar direito
+    "cliente_encerrado_a_forca",  # o cliente parou sem encerrar direito (antiga; aceita pela cadeia)
     "uso_sem_sessao",             # tela de verificação empurrada para trás com a máquina em uso
     "janela_contornada",          # tela de verificação minimizada/escondida com a máquina em uso
+    "fechado_a_forca",            # 14/12: o Bastião morreu sem saída autorizada e sem o Windows desligar
+    "desligamento_inesperado",    # 14/12: idem, mas o Windows registrou queda (luz, bateria) ou não deixou ler
+    TIPO_SENHA_MESTRA_USADA,      # 14/12: o adm desativou o notebook com a senha mestra (MANUTENÇÃO)
 }
 
 # BURLA DO LOGIN: a máquina usada por cima da tela de verificação, detectada
 # pelo cliente vivo. As chaves são as gravadas na cadeia de hash (não mudam);
 # o nome "BURLA DO LOGIN" é só o que o painel mostra.
-# "cliente_encerrado_a_forca" NÃO entra: sozinho, não distingue sabotagem de
-# bateria acabando ou queda de energia (é um encerramento sem aviso comum).
-# O caminho Ctrl+Alt+Del -> encerrar o cliente -> usar a área de trabalho só
-# é flagrado com segurança no módulo 4 (logon do Windows sem sessão).
-TIPOS_BURLA_DO_LOGIN = ("uso_sem_sessao", "janela_contornada")
+# "cliente_encerrado_a_forca" (antiga) NÃO entra. "fechado_a_forca" (14/12) entra:
+# o cliente só a manda quando separou o caso de queda de energia/bateria (o
+# Windows não reiniciou, ou reiniciou sem registrar queda; ver cliente/pendentes.py).
+# Sem conseguir ler os eventos do Windows, ele manda "desligamento_inesperado", comum.
+TIPOS_BURLA_DO_LOGIN = ("uso_sem_sessao", "janela_contornada", "fechado_a_forca")
 AVISO_BURLA_DO_LOGIN = ("BURLA DO LOGIN registrada neste notebook: a tela de verificação foi empurrada para trás "
                         "ou minimizada com a máquina em uso. O responsável foi avisado.")
+AVISO_FECHADO_A_FORCA = ("BURLA DO LOGIN registrada neste notebook: o Bastião foi fechado à força. "
+                         "O responsável foi avisado.")
 ACAO_VERIFICAR_BURLA = "verificar_burla_do_login"
 
 
 def severidade_da_ocorrencia(tipo: str) -> str:
-    return "alta" if tipo in TIPOS_BURLA_DO_LOGIN else "normal"
+    """alta = BURLA DO LOGIN (vermelho); manutencao = senha mestra (cinza/azul, nunca vermelho)."""
+    if tipo in TIPOS_BURLA_DO_LOGIN:
+        return "alta"
+    return "manutencao" if tipo == TIPO_SENHA_MESTRA_USADA else "normal"
+
+
+def aviso_da_ocorrencia(tipo: str) -> str | None:
+    """Texto mostrado na tela do próprio notebook (só para BURLA)."""
+    if tipo == "fechado_a_forca":
+        return AVISO_FECHADO_A_FORCA
+    return AVISO_BURLA_DO_LOGIN if tipo in TIPOS_BURLA_DO_LOGIN else None
 
 
 def _alvo_ocorrencia(ocorrencia_id: int) -> str:
@@ -1162,6 +1279,10 @@ def registrar_ocorrencia_do_cliente(con, agora, maquina, tipo, momento: Momento,
     if not isinstance(detalhes, (dict, type(None))):
         detalhes = {"texto": str(detalhes)[:500]}
     with transacao(con):
+        if tipo == TIPO_SENHA_MESTRA_USADA:
+            geracao = (detalhes or {}).get("geracao")
+            if type(geracao) is int:
+                _trocar_senha_mestra(con, maquina, geracao)  # a usada deixa de valer
         return _ocorrencia(con, agora, maquina, tipo, momento, sessao_id, detalhes)
 
 
@@ -1539,13 +1660,15 @@ def registrar_sinal(con, agora, maquina, sessao_id, momento: Momento | None = No
         _conferir_relogio(con, sessao["id"], momento)
 
 
-def encerrar_sessao(con, agora, maquina, sessao_id, momento: Momento | None = None) -> None:
+def encerrar_sessao(con, agora, maquina, sessao_id, momento: Momento | None = None,
+                    motivo: str = MOTIVO_NORMAL) -> None:
+    """Encerramento normal. `motivo`: no notebook (Sair, Outro aluno), 50 min ou pelo painel."""
     momento = momento or Momento(agora)
     with transacao(con):
         sessao = _sessao_da_maquina(con, maquina, sessao_id)
         _exigir_aberta(sessao)
         saida = max(para_texto(momento.horario), sessao["ultimo_sinal"])
-        _fechar_sessao(con, sessao, saida, "normal", MOTIVO_NORMAL, momento)
+        _fechar_sessao(con, sessao, saida, "normal", motivo, momento)
         _conferir_relogio(con, sessao["id"], momento)
 
 

@@ -41,6 +41,9 @@ ROTULOS_OCORRENCIA = {
     "janela_contornada": "Tela de verificação minimizada ou escondida com a máquina em uso",
     "versao_desconhecida": "Cliente com versão não reconhecida",
     "versao_ausente": "Máquina ativa sem versão do cliente",
+    "fechado_a_forca": "Bastião fechado à força (sem a senha mestra e sem o Windows desligar)",
+    "desligamento_inesperado": "Desligamento inesperado (falta de energia, bateria ou botão segurado)",
+    "senha_mestra_usada": "MANUTENÇÃO — senha mestra usada",
 }
 
 ROTULOS_SUSPEITA = {
@@ -446,9 +449,40 @@ def turmas():
         for a in con.execute("SELECT * FROM alunos WHERE turma_id = ? ORDER BY ativo DESC, nome", (escolhida["id"],)):
             alunos.append({"a": a, "espera": regras._segundos_de_espera(a, agora())})
         liberada_ate = regras.liberacao_ativa(con, agora(), escolhida["id"])
+    notebooks = con.execute("SELECT nome, numero_fisico FROM maquinas WHERE revogada_em IS NULL "
+                            "ORDER BY numero_fisico, nome").fetchall()
     return render_template("painel/turmas.html", turmas=regras.listar_turmas(con), alunos=alunos,
                            amarelos=regras.alunos_para_redefinir_pin(con), maximo=regras.MAXIMO_PINS_ERRADOS,
-                           escolhida=escolhida, liberada_ate=liberada_ate)
+                           escolhida=escolhida, liberada_ate=liberada_ate, notebooks=notebooks)
+
+
+@painel.post("/mandar-ao-login")
+@exigir_login("professor", "adm")
+def mandar_ao_login():
+    """Encerra a sessão aberta em todos os notebooks, ou num só, e os deixa no login."""
+    nome = request.form.get("maquina") or None
+    executar(regras.mandar_ao_login, banco(), agora(), ator_id(), nome,
+             sucesso=f"{'O notebook ' + nome if nome else 'Todos os notebooks'} vão ao login em até ~1 minuto "
+                     "(com internet). Quem estava usando entra de novo.")
+    return redirect(url_for("painel.turmas", turma=request.form.get("turma") or None))
+
+
+@painel.route("/turmas/<int:turma_id>/refazer-pin", methods=["GET", "POST"])
+@exigir_login("adm")
+def refazer_pin_da_turma(turma_id):
+    """Destrutivo: confirmação que nomeia a turma e a contagem (como o "Excluir PIN")."""
+    turma = _turma_por_id(str(turma_id))
+    if turma is None:
+        flash("Turma não encontrada.", "erro")
+        return redirect(url_for("painel.turmas"))
+    quantos = regras.quantos_com_pin(banco(), turma_id)
+    if request.method == "GET" or request.form.get("confirmado") != "sim":
+        return render_template("painel/confirmar_refazer_pin.html", turma=turma, quantos=quantos)
+    feitos, ok = executar(regras.refazer_pin_da_turma, banco(), agora(), ADM_AUTENTICADO, turma_id)
+    if ok:
+        flash(f"PIN de {feitos} aluno(s) da turma {turma['nome']} excluído. Todos criam outro em “Crie seu PIN” "
+              "no próximo acesso.", "ok")
+    return redirect(url_for("painel.turmas", turma=turma_id))
 
 
 @painel.post("/turmas/liberar")
@@ -604,9 +638,9 @@ def maquinas():
     except Exception:  # noqa: BLE001 — o servidor pode estar instalado sem a pasta do cliente
         hash_local = None
     return sem_cache(render_template("painel/maquinas.html", maquinas=lista, versoes=versoes, hash_local=hash_local,
-                                     senha_do_dia=regras.senha_do_dia(current_app.config["BASTIAO"].chave_secreta,
-                                                                      agora()),
-                                     entradas_senha_do_dia=regras.entradas_com_senha_do_dia(con),
+                                     senhas_mestras=regras.senhas_mestras(
+                                         con, current_app.config["BASTIAO"].chave_secreta),
+                                     usos_mestra=regras.usos_da_senha_mestra(con),
                                      bloqueio=regras.estado_do_bloqueio(con)))
 
 

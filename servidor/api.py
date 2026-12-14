@@ -358,9 +358,12 @@ def registrar_rotas(app: Flask) -> None:
         dados = corpo_opcional()
 
         def executar():
-            encerrar = (regras.encerrar_por_inatividade if dados.get("motivo") == "inatividade"
-                        else regras.encerrar_sessao)
-            encerrar(banco(), agora(), maquina, sessao_id, momento(dados))
+            if dados.get("motivo") == "inatividade":
+                regras.encerrar_por_inatividade(banco(), agora(), maquina, sessao_id, momento(dados))
+            else:
+                # Sair / Outro aluno, 50 min ou ordem do painel: encerramento normal, com o motivo.
+                motivo = regras.MOTIVOS_DO_NOTEBOOK.get(dados.get("motivo"), regras.MOTIVO_NORMAL)
+                regras.encerrar_sessao(banco(), agora(), maquina, sessao_id, momento(dados), motivo)
             return {"ok": True}
         return pela_fila(maquina, dados, executar)
 
@@ -382,8 +385,9 @@ def registrar_rotas(app: Flask) -> None:
             regras.registrar_ocorrencia_do_cliente(banco(), agora(), maquina, tipo, momento(dados),
                                                    dados.get("sessao_id"), dados.get("detalhes"))
             resposta = {"ok": True, "severidade": regras.severidade_da_ocorrencia(tipo)}
-            if resposta["severidade"] == "alta":
-                resposta["aviso"] = regras.AVISO_BURLA_DO_LOGIN  # mostrado na tela do próprio notebook
+            aviso = regras.aviso_da_ocorrencia(tipo)
+            if aviso:
+                resposta["aviso"] = aviso  # mostrado na tela do próprio notebook
             return resposta
         return pela_fila(maquina, dados, executar, 201)
 
@@ -404,28 +408,12 @@ def registrar_rotas(app: Flask) -> None:
     @app.get("/api/notebook/turmas")
     def notebook_turmas():
         # Só os nomes das turmas, para a lista da tela de login. Nenhum aluno.
+        # A cada minuto: também leva o "bloqueio desligado", a ordem "mandar ao login"
+        # e, se o notebook não tem a atual (?mestra=<geração que ele tem>), a impressão da senha mestra.
         maquina = maquina_autenticada()
+        geracao = request.args.get("mestra", "")
+        geracao = int(geracao) if geracao.lstrip("-").isdigit() else None
         return jsonify({"turmas": [t["nome"] for t in regras.listar_turmas(banco())], "vigia": cfg().vigia_valida(),
-                        "bloqueio_desligado": regras.bloqueio_desligado(banco(), maquina)})
-
-    # ---- adm
-
-    @app.post("/api/adm/desbloqueio-maquina")
-    def adm_desbloquear_maquina():
-        # Chamado pelo notebook (com o token dele) quando o adm digita a senha
-        # no campo discreto da tela de login.
-        maquina = maquina_em_login()
-        senha = str(corpo_json().get("senha", ""))
-        with tentativa_de_senha(f"maquina:{maquina['id']}"):
-            regras.desbloqueio_maquina_pelo_adm(banco(), agora(), maquina, senha)
-        return jsonify({"ok": True, "maquina": maquina["nome"]})
-
-    @app.post("/api/notebook/senha-do-dia")
-    def notebook_senha_do_dia():
-        # A senha do dia, digitada no campo do PIN da tela de login. Libera o
-        # notebook como o desbloqueio do adm; certa ou errada, vai para a auditoria.
-        maquina = maquina_em_login()
-        senha = str(corpo_json().get("senha", ""))
-        with tentativa_de_senha(f"maquina:{maquina['id']}"):
-            regras.entrar_com_senha_do_dia(banco(), agora(), cfg(), maquina, senha)
-        return jsonify({"ok": True, "maquina": maquina["nome"]})
+                        "bloqueio_desligado": regras.bloqueio_desligado(banco(), maquina),
+                        "ordem_login": regras.ordem_login(banco(), maquina),
+                        "senha_mestra": regras.senha_mestra_para_o_notebook(banco(), cfg(), maquina, geracao)})
