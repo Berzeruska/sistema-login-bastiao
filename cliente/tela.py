@@ -226,12 +226,14 @@ class App:
         self.pa_email = self._campo(q, "E-mail escolar")
         self.pa_pin = self._campo(q, "Escolha um PIN de 4 dígitos", oculto=True, largura=8)
         self.pa_conf = self._campo(q, "Digite o PIN de novo", oculto=True, largura=8)
+        # A mensagem vem ANTES dos botões: esta tela é a mais alta, e numa tela de
+        # 768 px o que fica no fim é cortado (a mensagem sumia).
+        self.pa_msg = self._rotulo(q, "", cor=ERRO)
+        self.pa_msg.pack(anchor="w", pady=(8, 0))
         linha = tk.Frame(q, bg=FUNDO)
-        linha.pack(anchor="w", pady=12)
+        linha.pack(anchor="w", pady=8)
         self._botao(linha, "Criar PIN e entrar", self._primeiro_acesso, side="left", padx=(0, 12))
         self._botao(linha, "Voltar", lambda: self._mostrar("login"), cor="#cfd8e3", side="left")
-        self.pa_msg = self._rotulo(q, "", cor=ERRO)
-        self.pa_msg.pack(anchor="w")
         return q
 
     def _montar_tela_apagada(self):
@@ -303,7 +305,7 @@ class App:
     def _mostrar(self, nome):
         for quadro in self.quadros.values():
             quadro.pack_forget()
-        self.quadros[nome].pack(padx=80, pady=60, anchor="nw")
+        self.quadros[nome].pack(padx=80, pady=(36, 0), anchor="nw")  # cabe em 1366x768
         for campo in (self.login_pin, self.pa_pin, self.pa_conf, self.ap_pin):
             campo.delete(0, "end")
         primeiro = {"login": self.login_turma, "primeiro": self.pa_turma, "apagada": self.ap_pin}[nome]
